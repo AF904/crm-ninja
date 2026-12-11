@@ -4,21 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CRM Ninja</title>
-<meta name="claude:search" content="A simple shared sales CRM for a small team: leads with contact details, a drag-and-drop pipeline board, notes and call logs, and follow-up tasks. Team members add leads, move deals through stages, click to call, email or text, and log what happened. Looks like a lightweight Close or Pipedrive alternative on a deep navy ground.">
+<meta name="claude:search" content="CRM Ninja is a shared sales CRM for a small team: leads with several contacts, a drag-and-drop pipeline board, saved lead lists, filters and search, bulk editing, CSV import and export, follow-up tasks, and call, email and note logs. Pipeline stages and custom fields are editable in settings. A lightweight Close or Pipedrive alternative on a deep navy ground.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#0b1433;--panel:#131f4a;--panel2:#1a2a5e;--line:#2a3b78;--ink:#eef1fb;--mute:#a9b3d6;--blue:#3b4fd8;--teal:#4fc1c6;--yel:#f7e463;--red:#e8452c;--grn:#4fc1c6}
+:root{color-scheme:dark;--bg:#0b1433;--panel:#131f4a;--panel2:#1a2a5e;--line:#2a3b78;--ink:#eef1fb;--mute:#a9b3d6;--blue:#3b4fd8;--teal:#4fc1c6;--yel:#f7e463;--red:#e8452c}
 :root[data-theme=light]{color-scheme:light;--bg:#f4f6fc;--panel:#fff;--panel2:#eaeefb;--line:#d3daf2;--ink:#0b1433;--mute:#4a5684}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.05;margin:0}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:0 16px;background:var(--panel2);font-weight:600}
-button.pri{background:var(--blue);color:#fff}button.ghost{background:transparent;border:1px solid var(--line)}
+button.pri{background:var(--blue);color:#fff}button.ghost{background:transparent;border:1px solid var(--line)}button.sm{min-height:36px;padding:0 12px;font-size:14px}
+button:disabled{opacity:.45;cursor:not-allowed}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible,.card:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
-input,select,textarea{font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+input,select,textarea{font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-height:44px;width:100%}
+input[type=checkbox]{width:20px;min-height:20px;height:20px;padding:0;accent-color:var(--blue)}
+input[type=color]{padding:2px;width:52px}
 .scroll{overflow-x:auto}
+.mute{color:var(--mute)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -26,60 +30,79 @@ input,select,textarea{font-size:16px;background:var(--bg);border:1px solid var(-
 
 <style>
 header{background:var(--bg);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
-.top{max-width:1400px;margin:auto;padding:14px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.top{max-width:1500px;margin:auto;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .top h1{font-size:26px;font-weight:800;margin-right:auto}
 .top h1 span{color:var(--yel)}
-nav{display:flex;gap:4px;background:var(--panel);border-radius:12px;padding:4px}
-nav a{color:var(--mute);text-decoration:none;padding:10px 14px;border-radius:9px;font-weight:600;min-height:44px;display:flex;align-items:center}
+nav{display:flex;gap:4px;background:var(--panel);border-radius:12px;padding:4px;flex-wrap:wrap}
+nav a{color:var(--mute);text-decoration:none;padding:8px 14px;border-radius:9px;font-weight:600;min-height:40px;display:flex;align-items:center}
 nav a[aria-current=page]{background:var(--blue);color:#fff}
-#q{max-width:240px}
-.stats{max-width:1400px;margin:auto;padding:18px 16px 6px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.stat b{display:block;font:800 34px/1 "Red Hat Display",sans-serif}
+#q{max-width:280px}
+.stats{max-width:1500px;margin:auto;padding:16px 16px 4px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat b{display:block;font:800 32px/1 "Red Hat Display",system-ui,sans-serif}
 .stat small{color:var(--mute);font-size:14px}
 .stat.hot b{color:var(--yel)}
-#msg{max-width:1400px;margin:auto;padding:0 16px;color:var(--mute);font-size:14px}
+#msg{max-width:1500px;margin:auto;padding:0 16px;color:var(--mute);font-size:14px;min-height:6px}
 </style>
 <header>
  <div class="top">
   <h1>CRM <span>Ninja</span></h1>
-  <input id="q" type="search" placeholder="Search leads…" aria-label="Search leads">
+  <input id="q" type="search" placeholder="Search leads, contacts, notes…" aria-label="Search">
   <nav>
    <a href="#pipeline" data-v="pipeline">Pipeline</a>
    <a href="#leads" data-v="leads">Leads</a>
    <a href="#tasks" data-v="tasks">Tasks</a>
+   <a href="#settings" data-v="settings">Settings</a>
   </nav>
+  <button class="ghost" id="importBtn">Import</button>
   <button class="pri" id="addLead">+ New lead</button>
  </div>
 </header>
 <section class="stats" aria-label="Summary">
  <div class="stat"><b id="sOpen">–</b><small>open pipeline value</small></div>
- <div class="stat"><b id="sLeads">–</b><small>active leads</small></div>
+ <div class="stat"><b id="sLeads">–</b><small>open leads</small></div>
  <div class="stat hot"><b id="sDue">–</b><small>tasks due today or overdue</small></div>
  <div class="stat"><b id="sWon">–</b><small>won this month</small></div>
 </section>
 <p id="msg">Connecting to your team's data…</p>
 
 <style>
-main{max-width:1400px;margin:auto;padding:12px 16px 60px}
-.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(250px,1fr);gap:12px;overflow-x:auto;padding-bottom:8px;min-height:60vh}
+main{max-width:1500px;margin:auto;padding:10px 16px 60px}
+.fbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--panel);border-radius:14px;padding:10px;margin-bottom:12px}
+.fbar select,.fbar input{width:auto;min-height:40px;font-size:15px;padding:6px 10px}
+.fbar input[type=number]{width:110px}
+.fbar .lab{font-size:13px;color:var(--mute);margin-left:4px}
+.chipbtn{display:inline-flex;align-items:center;gap:6px;background:var(--yel);color:#0b1433;border-radius:99px;padding:2px 10px;font-size:13px;font-weight:700}
+.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(250px,1fr);gap:12px;overflow-x:auto;padding-bottom:8px;min-height:58vh}
 .col{background:var(--panel);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;border-top:5px solid var(--c)}
 .col.over{outline:2px dashed var(--c)}
-.col h2{font-size:17px;font-weight:800;display:flex;justify-content:space-between;padding:4px 4px 6px}
+.col h2{font-size:17px;font-weight:800;display:flex;justify-content:space-between;gap:8px;padding:4px 4px 6px}
 .col h2 small{font:500 14px "Red Hat Text",system-ui,sans-serif;color:var(--mute)}
 .card{background:var(--panel2);border-radius:10px;padding:10px 12px;cursor:grab;border:1px solid transparent}
 .card:hover{border-color:var(--line)}
 .card b{display:block}
-.card .meta{color:var(--mute);font-size:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.card .due{color:var(--yel)}
+.meta{color:var(--mute);font-size:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.due{color:var(--yel)}
 .empty{color:var(--mute);font-size:14px;padding:8px 4px}
+.lwrap{display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px}
+@media(max-width:900px){.lwrap{grid-template-columns:minmax(0,1fr)}}
+.lists{background:var(--panel);border-radius:14px;padding:10px;align-self:start}
+.lists h3{font-size:16px;margin:4px 6px 8px}
+.lists button.li{display:flex;justify-content:space-between;width:100%;background:transparent;text-align:left;min-height:40px;font-weight:500;padding:0 10px}
+.lists button.li[aria-pressed=true]{background:var(--blue);color:#fff}
+.tbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.tbar .cnt{margin-right:auto;color:var(--mute)}
+.bulk{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--panel2);border-radius:12px;padding:8px;margin-bottom:8px}
+.bulk select{width:auto;min-height:36px;font-size:14px;padding:4px 8px}
 table{width:100%;border-collapse:collapse}
-th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}
-th{color:var(--mute);font-weight:600;font-size:14px}
-tr.row{cursor:pointer}tr.row:hover{background:var(--panel)}
-.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;background:var(--c);color:#0b1433}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--mute);font-weight:600;font-size:14px;white-space:nowrap}
+th button{background:none;min-height:32px;padding:0;color:inherit;font-weight:600}
+td select{min-height:34px;padding:2px 6px;font-size:14px;width:auto;max-width:150px}
+tr.row:hover{background:var(--panel)}
+td[data-l=Phone]{white-space:nowrap}td.nm{cursor:pointer}td.nm b{color:var(--ink)}
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;font-weight:600;background:var(--panel2);border:1px solid var(--line);margin:1px 3px 1px 0}
 .tgroup h2{font-size:20px;margin:22px 0 8px}
 .task{display:flex;gap:12px;align-items:center;padding:10px;border-radius:10px;background:var(--panel);margin-bottom:6px}
-.task input{width:22px;min-height:22px;height:22px;flex:none}
 .task .t{flex:1}.task .t small{display:block;color:var(--mute);font-size:14px}
 .task.done .t span{text-decoration:line-through;color:var(--mute)}
 .task.late small b{color:var(--red)}
@@ -87,65 +110,80 @@ tr.row{cursor:pointer}tr.row:hover{background:var(--panel)}
 .seg button[aria-pressed=true]{background:var(--blue);color:#fff}
 .welcome{background:var(--panel);border-radius:16px;padding:32px;text-align:center;margin:20px auto;max-width:560px}
 .welcome h2{font-size:30px;margin-bottom:10px}
-@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
+.welcome div{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+.set{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:16px}
+.box{background:var(--panel);border-radius:14px;padding:14px}
+.box h3{font-size:19px;margin-bottom:6px}
+.box p.mute{margin:0 0 10px;font-size:14px}
+.srow{display:flex;gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap}
+.srow input[type=text]{flex:1 1 140px;width:auto}
+.srow select{width:auto}
+@media(max-width:700px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
 </style>
 <main id="main"></main>
 
 <style>
-#drawer{position:fixed;inset:0;display:none;z-index:20}
-#drawer.open{display:block}
-#drawer .shade{position:absolute;inset:0;background:#0008}
-#drawer .sheet{position:absolute;right:0;top:0;bottom:0;width:min(560px,100%);background:var(--bg);border-left:1px solid var(--line);overflow-y:auto;padding:18px}
+.ov{position:fixed;inset:0;display:none;z-index:20}
+.ov.open{display:block}
+.ov .shade{position:absolute;inset:0;background:#000a}
+.sheet{position:absolute;right:0;top:0;bottom:0;width:min(620px,100%);background:var(--bg);border-left:1px solid var(--line);overflow-y:auto;padding:18px}
+.modal{position:absolute;left:50%;top:4vh;transform:translateX(-50%);width:min(900px,96vw);max-height:92vh;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:18px}
 .dhead{display:flex;justify-content:space-between;gap:10px;align-items:start;margin-bottom:12px}
-.dhead h2{font-size:28px;font-weight:800}
+.dhead h2{font-size:26px;font-weight:800}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 label{font-size:14px;color:var(--mute);display:grid;gap:4px}
-.reach{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
-.reach a{display:flex;align-items:center;min-height:44px;padding:0 14px;border-radius:10px;background:var(--teal);color:#0b1433;font-weight:700;text-decoration:none}
-.reach small{color:var(--mute);width:100%;font-size:13px}
-.box{background:var(--panel);border-radius:14px;padding:14px;margin-top:14px}
-.box h3{font-size:18px;margin-bottom:10px}
+.full{grid-column:1/-1}
+.crow{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;background:var(--panel);border-radius:12px;padding:10px;margin-bottom:8px}
+.crow .acts{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.reach a{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:9px;background:var(--teal);color:#0b1433;font-weight:700;text-decoration:none;font-size:14px}
 .logrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-.logrow select{width:auto;flex:none}
-.logrow button{flex:none}
-.act{border-left:3px solid var(--c,var(--line));padding:6px 10px;margin:8px 0}
+.logrow select{width:auto;flex:1 1 120px}
+.act{border-left:3px solid var(--c,var(--line));padding:6px 10px;margin:8px 0;position:relative}
 .act small{color:var(--mute);display:block;font-size:13px}
 .act p{margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.act button{position:absolute;right:0;top:4px}
 .row2{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .row2 input{flex:1 1 160px;width:auto}
 .danger{color:var(--red);background:transparent;border:1px solid var(--red)}
-#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:8px 8px 8px 16px;border-radius:12px;display:none;gap:10px;align-items:center;z-index:30}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.map td,.map th{padding:6px}
+.map select{min-height:36px;font-size:14px;padding:4px 8px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:8px 8px 8px 16px;border-radius:12px;display:none;gap:10px;align-items:center;z-index:40;max-width:92vw}
 #toast.show{display:flex}
 </style>
-<div id="drawer" aria-hidden="true">
- <div class="shade" id="shade"></div>
+
+<div class="ov" id="drawer" aria-hidden="true">
+ <div class="shade" data-close></div>
  <aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="dName">
-  <div class="dhead"><h2 id="dName">New lead</h2><button class="ghost" id="dClose" aria-label="Close">Close</button></div>
-  <form id="f" class="grid2">
-   <label>Company or lead name<input id="fName" required></label>
-   <label>Contact person<input id="fContact"></label>
-   <label>Phone<input id="fPhone" type="tel"></label>
-   <label>Email<input id="fEmail" type="email"></label>
-   <label>Stage<select id="fStage"></select></label>
-   <label>Deal value ($)<input id="fValue" type="number" min="0" step="1" inputmode="decimal"></label>
-   <label>Owner<select id="fOwner"></select></label>
-   <label>Source<input id="fSource" placeholder="Referral, website, list…"></label>
-   <label style="grid-column:1/-1">About<textarea id="fDesc" rows="2"></textarea></label>
-   <div style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap"><button class="pri" type="submit" id="fSave">Save lead</button><button type="button" class="danger" id="fDel">Delete</button></div>
+  <div class="dhead"><h2 id="dName">New lead</h2><button class="ghost" data-close>Close</button></div>
+  <form id="f">
+   <div class="grid2">
+    <label class="full">Company or lead name<input id="fName" required></label>
+    <label>Stage<select id="fStage"></select></label>
+    <label>Deal value ($)<input id="fValue" type="number" min="0" step="1" inputmode="decimal"></label>
+    <label>Owner<select id="fOwner"></select></label>
+    <label>Source<input id="fSource" list="srcList" placeholder="Referral, website, list…"></label>
+    <label class="full">Tags (comma separated)<input id="fTags" list="tagList" placeholder="hot, restaurant, Q1 campaign"></label>
+    <div id="fCustom" class="grid2 full"></div>
+    <label class="full">About<textarea id="fDesc" rows="2"></textarea></label>
+   </div>
+   <h3 style="font-size:18px;margin:16px 0 8px">Contacts</h3>
+   <div id="fContacts"></div>
+   <button type="button" class="ghost sm" id="addContact">+ Add contact</button>
+   <div class="btns" style="margin-top:14px"><button class="pri" type="submit" id="fSave">Save lead</button><button type="button" class="danger" id="fDel">Delete lead</button></div>
   </form>
   <div id="dMore">
-   <div class="reach" id="reach"></div>
-   <div class="box">
+   <div class="box" style="margin-top:14px">
     <h3>Follow-up tasks</h3>
     <div id="dTasks"></div>
     <form class="row2" id="tf"><input id="tText" placeholder="e.g. Send pricing" aria-label="Task"><input id="tDue" type="date" aria-label="Due date" style="flex:0 1 170px"><button class="pri">Add</button></form>
    </div>
-   <div class="box">
+   <div class="box" style="margin-top:14px">
     <h3>Log activity</h3>
     <textarea id="aText" rows="3" placeholder="What happened on the call, email or text?" aria-label="Activity details"></textarea>
     <div class="logrow">
-     <select id="aType" aria-label="Activity type"><option value="call">Call</option><option value="email">Email</option><option value="sms">Text</option><option value="note" selected>Note</option></select>
-     <select id="aOut" aria-label="Call outcome"><option value="">Outcome…</option><option>Connected</option><option>Left voicemail</option><option>No answer</option><option>Wrong number</option><option>Not interested</option><option>Booked meeting</option></select>
+     <select id="aType" aria-label="Activity type"><option value="call">Call</option><option value="email">Email</option><option value="sms">Text</option><option value="meeting">Meeting</option><option value="note" selected>Note</option></select>
+     <select id="aOut" aria-label="Outcome"><option value="">Outcome…</option><option>Connected</option><option>Left voicemail</option><option>No answer</option><option>Wrong number</option><option>Not interested</option><option>Booked meeting</option><option>Sent info</option></select>
      <button class="pri" id="aSave">Log it</button>
     </div>
     <div id="dActs"></div>
@@ -153,69 +191,184 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
   </div>
  </aside>
 </div>
-<div id="toast" role="status"><span id="tMsg"></span><button id="tUndo">Undo</button></div>
+
+<div class="ov" id="imp" aria-hidden="true">
+ <div class="shade" data-close></div>
+ <div class="modal" role="dialog" aria-modal="true" aria-labelledby="iTitle">
+  <div class="dhead"><h2 id="iTitle">Import leads</h2><button class="ghost" data-close>Close</button></div>
+  <div id="iStep1">
+   <p class="mute">Upload a CSV (from Close, a spreadsheet or a lead list), or paste rows with a header line. Rows with the same company name become one lead with several contacts.</p>
+   <div class="btns" style="margin-bottom:10px"><label style="display:inline-flex"><input type="file" id="iFile" accept=".csv,text/csv,.txt" style="min-height:44px"></label></div>
+   <textarea id="iPaste" rows="7" placeholder="Company,Contact,Email,Phone,Stage,Value&#10;Acme Bakery,Jo Smith,jo@acme.com,902-555-0100,New,2500"></textarea>
+   <div class="btns" style="margin-top:10px"><button class="pri" id="iNext">Next: match columns</button></div>
+  </div>
+  <div id="iStep2" style="display:none">
+   <p class="mute" id="iInfo"></p>
+   <div class="scroll"><table class="map"><thead><tr><th>Column in file</th><th>Example</th><th>Import as</th></tr></thead><tbody id="iMap"></tbody></table></div>
+   <div class="grid2" style="margin-top:12px">
+    <label>Stage if not in file<select id="iStage"></select></label>
+    <label>Owner<select id="iOwner"></select></label>
+    <label>Add tag to all imported<input id="iTag" placeholder="e.g. Dec list"></label>
+    <label>Duplicates (same name or email)<select id="iDup"><option value="skip">Skip them</option><option value="merge">Add new contacts to the existing lead</option><option value="add">Import anyway</option></select></label>
+   </div>
+   <div class="btns" style="margin-top:14px"><button class="ghost" id="iBack">Back</button><button class="pri" id="iGo">Import</button><span class="mute" id="iProg" style="align-self:center"></span></div>
+  </div>
+ </div>
+</div>
+
+<div class="ov" id="saveList" aria-hidden="true">
+ <div class="shade" data-close></div>
+ <div class="modal" role="dialog" aria-modal="true" aria-labelledby="slTitle" style="width:min(480px,94vw)">
+  <div class="dhead"><h2 id="slTitle">Save as list</h2><button class="ghost" data-close>Close</button></div>
+  <p class="mute" id="slDesc"></p>
+  <form id="slForm" class="btns"><input id="slName" placeholder="e.g. Hot restaurants, not called in 7 days" required style="flex:1 1 220px;width:auto"><button class="pri">Save list</button></form>
+ </div>
+</div>
+
+<datalist id="tagList"></datalist><datalist id="srcList"></datalist>
+<div id="toast" role="status"><span id="tMsg"></span><button id="tUndo" class="sm">Undo</button></div>
 
 <script>
 {
-const STAGES=[{k:"new",n:"New",c:"#3b4fd8"},{k:"contacted",n:"Contacted",c:"#6f86ff"},{k:"qualified",n:"Qualified",c:"#4fc1c6"},{k:"proposal",n:"Proposal",c:"#f7e463"},{k:"won",n:"Won",c:"#7ee08a"},{k:"lost",n:"Lost",c:"#e8452c"}];
-const SC=Object.fromEntries(STAGES.map(s=>[s.k,s]));
-const ACOL={call:"#4fc1c6",email:"#6f86ff",sms:"#f7e463",note:"#a9b3d6",stage:"#e8452c"};
-const ALAB={call:"Call",email:"Email",sms:"Text",note:"Note",stage:"Stage change"};
+const DEF_STAGES=[{k:"new",n:"New",c:"#3b4fd8",t:"open"},{k:"contacted",n:"Contacted",c:"#6f86ff",t:"open"},{k:"qualified",n:"Qualified",c:"#4fc1c6",t:"open"},{k:"proposal",n:"Proposal",c:"#f7e463",t:"open"},{k:"won",n:"Won",c:"#7ee08a",t:"won"},{k:"lost",n:"Lost",c:"#e8452c",t:"lost"}];
+const ACOL={call:"#4fc1c6",email:"#6f86ff",sms:"#f7e463",meeting:"#7ee08a",note:"#a9b3d6",stage:"#e8452c"};
+const ALAB={call:"Call",email:"Email",sms:"Text",meeting:"Meeting",note:"Note",stage:"Stage change"};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money=v=>"$"+Math.round(+v||0).toLocaleString();
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const uid=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)).replace(/-/g,"");
 const when=t=>new Date(t).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+const ago=t=>{if(!t)return"Never";const d=Math.floor((Date.now()-t)/864e5);return d<1?"Today":d===1?"Yesterday":d+" days ago"};
 const fmtDue=d=>{if(!d)return"";const [y,m,dd]=d.split("-").map(Number);return new Date(y,m-1,dd).toLocaleDateString([], {month:"short",day:"numeric"})};
+const strip=o=>{const d={...o};delete d.id;return d};
+const LS={get(k,d){try{const v=localStorage.getItem("crmninja."+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem("crmninja."+k,JSON.stringify(v))}catch(e){}}};
 
-let db=null,user=null,me=null,names={},people=[];
-let leads=[],acts=[],tasks=[],ready={l:0,a:0,t:0};
-let view="pipeline",cur=null,taskFilter="mine",q="";
+let db=null,user=null,dl=null,me=null,names={},people=[];
+let leads=[],acts=[],tasks=[],views=[],cfg=null,ready={l:0};
+let view="pipeline",cur=null,taskFilter="mine",sel=new Set(),activeList="";
+let F=LS.get("filter",{q:"",stage:"",owner:"",tag:"",source:"",contacted:"",task:"",vmin:"",vmax:""});
+let sortK=LS.get("sortK","updatedAt"),sortD=LS.get("sortD",-1);
 
+/* config */
+const stages=()=>(cfg&&cfg.stages&&cfg.stages.length?cfg.stages:DEF_STAGES);
+const fields=()=>(cfg&&cfg.fields)||[];
+const stg=k=>stages().find(s=>s.k===k)||stages()[0];
+const isOpen=l=>stg(l.stage).t==="open";
+async function saveCfg(c){cfg=c;render();try{await db.doc("config/main").set(c)}catch(e){toast("Couldn't save settings")}}
+
+/* lead helpers */
+function contactsOf(l){if(Array.isArray(l.contacts))return l.contacts;if(l.contact||l.phone||l.email)return[{name:l.contact||"",title:"",phone:l.phone||"",email:l.email||""}];return[]}
+const primary=l=>contactsOf(l)[0]||{};
 function nm(id){return id?(names[id]||"Teammate"):"Unassigned"}
 async function resolveNames(ids){
  if(!user)return;ids=[...new Set(ids.filter(Boolean))].filter(i=>!(i in names));if(!ids.length)return;
  try{const ps=await user.profiles(ids);for(const i of ids)names[i]=(ps[i]&&ps[i].name)||"Teammate";render()}catch(e){}
 }
+async function loadPeople(){if(!user)return;try{const hits=await user.search("");people=hits||[];for(const h of people)names[h.id]=h.name||names[h.id]||"Teammate"}catch(e){}}
+function ownerOpts(selv,blank){const ids=new Set(people.map(p=>p.id));if(me)ids.add(me);leads.forEach(l=>l.owner&&ids.add(l.owner));
+ return (blank?`<option value="">${blank}</option>`:"")+`<option value="">Unassigned</option>`+[...ids].map(i=>`<option value="${esc(i)}" ${i===selv?"selected":""}>${esc((i===me&&user?"Me – ":"")+nm(i))}</option>`).join("")}
+const stageOpts=(selv,blank)=>(blank?`<option value="">${blank}</option>`:"")+stages().map(s=>`<option value="${esc(s.k)}" ${s.k===selv?"selected":""}>${esc(s.n)}</option>`).join("");
+const allTags=()=>[...new Set(leads.flatMap(l=>l.tags||[]))].sort((a,b)=>a.localeCompare(b));
+const allSources=()=>[...new Set(leads.map(l=>l.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+const openTasksFor=id=>tasks.filter(t=>t.leadId===id&&!t.done).sort((a,b)=>(a.due||"9").localeCompare(b.due||"9"));
+function lastContact(l){let m=l.lastContact||0;return m}
 
-function setView(){const h=location.hash.slice(1);view=["pipeline","leads","tasks"].includes(h)?h:"pipeline";
- document.querySelectorAll("nav a").forEach(a=>{if(a.dataset.v===view)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});render()}
-window.addEventListener("hashchange",setView);
+/* filtering */
+let actIndex={};
+function buildIndex(){actIndex={};for(const a of acts){if(a.text)(actIndex[a.leadId]=actIndex[a.leadId]||[]).push(a.text.toLowerCase())}}
+function matches(l,f){
+ if(f.q){const s=f.q.toLowerCase();const hay=[l.name,l.source,l.desc,...(l.tags||[]),...contactsOf(l).flatMap(c=>[c.name,c.title,c.email,c.phone]),...Object.values(l.custom||{})].map(x=>String(x||"").toLowerCase()).join(" \u0001 ");
+  if(!hay.includes(s)&&!(actIndex[l.id]||[]).some(t=>t.includes(s)))return false}
+ if(f.stage==="_open"){if(!isOpen(l))return false}else if(f.stage&&l.stage!==f.stage)return false;
+ if(f.owner==="_none"){if(l.owner)return false}else if(f.owner&&l.owner!==f.owner)return false;
+ if(f.tag&&!(l.tags||[]).includes(f.tag))return false;
+ if(f.source&&l.source!==f.source)return false;
+ if(f.contacted){const lc=lastContact(l);if(f.contacted==="never"){if(lc)return false}else{const days=+f.contacted;if(lc&&Date.now()-lc<days*864e5)return false}}
+ if(f.task){const ot=openTasksFor(l.id),t=today();if(f.task==="overdue"&&!ot.some(x=>x.due&&x.due<t))return false;if(f.task==="none"&&ot.length)return false;if(f.task==="any"&&!ot.length)return false}
+ if(f.vmin!==""&&(+l.value||0)<+f.vmin)return false;
+ if(f.vmax!==""&&(+l.value||0)>+f.vmax)return false;
+ return true;
+}
+const filtered=()=>leads.filter(l=>matches(l,F));
+const filterOn=()=>Object.values(F).some(v=>v!=="");
+function setF(patch,keepList){Object.assign(F,patch);if(!keepList)activeList="";LS.set("filter",F);sel.clear();render()}
 
-function filtered(){if(!q)return leads;const s=q.toLowerCase();return leads.filter(l=>[l.name,l.contact,l.email,l.phone,l.source].some(x=>String(x||"").toLowerCase().includes(s)))}
-function openTasksFor(id){return tasks.filter(t=>t.leadId===id&&!t.done).sort((a,b)=>(a.due||"9").localeCompare(b.due||"9"))}
-
+/* stats */
 function stats(){
- const open=leads.filter(l=>!["won","lost"].includes(l.stage));
+ const open=leads.filter(isOpen);
  $("sOpen").textContent=money(open.reduce((s,l)=>s+(+l.value||0),0));
  $("sLeads").textContent=open.length;
  const t=today();$("sDue").textContent=tasks.filter(x=>!x.done&&x.due&&x.due<=t).length;
  const d=new Date(),m0=new Date(d.getFullYear(),d.getMonth(),1).getTime();
- $("sWon").textContent=money(leads.filter(l=>l.stage==="won"&&(l.wonAt||0)>=m0).reduce((s,l)=>s+(+l.value||0),0));
+ $("sWon").textContent=money(leads.filter(l=>stg(l.stage).t==="won"&&(l.wonAt||0)>=m0).reduce((s,l)=>s+(+l.value||0),0));
+ $("tagList").innerHTML=allTags().map(t=>`<option value="${esc(t)}">`).join("");
+ $("srcList").innerHTML=allSources().map(t=>`<option value="${esc(t)}">`).join("");
 }
+
+/* routing + render */
+function setView(){const h=location.hash.slice(1);view=["pipeline","leads","tasks","settings"].includes(h)?h:"pipeline";
+ document.querySelectorAll("nav a").forEach(a=>{if(a.dataset.v===view)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});render()}
+window.addEventListener("hashchange",setView);
 
 function render(){
  stats();
  const M=$("main");
- if(!db){return}
- if(!(ready.l)){M.innerHTML="";return}
- if(!leads.length&&view!=="tasks"){M.innerHTML=`<div class="welcome"><h2>Start your pipeline</h2><p>Add your first lead and the whole team will see it here.</p><button class="pri" data-new>+ Add first lead</button></div>`;return}
- if(view==="pipeline")renderBoard(M);else if(view==="leads")renderList(M);else renderTasks(M);
+ if(!db||!ready.l){M.innerHTML="";return}
+ if(view==="settings")return renderSettings(M);
+ if(view==="tasks")return renderTasks(M);
+ if(!leads.length){M.innerHTML=`<div class="welcome"><h2>Start your pipeline</h2><p>Add a lead by hand, or import a list from Close or a spreadsheet. Everyone you share this with sees the same leads.</p><div><button class="pri" data-new>+ Add a lead</button><button class="ghost" data-import>Import CSV</button></div></div>`;return}
+ if(view==="pipeline")renderBoard(M);else renderList(M);
+}
+
+function filterBar(){
+ const tags=allTags(),srcs=allSources();
+ return `<div class="fbar" role="group" aria-label="Filters">
+ <select data-f="stage" aria-label="Stage">${`<option value="">All stages</option><option value="_open" ${F.stage==="_open"?"selected":""}>Open stages only</option>`+stages().map(s=>`<option value="${esc(s.k)}" ${s.k===F.stage?"selected":""}>${esc(s.n)}</option>`).join("")}</select>
+ <select data-f="owner" aria-label="Owner"><option value="">Any owner</option><option value="_none" ${F.owner==="_none"?"selected":""}>Unassigned</option>${[...new Set([me,...people.map(p=>p.id),...leads.map(l=>l.owner)].filter(Boolean))].map(i=>`<option value="${esc(i)}" ${i===F.owner?"selected":""}>${esc((i===me&&user?"Me – ":"")+nm(i))}</option>`).join("")}</select>
+ <select data-f="tag" aria-label="Tag"><option value="">Any tag</option>${tags.map(t=>`<option ${t===F.tag?"selected":""}>${esc(t)}</option>`).join("")}</select>
+ <select data-f="source" aria-label="Source"><option value="">Any source</option>${srcs.map(t=>`<option ${t===F.source?"selected":""}>${esc(t)}</option>`).join("")}</select>
+ <select data-f="contacted" aria-label="Last contacted"><option value="">Contacted any time</option><option value="never" ${F.contacted==="never"?"selected":""}>Never contacted</option><option value="7" ${F.contacted==="7"?"selected":""}>Not contacted in 7 days</option><option value="30" ${F.contacted==="30"?"selected":""}>Not contacted in 30 days</option></select>
+ <select data-f="task" aria-label="Tasks"><option value="">Any tasks</option><option value="overdue" ${F.task==="overdue"?"selected":""}>Has overdue task</option><option value="any" ${F.task==="any"?"selected":""}>Has open task</option><option value="none" ${F.task==="none"?"selected":""}>No open task</option></select>
+ <span class="lab">Value $</span><input data-f="vmin" type="number" min="0" placeholder="min" value="${esc(F.vmin)}" aria-label="Minimum value"><input data-f="vmax" type="number" min="0" placeholder="max" value="${esc(F.vmax)}" aria-label="Maximum value">
+ ${filterOn()?`<button class="ghost sm" data-clear>Clear filters</button><button class="sm" data-savelist>Save as list</button>`:""}
+ </div>`;
 }
 
 function renderBoard(M){
  const L=filtered(),t=today();
- M.innerHTML=`<div class="board">${STAGES.map(s=>{const cs=L.filter(l=>(l.stage||"new")===s.k).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
-  return `<section class="col" data-stage="${s.k}" style="--c:${s.c}"><h2>${s.n}<small>${cs.length} · ${money(cs.reduce((a,l)=>a+(+l.value||0),0))}</small></h2>
-  ${cs.map(l=>{const nt=openTasksFor(l.id)[0];return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><div class="meta"><span>${esc(l.contact||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}</section>`}).join("")}</div>`;
+ M.innerHTML=filterBar()+`<div class="board">${stages().map(s=>{const cs=L.filter(l=>(stg(l.stage).k)===s.k).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+  return `<section class="col" data-stage="${esc(s.k)}" style="--c:${esc(s.c)}"><h2>${esc(s.n)}<small>${cs.length} · ${money(cs.reduce((a,l)=>a+(+l.value||0),0))}</small></h2>
+  ${cs.map(l=>{const nt=openTasksFor(l.id)[0],p=primary(l);return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><div class="meta"><span>${esc(p.name||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span><span>${(l.tags||[]).slice(0,2).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}</section>`}).join("")}</div>`;
 }
 
+const COLS=[["name","Lead"],["contact","Contact"],["phone","Phone"],["email","Email"],["stage","Stage"],["value","Value"],["owner","Owner"],["tags","Tags"],["lastContact","Last contact"],["next","Next task"]];
+function sortVal(l,k){const p=primary(l);switch(k){case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
 function renderList(M){
- const L=filtered().slice().sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
- M.innerHTML=`<table class="stack"><thead><tr><th>Lead</th><th>Contact</th><th>Phone</th><th>Stage</th><th>Value</th><th>Owner</th><th>Next task</th></tr></thead><tbody>${L.map(l=>{const s=SC[l.stage]||SC.new,nt=openTasksFor(l.id)[0];
- return `<tr class="row" data-id="${esc(l.id)}" tabindex="0"><td><b>${esc(l.name)}</b></td><td>${esc(l.contact||"")}</td><td>${esc(l.phone||"")}</td><td><span class="pill" style="--c:${s.c}">${s.n}</span></td><td>${l.value?money(l.value):""}</td><td>${esc(nm(l.owner))}</td><td>${nt?esc(nt.text)+(nt.due?" · "+fmtDue(nt.due):""):""}</td></tr>`}).join("")}</tbody></table>${L.length?"":`<p class="empty">No leads match “${esc(q)}”.</p>`}`;
+ const L=filtered().sort((a,b)=>{const x=sortVal(a,sortK),y=sortVal(b,sortK);return(x<y?-1:x>y?1:0)*sortD});
+ const visSel=L.filter(l=>sel.has(l.id));
+ const list=views.slice().sort((a,b)=>(a.name||"").localeCompare(b.name||""));
+ M.innerHTML=`<div class="lwrap"><aside class="lists"><h3>Lists</h3>
+  <button class="li" data-list="" aria-pressed="${!activeList&&!filterOn()}"><span>All leads</span><span>${leads.length}</span></button>
+  ${list.map(v=>`<button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${esc(v.name)}</span><span>${leads.filter(l=>matches(l,{...blankF(),...v.filter})).length}</span></button>`).join("")}
+  ${list.length?"":`<p class="empty">Filter the leads, then "Save as list" to keep that view for the whole team.</p>`}
+ </aside><div>${filterBar()}
+ <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user?`<button class="ghost sm" data-export>Export CSV</button>`:""}<button class="ghost sm" data-import>Import</button></div>
+ ${visSel.length?`<div class="bulk"><b>${visSel.length} selected</b>
+  <select id="bStage" aria-label="Move to stage">${stageOpts("","Move to stage…")}</select>
+  <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
+  <input id="bTag" list="tagList" placeholder="Tag" style="width:130px;min-height:36px;font-size:14px" aria-label="Tag"><button class="sm" data-btag="add">Add tag</button><button class="sm ghost" data-btag="rm">Remove tag</button>
+  <button class="sm danger" data-bdel>Delete</button><button class="sm ghost" data-bnone>Clear selection</button></div>`:""}
+ <div class="scroll"><table class="stack"><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${COLS.map(([k,n])=>`<th><button data-sort="${k}">${n}${sortK===k?(sortD>0?" ▲":" ▼"):""}</button></th>`).join("")}</tr></thead>
+ <tbody>${L.map(l=>{const p=primary(l),nt=openTasksFor(l.id)[0];
+ return `<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>
+ <td class="nm" data-l="Lead" data-open="${esc(l.id)}" tabindex="0"><b>${esc(l.name)}</b>${contactsOf(l).length>1?` <span class="mute" style="font-size:13px">+${contactsOf(l).length-1}</span>`:""}</td><td data-l="Contact">${esc(p.name||"")}</td><td data-l="Phone">${esc(p.phone||"")}</td><td data-l="Email">${esc(p.email||"")}</td>
+ <td data-l="Stage"><select data-istage="${esc(l.id)}" aria-label="Stage">${stageOpts(stg(l.stage).k)}</select></td><td data-l="Value">${l.value?money(l.value):""}</td>
+ <td data-l="Owner"><select data-iowner="${esc(l.id)}" aria-label="Owner">${ownerOpts(l.owner||"")}</select></td>
+ <td data-l="Tags">${(l.tags||[]).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</td><td data-l="Last contact">${ago(l.lastContact)}</td><td data-l="Next task">${nt?esc(nt.text)+(nt.due?" · "+fmtDue(nt.due):""):""}</td></tr>`}).join("")}</tbody></table></div>
+ ${L.length?"":`<p class="empty">No leads match these filters.</p>`}</div></div>`;
 }
+const blankF=()=>({q:"",stage:"",owner:"",tag:"",source:"",contacted:"",task:"",vmin:"",vmax:""});
 
 function renderTasks(M){
  const t=today();let T=tasks.slice();
@@ -226,127 +379,282 @@ function renderTasks(M){
  g.Done=g.Done.sort((a,b)=>(b.doneAt||0)-(a.doneAt||0)).slice(0,20);
  for(const k of ["Overdue","Today","Upcoming"])g[k].sort((a,b)=>a.due.localeCompare(b.due));
  M.innerHTML=`<div class="seg"><button data-tf="mine" aria-pressed="${taskFilter==="mine"}">My tasks</button><button data-tf="all" aria-pressed="${taskFilter==="all"}">Everyone's</button></div>
- ${Object.entries(g).filter(([,v])=>v.length).map(([k,v])=>`<div class="tgroup"><h2>${k} <small style="color:var(--mute);font-size:15px">${v.length}</small></h2>${v.map(x=>{const l=lead(x.leadId);return `<div class="task ${x.done?"done":""} ${k==="Overdue"?"late":""}"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${l?`<a href="#${view}" data-open="${esc(l.id)}" style="color:var(--teal)">${esc(l.name)}</a> · `:""}<b>${x.due?fmtDue(x.due):""}</b> · ${esc(nm(x.owner))}</small></div></div>`}).join("")}</div>`).join("")||`<p class="empty">No tasks yet. Open a lead to add a follow-up.</p>`}`;
+ ${Object.entries(g).filter(([,v])=>v.length).map(([k,v])=>`<div class="tgroup"><h2>${k} <small class="mute" style="font-size:15px">${v.length}</small></h2>${v.map(x=>{const l=lead(x.leadId);return `<div class="task ${x.done?"done":""} ${k==="Overdue"?"late":""}"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${l?`<a href="#tasks" data-open="${esc(l.id)}" style="color:var(--teal)">${esc(l.name)}</a> · `:""}<b>${x.due?fmtDue(x.due):""}</b> · ${esc(nm(x.owner))}</small></div></div>`}).join("")}</div>`).join("")||`<p class="empty">No tasks yet. Open a lead to add a follow-up.</p>`}`;
+}
+
+/* settings */
+let draftStages=null,draftFields=null;
+function renderSettings(M){
+ if(!draftStages)draftStages=stages().map(s=>({...s}));
+ if(!draftFields)draftFields=fields().map(f=>({...f}));
+ const cnt=k=>leads.filter(l=>stg(l.stage).k===k).length;
+ M.innerHTML=`<div class="set">
+ <section class="box"><h3>Pipeline stages</h3><p class="mute">Rename, recolour, reorder or add stages. "Won" and "Lost" types count as closed. A stage with leads in it can't be removed until they're moved.</p>
+  ${draftStages.map((s,i)=>`<div class="srow"><input type="text" value="${esc(s.n)}" data-sn="${i}" aria-label="Stage name"><input type="color" value="${esc(s.c)}" data-sc="${i}" aria-label="Colour"><select data-st="${i}" aria-label="Type"><option value="open" ${s.t==="open"?"selected":""}>Open</option><option value="won" ${s.t==="won"?"selected":""}>Won</option><option value="lost" ${s.t==="lost"?"selected":""}>Lost</option></select><button class="sm ghost" data-sup="${i}" aria-label="Move up" ${i?"":"disabled"}>↑</button><button class="sm ghost" data-sdn="${i}" aria-label="Move down" ${i<draftStages.length-1?"":"disabled"}>↓</button><button class="sm danger" data-sdel="${i}" ${cnt(s.k)||draftStages.length<2?"disabled":""} title="${cnt(s.k)} leads">✕</button></div>`).join("")}
+  <div class="btns" style="margin-top:8px"><button class="ghost sm" data-sadd>+ Add stage</button><button class="pri sm" data-ssave>Save stages</button><button class="ghost sm" data-sreset>Undo changes</button></div>
+ </section>
+ <section class="box"><h3>Custom fields</h3><p class="mute">Extra fields shown on every lead, in import and in export (e.g. Monthly volume, Processor, Industry).</p>
+  ${draftFields.map((f,i)=>`<div class="srow"><input type="text" value="${esc(f.n)}" data-fn="${i}" aria-label="Field name"><select data-ft="${i}" aria-label="Type"><option value="text" ${f.type==="text"?"selected":""}>Text</option><option value="number" ${f.type==="number"?"selected":""}>Number</option><option value="date" ${f.type==="date"?"selected":""}>Date</option><option value="select" ${f.type==="select"?"selected":""}>Dropdown</option></select>${f.type==="select"?`<input type="text" value="${esc((f.options||[]).join(", "))}" data-fo="${i}" placeholder="Options, comma separated" aria-label="Options">`:""}<button class="sm danger" data-fdel="${i}" aria-label="Remove field">✕</button></div>`).join("")||`<p class="empty">No custom fields yet.</p>`}
+  <div class="btns" style="margin-top:8px"><button class="ghost sm" data-fadd>+ Add field</button><button class="pri sm" data-fsave>Save fields</button></div>
+ </section>
+ <section class="box"><h3>Saved lists</h3><p class="mute">Lists are saved filters shared with the team. Create them from the Leads page with "Save as list".</p>
+  ${views.map(v=>`<div class="srow"><input type="text" value="${esc(v.name)}" data-vn="${esc(v.id)}" aria-label="List name"><button class="sm" data-vren="${esc(v.id)}">Rename</button><button class="sm danger" data-vdel="${esc(v.id)}">Delete</button></div>`).join("")||`<p class="empty">No saved lists yet.</p>`}
+ </section>
+ <section class="box"><h3>Data</h3><p class="mute">${leads.length} leads · ${tasks.length} tasks · ${acts.length} activities${user?"":" · local mode: saved in this browser only"}</p>
+  <div class="btns"><button class="ghost sm" data-import>Import CSV</button>${dl||!user?`<button class="ghost sm" data-export>Export all leads</button>`:""}</div>
+ </section></div>`;
 }
 
 /* drawer */
-async function fillOwners(sel){
- const o=$("fOwner");let opts=[["","Unassigned"]];
- if(user){try{const hits=await user.search("");people=hits||[];for(const h of people){names[h.id]=h.name||names[h.id]||"Teammate"}}catch(e){}}
- const ids=new Set(people.map(p=>p.id));if(me)ids.add(me);if(sel)ids.add(sel);
- for(const i of ids)opts.push([i,(i===me&&user?"Me – ":"")+nm(i)]);
- o.innerHTML=opts.map(([v,n])=>`<option value="${esc(v)}">${esc(n)}</option>`).join("");o.value=sel||"";
-}
-function openLead(id){
- cur=id?leads.find(l=>l.id===id):null;const l=cur||{stage:"new",owner:me};
+function contactRow(c,i){return `<div class="crow" data-ci="${i}"><input placeholder="Name" value="${esc(c.name||"")}" data-cf="name" aria-label="Contact name"><input placeholder="Title" value="${esc(c.title||"")}" data-cf="title" aria-label="Title"><input placeholder="Phone" type="tel" value="${esc(c.phone||"")}" data-cf="phone" aria-label="Phone"><input placeholder="Email" type="email" value="${esc(c.email||"")}" data-cf="email" aria-label="Email">
+ <div class="acts reach">${reach(c)}<button type="button" class="sm ghost" data-crm="${i}" style="margin-left:auto">Remove</button></div></div>`}
+function reach(c){const ph=(c.phone||"").replace(/[^\d+]/g,"");return (ph?`<a href="tel:${esc(ph)}" data-log="call">Call</a><a href="sms:${esc(ph)}" data-log="sms">Text</a>`:"")+(c.email?`<a href="mailto:${esc(c.email)}" data-log="email">Email</a>`:"")+(ph||c.email?`<span class="mute" style="font-size:13px">${esc([c.phone,c.email].filter(Boolean).join(" · "))}</span>`:"")}
+function readContacts(){return [...document.querySelectorAll("#fContacts .crow")].map(r=>{const o={};r.querySelectorAll("[data-cf]").forEach(i=>o[i.dataset.cf]=i.value.trim());return o}).filter(c=>c.name||c.phone||c.email||c.title)}
+function customInputs(l){return fields().map(f=>{const v=(l.custom||{})[f.k]??"";const id="cf_"+f.k;
+ if(f.type==="select")return `<label>${esc(f.n)}<select data-cust="${esc(f.k)}"><option value=""></option>${(f.options||[]).map(o=>`<option ${o===v?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
+ return `<label>${esc(f.n)}<input data-cust="${esc(f.k)}" type="${f.type==="number"?"number":f.type==="date"?"date":"text"}" value="${esc(v)}"></label>`}).join("")}
+async function openLead(id){
+ cur=id?leads.find(l=>l.id===id):null;const l=cur||{stage:stages()[0].k,owner:me};
  $("dName").textContent=cur?cur.name:"New lead";
- $("fName").value=l.name||"";$("fContact").value=l.contact||"";$("fPhone").value=l.phone||"";$("fEmail").value=l.email||"";
- $("fStage").value=l.stage||"new";$("fValue").value=l.value||"";$("fSource").value=l.source||"";$("fDesc").value=l.desc||"";
+ $("fName").value=l.name||"";$("fStage").innerHTML=stageOpts(stg(l.stage).k);$("fValue").value=l.value||"";$("fSource").value=l.source||"";$("fDesc").value=l.desc||"";$("fTags").value=(l.tags||[]).join(", ");
+ $("fCustom").innerHTML=customInputs(l);
+ const cs=contactsOf(l);$("fContacts").innerHTML=(cs.length?cs:[{}]).map(contactRow).join("");
  $("fDel").style.display=cur?"":"none";$("dMore").style.display=cur?"":"none";$("fSave").textContent=cur?"Save changes":"Create lead";
- fillOwners(l.owner);drawDetail();
- $("drawer").classList.add("open");$("drawer").setAttribute("aria-hidden","false");setTimeout(()=>$("fName").focus(),30);
+ $("fOwner").innerHTML=ownerOpts(l.owner||"");drawDetail();openOv("drawer");setTimeout(()=>$("fName").focus(),30);
+ await loadPeople();$("fOwner").innerHTML=ownerOpts($("fOwner").value||l.owner||"");
 }
-function closeLead(){$("drawer").classList.remove("open");$("drawer").setAttribute("aria-hidden","true");cur=null}
+function openOv(id){$(id).classList.add("open");$(id).setAttribute("aria-hidden","false")}
+function closeOv(id){$(id).classList.remove("open");$(id).setAttribute("aria-hidden","true");if(id==="drawer")cur=null}
 function drawDetail(){
  if(!cur)return;const l=leads.find(x=>x.id===cur.id)||cur;
- const ph=(l.phone||"").replace(/[^\d+]/g,"");
- $("reach").innerHTML=(ph?`<a href="tel:${esc(ph)}" data-log="call">Call</a><a href="sms:${esc(ph)}" data-log="sms">Text</a>`:"")+(l.email?`<a href="mailto:${esc(l.email)}" data-log="email">Email</a>`:"")+
-  `<small>${esc([l.phone,l.email].filter(Boolean).join(" · ")||"Add a phone or email to call, text or email from here.")}${ph||l.email?" — opens your phone or email app, then log what happened below.":""}</small>`;
  const T=tasks.filter(t=>t.leadId===l.id).sort((a,b)=>(a.done-b.done)||(a.due||"9").localeCompare(b.due||"9"));
- $("dTasks").innerHTML=T.map(x=>`<div class="task ${x.done?"done":""}" style="background:var(--panel2)"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${x.due?fmtDue(x.due)+" · ":""}${esc(nm(x.owner))}</small></div><button class="ghost" data-tdel="${esc(x.id)}" aria-label="Delete task">✕</button></div>`).join("")||`<p class="empty">No follow-ups yet.</p>`;
+ $("dTasks").innerHTML=T.map(x=>`<div class="task ${x.done?"done":""}" style="background:var(--panel2)"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${x.due?fmtDue(x.due)+" · ":""}${esc(nm(x.owner))}</small></div><button class="ghost sm" data-tdel="${esc(x.id)}" aria-label="Delete task">✕</button></div>`).join("")||`<p class="empty">No follow-ups yet.</p>`;
  const A=acts.filter(a=>a.leadId===l.id).sort((a,b)=>b.at-a.at);
- $("dActs").innerHTML=A.map(a=>`<div class="act" style="--c:${ACOL[a.type]||"var(--line)"}"><small>${ALAB[a.type]||"Note"}${a.outcome?" · "+esc(a.outcome):""} · ${esc(nm(a.by))} · ${when(a.at)}</small>${a.text?`<p>${esc(a.text)}</p>`:""}</div>`).join("")||`<p class="empty">Nothing logged yet.</p>`;
+ $("dActs").innerHTML=A.map(a=>`<div class="act" style="--c:${ACOL[a.type]||"var(--line)"}"><small>${ALAB[a.type]||"Note"}${a.outcome?" · "+esc(a.outcome):""} · ${esc(nm(a.by))} · ${when(a.at)}</small>${a.text?`<p>${esc(a.text)}</p>`:""}${a.type!=="stage"?`<button class="ghost sm" data-adel="${esc(a.id)}" aria-label="Delete entry">✕</button>`:""}</div>`).join("")||`<p class="empty">Nothing logged yet.</p>`;
  resolveNames([...A.map(a=>a.by),...T.map(t=>t.owner),l.owner]);
 }
 
 /* writes */
+async function putLead(id,d){await db.doc("leads/"+id).set(d)}
+function readForm(old){
+ const now=Date.now(),custom={};document.querySelectorAll("[data-cust]").forEach(i=>{if(i.value!=="")custom[i.dataset.cust]=i.type==="number"?+i.value:i.value});
+ const d={...strip(old),name:$("fName").value.trim(),contacts:readContacts(),stage:$("fStage").value,value:+$("fValue").value||0,owner:$("fOwner").value,source:$("fSource").value.trim(),desc:$("fDesc").value.trim(),
+  tags:[...new Set($("fTags").value.split(",").map(s=>s.trim()).filter(Boolean))],custom,createdAt:old.createdAt||now,createdBy:old.createdBy||me||"",updatedAt:now,wonAt:old.wonAt||0,lastContact:old.lastContact||0};
+ delete d.contact;delete d.phone;delete d.email;
+ if(stg(d.stage).t==="won"&&stg(old.stage||"").t!=="won")d.wonAt=now;
+ return d;
+}
 async function saveLead(e){
  e.preventDefault();if(!db)return;
- const now=Date.now(),id=cur?cur.id:uid(),old=cur||{};
- const d={name:$("fName").value.trim(),contact:$("fContact").value.trim(),phone:$("fPhone").value.trim(),email:$("fEmail").value.trim(),stage:$("fStage").value,value:+$("fValue").value||0,owner:$("fOwner").value,source:$("fSource").value.trim(),desc:$("fDesc").value.trim(),createdAt:old.createdAt||now,createdBy:old.createdBy||me||"",updatedAt:now,wonAt:old.wonAt||0};
+ const old=cur?leads.find(l=>l.id===cur.id)||cur:{},id=cur?cur.id:uid(),d=readForm(old);
  if(!d.name){$("fName").focus();return}
- if(d.stage==="won"&&old.stage!=="won")d.wonAt=now;
- try{await db.doc("leads/"+id).set(d);
-  if(cur&&old.stage!==d.stage)logAct(id,"stage","",`${SC[old.stage]?.n||"New"} → ${SC[d.stage].n}`);
-  if(!cur){cur={id,...d};$("dName").textContent=d.name;$("fDel").style.display="";$("dMore").style.display="";$("fSave").textContent="Save changes";drawDetail();toast("Lead created")}else toast("Saved")}
- catch(err){toast("Couldn't save — you may only have view access")}
+ try{await putLead(id,d);
+  if(cur&&old.stage!==d.stage)logAct(id,"stage","",`${stg(old.stage).n} → ${stg(d.stage).n}`);
+  if(!cur){cur={id,...d};$("dName").textContent=d.name;$("fDel").style.display="";$("dMore").style.display="";$("fSave").textContent="Save changes";drawDetail();toast("Lead created")}else{$("dName").textContent=d.name;toast("Saved")}}
+ catch(err){toast("Couldn't save. You may only have view access.")}
 }
-async function moveStage(id,stage){
- const l=leads.find(x=>x.id===id);if(!l||l.stage===stage)return;
- const d={...l};delete d.id;d.stage=stage;d.updatedAt=Date.now();if(stage==="won")d.wonAt=Date.now();
- try{await db.doc("leads/"+id).set(d);logAct(id,"stage","",`${SC[l.stage]?.n||"New"} → ${SC[stage].n}`)}catch(e){toast("Couldn't move that lead")}
+async function patchLead(id,patch,silent){
+ const l=leads.find(x=>x.id===id);if(!l)return;const d={...strip(l),...patch,updatedAt:Date.now()};
+ if(patch.stage&&patch.stage!==l.stage&&stg(patch.stage).t==="won")d.wonAt=Date.now();
+ try{await putLead(id,d);if(patch.stage&&patch.stage!==l.stage)logAct(id,"stage","",`${stg(l.stage).n} → ${stg(patch.stage).n}`)}catch(e){if(!silent)toast("Couldn't update "+l.name);throw e}
 }
 async function logAct(leadId,type,text,outcome){
- try{await db.doc("activities/"+uid()).set({leadId,type,text,outcome:outcome||"",by:me||"",at:Date.now()})}catch(e){toast("Couldn't log that")}
+ try{await db.doc("activities/"+uid()).set({leadId,type,text,outcome:outcome||"",by:me||"",at:Date.now()});
+  if(["call","email","sms","meeting"].includes(type)){const l=leads.find(x=>x.id===leadId);if(l)await putLead(leadId,{...strip(l),lastContact:Date.now(),updatedAt:Date.now()})}}catch(e){toast("Couldn't log that")}
 }
 let undoFn=null,tt=0;
-function toast(m,undo){$("tMsg").textContent=m;undoFn=undo||null;$("tUndo").style.display=undo?"":"none";$("toast").classList.add("show");clearTimeout(tt);tt=setTimeout(()=>$("toast").classList.remove("show"),undo?7000:2500)}
+function toast(m,undo){$("tMsg").textContent=m;undoFn=undo||null;$("tUndo").style.display=undo?"":"none";$("toast").classList.add("show");clearTimeout(tt);tt=setTimeout(()=>$("toast").classList.remove("show"),undo?8000:2800)}
 $("tUndo").onclick=()=>{if(undoFn)undoFn();$("toast").classList.remove("show")};
 
-async function delLead(){
- if(!cur)return;const l=leads.find(x=>x.id===cur.id);if(!l)return;const d={...l};delete d.id;
- const myT=tasks.filter(t=>t.leadId===l.id),myA=acts.filter(a=>a.leadId===l.id);
- try{await db.doc("leads/"+l.id).delete();for(const t of myT)db.doc("tasks/"+t.id).delete();for(const a of myA)db.doc("activities/"+a.id).delete();closeLead();
-  toast(`Deleted ${l.name}`,async()=>{await db.doc("leads/"+l.id).set(d);for(const t of myT){const x={...t};delete x.id;db.doc("tasks/"+t.id).set(x)}for(const a of myA){const x={...a};delete x.id;db.doc("activities/"+a.id).set(x)}})}
- catch(e){toast("Couldn't delete")}
+async function deleteLeads(ids){
+ const saved=[];
+ for(const id of ids){const l=leads.find(x=>x.id===id);if(!l)continue;const T=tasks.filter(t=>t.leadId===id),A=acts.filter(a=>a.leadId===id);saved.push({l,T,A});
+  try{await db.doc("leads/"+id).delete();for(const t of T)await db.doc("tasks/"+t.id).delete();for(const a of A)await db.doc("activities/"+a.id).delete()}catch(e){toast("Couldn't delete some leads");break}}
+ sel.clear();
+ toast(`Deleted ${saved.length} lead${saved.length===1?"":"s"}`,async()=>{for(const {l,T,A} of saved){await db.doc("leads/"+l.id).set(strip(l));for(const t of T)await db.doc("tasks/"+t.id).set(strip(t));for(const a of A)await db.doc("activities/"+a.id).set(strip(a))}});
 }
-async function toggleTask(id,done){const t=tasks.find(x=>x.id===id);if(!t)return;const d={...t};delete d.id;d.done=done;d.doneAt=done?Date.now():0;try{await db.doc("tasks/"+id).set(d)}catch(e){toast("Couldn't update task")}}
+async function toggleTask(id,done){const t=tasks.find(x=>x.id===id);if(!t)return;try{await db.doc("tasks/"+id).set({...strip(t),done,doneAt:done?Date.now():0})}catch(e){toast("Couldn't update task")}}
+async function bulk(fn,label){const ids=filtered().filter(l=>sel.has(l.id)).map(l=>l.id);let n=0;for(const id of ids){try{await fn(id);n++}catch(e){}if(ids.length>20&&n%10===0)$("msg").textContent=`${label}: ${n} of ${ids.length}…`}$("msg").textContent="";toast(`${label}: ${n} lead${n===1?"":"s"}`)}
+
+/* CSV */
+function parseCSV(text){
+ const rows=[];let row=[],f="",q=false;text=text.replace(/^﻿/,"");
+ const delim=(text.split("\n")[0].match(/\t/g)||[]).length>(text.split("\n")[0].match(/,/g)||[]).length?"\t":",";
+ for(let i=0;i<text.length;i++){const c=text[i];
+  if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+  else if(c==='"')q=true;else if(c===delim){row.push(f);f=""}else if(c==="\n"||c==="\r"){if(c==="\r"&&text[i+1]==="\n")i++;row.push(f);f="";if(row.some(x=>x.trim()!==""))rows.push(row);row=[]}else f+=c}
+ row.push(f);if(row.some(x=>x.trim()!==""))rows.push(row);return rows;
+}
+const csvCell=v=>{v=String(v??"");return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+const IMPORT_FIELDS=()=>[["","Don't import"],["name","Company / lead name"],["c.name","Contact name"],["c.first","Contact first name"],["c.last","Contact last name"],["c.title","Contact title"],["c.phone","Contact phone"],["c.email","Contact email"],["stage","Stage"],["value","Deal value"],["owner","Owner (name)"],["source","Source"],["tags","Tags"],["desc","About / description"],["note","Note (logged as activity)"],...fields().map(f=>["x."+f.k,f.n+" (custom)"])];
+function guess(h){h=h.toLowerCase().trim();
+ const fl=fields().find(f=>f.n.toLowerCase()===h);if(fl)return"x."+fl.k;
+ if(/^(company|lead|lead name|business|business name|organization|organisation|account|display_name|name)$/.test(h))return"name";
+ if(/(first)/.test(h))return"c.first";if(/(last|surname)/.test(h))return"c.last";
+ if(/contact.*name|^contact$|full name|person/.test(h))return"c.name";
+ if(/title|position|role/.test(h))return"c.title";if(/phone|mobile|cell|tel/.test(h))return"c.phone";if(/e-?mail/.test(h))return"c.email";
+ if(/stage|status/.test(h))return"stage";if(/value|amount|deal|revenue/.test(h))return"value";if(/owner|rep|assigned/.test(h))return"owner";
+ if(/source|origin|channel/.test(h))return"source";if(/tag|label|list/.test(h))return"tags";if(/desc|about|summary/.test(h))return"desc";if(/note|comment/.test(h))return"note";return""}
+let iRows=[];
+function impStep(n){$("iStep1").style.display=n===1?"":"none";$("iStep2").style.display=n===2?"":"none"}
+function openImport(){impStep(1);$("iPaste").value="";$("iFile").value="";$("iProg").textContent="";$("iGo").disabled=false;openOv("imp");loadPeople()}
+$("iFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;$("iPaste").value=await f.text()});
+$("iNext").onclick=()=>{iRows=parseCSV($("iPaste").value);if(iRows.length<2){toast("Need a header row and at least one data row");return}
+ const H=iRows[0],opts=IMPORT_FIELDS();
+ $("iInfo").textContent=`${iRows.length-1} rows found. Match each column to a field.`;
+ $("iMap").innerHTML=H.map((h,i)=>{const g=guess(h);return `<tr><td><b>${esc(h)}</b></td><td class="mute">${esc((iRows[1]||[])[i]||"")}</td><td><select data-map="${i}">${opts.map(([v,n])=>`<option value="${esc(v)}" ${v===g?"selected":""}>${esc(n)}</option>`).join("")}</select></td></tr>`}).join("");
+ $("iStage").innerHTML=stageOpts(stages()[0].k);$("iOwner").innerHTML=ownerOpts(me||"");impStep(2)};
+$("iBack").onclick=()=>impStep(1);
+$("iGo").onclick=async()=>{
+ const map=[...document.querySelectorAll("[data-map]")].map(s=>s.value);
+ if(!map.includes("name")&&!map.includes("c.name")&&!map.includes("c.email")){toast("Match at least a company name, contact name or email");return}
+ $("iGo").disabled=true;
+ const byName=new Map(leads.map(l=>[(l.name||"").toLowerCase(),l])),byEmail=new Map();leads.forEach(l=>contactsOf(l).forEach(c=>c.email&&byEmail.set(c.email.toLowerCase(),l)));
+ const ownerByName=new Map([...Object.entries(names)].map(([i,n])=>[String(n).toLowerCase(),i]));
+ const stageByName=new Map(stages().flatMap(s=>[[s.n.toLowerCase(),s.k],[s.k,s.k]]));
+ const dup=$("iDup").value,tag=$("iTag").value.trim(),groups=new Map(),now=Date.now();let skipped=0;
+ for(const r of iRows.slice(1)){
+  const c={},rec={custom:{},tags:[]};let first="",last="",note="";
+  map.forEach((m,i)=>{const v=(r[i]||"").trim();if(!m||!v)return;
+   if(m==="c.first")first=v;else if(m==="c.last")last=v;else if(m.startsWith("c."))c[m.slice(2)]=v;else if(m.startsWith("x.")){const f=fields().find(x=>"x."+x.k===m);rec.custom[m.slice(2)]=f&&f.type==="number"?+v.replace(/[^\d.-]/g,"")||0:v}
+   else if(m==="tags")rec.tags.push(...v.split(/[,;|]/).map(s=>s.trim()).filter(Boolean));else if(m==="value")rec.value=+v.replace(/[^\d.-]/g,"")||0;else if(m==="note")note=v;else rec[m]=v});
+  if(!c.name&&(first||last))c.name=[first,last].filter(Boolean).join(" ");
+  const name=rec.name||c.name||c.email;if(!name)continue;
+  const key=name.toLowerCase();
+  let g=groups.get(key);
+  if(!g){g={name,stage:stageByName.get((rec.stage||"").toLowerCase())||$("iStage").value,value:rec.value||0,owner:(rec.owner&&ownerByName.get(rec.owner.toLowerCase()))||$("iOwner").value,source:rec.source||"",desc:rec.desc||"",tags:[],custom:{},contacts:[],notes:[]};groups.set(key,g)}
+  g.tags.push(...rec.tags);Object.assign(g.custom,rec.custom);if(rec.value&&!g.value)g.value=rec.value;
+  if(c.name||c.email||c.phone)g.contacts.push({name:c.name||"",title:c.title||"",phone:c.phone||"",email:c.email||""});if(note)g.notes.push(note);
+ }
+ let n=0,merged=0;const total=groups.size;
+ for(const g of groups.values()){
+  if(tag)g.tags.push(tag);g.tags=[...new Set(g.tags)];
+  const ex=byName.get(g.name.toLowerCase())||g.contacts.map(c=>c.email&&byEmail.get(c.email.toLowerCase())).find(Boolean);
+  try{
+   if(ex&&dup==="skip"){skipped++;continue}
+   if(ex&&dup==="merge"){const have=new Set(contactsOf(ex).map(c=>(c.email||c.name).toLowerCase()));const add=g.contacts.filter(c=>!have.has((c.email||c.name).toLowerCase()));
+    await putLead(ex.id,{...strip(ex),contacts:[...contactsOf(ex),...add],tags:[...new Set([...(ex.tags||[]),...g.tags])],custom:{...g.custom,...(ex.custom||{})},updatedAt:Date.now()});merged++;}
+   else{const id=uid();const {notes,...d}=g;await putLead(id,{...d,createdAt:now,createdBy:me||"",updatedAt:now,wonAt:stg(d.stage).t==="won"?now:0,lastContact:0});
+    for(const t of notes)await db.doc("activities/"+uid()).set({leadId:id,type:"note",text:t,outcome:"",by:me||"",at:now});n++}
+  }catch(e){toast("Import stopped: couldn't save. You may only have view access.");break}
+  if((n+merged+skipped)%10===0)$("iProg").textContent=`${n+merged+skipped} of ${total}…`;
+ }
+ $("iProg").textContent="";closeOv("imp");toast(`Imported ${n} new lead${n===1?"":"s"}${merged?`, updated ${merged}`:""}${skipped?`, skipped ${skipped} duplicate${skipped===1?"":"s"}`:""}`);location.hash="#leads";
+};
+async function exportCSV(){
+ const L=view==="settings"?leads:filtered(),fs=fields(),max=Math.max(1,...L.map(l=>contactsOf(l).length));
+ const head=["Company","Stage","Value","Owner","Source","Tags","About","Last contact","Created",...fs.map(f=>f.n)];for(let i=1;i<=max;i++)head.push(`Contact ${i} name`,`Contact ${i} title`,`Contact ${i} phone`,`Contact ${i} email`);
+ const rows=L.map(l=>{const r=[l.name,stg(l.stage).n,l.value||"",l.owner?nm(l.owner):"",l.source||"",(l.tags||[]).join("; "),l.desc||"",l.lastContact?new Date(l.lastContact).toISOString().slice(0,10):"",l.createdAt?new Date(l.createdAt).toISOString().slice(0,10):"",...fs.map(f=>(l.custom||{})[f.k]??"")];const cs=contactsOf(l);for(let i=0;i<max;i++){const c=cs[i]||{};r.push(c.name||"",c.title||"",c.phone||"",c.email||"")}return r});
+ const csv=[head,...rows].map(r=>r.map(csvCell).join(",")).join("\r\n"),filename=`crm-ninja-leads-${today()}.csv`;
+ if(dl){try{await dl.save({filename,data:csv});toast(`Exported ${L.length} leads`)}catch(e){toast("Export was cancelled")}return}
+ try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=filename;document.body.appendChild(a);a.click();a.remove();toast(`Exported ${L.length} leads`)}catch(e){toast("Couldn't export here")}
+}
 
 /* events */
 $("f").addEventListener("submit",saveLead);
-$("fDel").onclick=delLead;$("dClose").onclick=closeLead;$("shade").onclick=closeLead;
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("drawer").classList.contains("open"))closeLead()});
-$("addLead").onclick=()=>openLead(null);
-$("q").addEventListener("input",e=>{q=e.target.value.trim();render()});
+$("fDel").onclick=()=>{if(cur){const id=cur.id;closeOv("drawer");deleteLeads([id])}};
+$("addLead").onclick=()=>openLead(null);$("importBtn").onclick=openImport;
+$("addContact").onclick=()=>{const n=document.querySelectorAll("#fContacts .crow").length;$("fContacts").insertAdjacentHTML("beforeend",contactRow({},n));$("fContacts").lastElementChild.querySelector("input").focus()};
+$("q").value=F.q||"";
+let qt=0;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{setF({q:e.target.value.trim()},true);if(view==="tasks"||view==="settings")location.hash="#leads"},150)});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")["saveList","imp","drawer"].forEach(id=>$(id).classList.contains("open")&&closeOv(id));
+ if(e.key==="Enter"){const c=e.target.closest&&e.target.closest(".card,[data-open]");if(c&&!e.target.matches("input,select,textarea"))openLead(c.dataset.id||c.dataset.open)}});
 $("tf").addEventListener("submit",async e=>{e.preventDefault();const text=$("tText").value.trim();if(!text||!cur)return;
  try{await db.doc("tasks/"+uid()).set({leadId:cur.id,text,due:$("tDue").value||"",owner:me||"",done:false,doneAt:0,createdAt:Date.now()});$("tText").value="";$("tDue").value=""}catch(err){toast("Couldn't add task")}});
 $("aSave").onclick=async()=>{if(!cur)return;const text=$("aText").value.trim(),type=$("aType").value,out=$("aOut").value;if(!text&&!out)return;await logAct(cur.id,type,text,out);$("aText").value="";$("aOut").value="";
- const l=leads.find(x=>x.id===cur.id);if(l&&type!=="note"&&l.stage==="new")moveStage(l.id,"contacted")};
-$("reach").addEventListener("click",e=>{const a=e.target.closest("[data-log]");if(!a)return;$("aType").value=a.dataset.log;setTimeout(()=>$("aText").focus(),300)});
-document.addEventListener("click",e=>{
- const c=e.target.closest(".card,tr.row");if(c&&!e.defaultPrevented){openLead(c.dataset.id);return}
- const o=e.target.closest("[data-open]");if(o){e.preventDefault();openLead(o.dataset.open);return}
- if(e.target.closest("[data-new]")){openLead(null);return}
- const tf=e.target.closest("[data-tf]");if(tf){taskFilter=tf.dataset.tf;render();return}
- const td=e.target.closest("[data-tdel]");if(td){const id=td.dataset.tdel,t=tasks.find(x=>x.id===id);if(t){const d={...t};delete d.id;db.doc("tasks/"+id).delete().then(()=>toast("Task deleted",()=>db.doc("tasks/"+id).set(d))).catch(()=>toast("Couldn't delete task"))}}
-});
-document.addEventListener("change",e=>{const d=e.target.closest("[data-done]");if(d)toggleTask(d.dataset.done,d.checked)});
-document.addEventListener("keydown",e=>{if(e.key==="Enter"){const c=e.target.closest&&e.target.closest(".card,tr.row");if(c)openLead(c.dataset.id)}});
-let dragId=null;
-document.addEventListener("dragstart",e=>{const c=e.target.closest(".card");if(c){dragId=c.dataset.id;e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",dragId)}catch(x){}}});
-document.addEventListener("dragover",e=>{const col=e.target.closest(".col");if(col&&dragId){e.preventDefault();document.querySelectorAll(".col.over").forEach(x=>x!==col&&x.classList.remove("over"));col.classList.add("over")}});
-document.addEventListener("dragleave",e=>{const col=e.target.closest(".col");if(col&&!col.contains(e.relatedTarget))col.classList.remove("over")});
-document.addEventListener("drop",e=>{const col=e.target.closest(".col");document.querySelectorAll(".col.over").forEach(x=>x.classList.remove("over"));if(col&&dragId){e.preventDefault();moveStage(dragId,col.dataset.stage)}dragId=null});
+ const l=leads.find(x=>x.id===cur.id);if(l&&type!=="note"&&stg(l.stage).k===stages()[0].k&&stages()[1]&&stages()[1].t==="open")patchLead(l.id,{stage:stages()[1].k})};
+$("slForm").addEventListener("submit",async e=>{e.preventDefault();const name=$("slName").value.trim();if(!name)return;const id=uid();
+ try{await db.doc("views/"+id).set({name,filter:{...F},createdBy:me||"",createdAt:Date.now()});activeList=id;closeOv("saveList");toast("List saved for the team")}catch(err){toast("Couldn't save list")}});
 
-$("fStage").innerHTML=STAGES.map(s=>`<option value="${s.k}">${s.n}</option>`).join("");
+document.addEventListener("click",async e=>{
+ const t=e.target;
+ if(t.closest("[data-close]")){const ov=t.closest(".ov");if(ov)closeOv(ov.id);return}
+ const lg=t.closest("[data-log]");if(lg){$("aType").value=lg.dataset.log;setTimeout(()=>$("aText").focus(),300);return}
+ const crm=t.closest("[data-crm]");if(crm){crm.closest(".crow").remove();return}
+ if(t.closest("input,select,textarea,label")&&!t.closest("[data-open]"))return;
+ const o=t.closest("[data-open]");if(o){e.preventDefault();openLead(o.dataset.open);return}
+ const c=t.closest(".card");if(c){openLead(c.dataset.id);return}
+ if(t.closest("[data-new]")){openLead(null);return}
+ if(t.closest("[data-import]")){openImport();return}
+ if(t.closest("[data-export]")){exportCSV();return}
+ if(t.closest("[data-clear]")){$("q").value="";setF(blankF());return}
+ if(t.closest("[data-savelist]")){$("slName").value="";$("slDesc").textContent=`Saves the current filters (${filtered().length} leads match now). New leads that match will show up automatically.`;openOv("saveList");setTimeout(()=>$("slName").focus(),30);return}
+ const li=t.closest("[data-list]");if(li){const v=views.find(x=>x.id===li.dataset.list);if(v){F={...blankF(),...v.filter};activeList=v.id}else{F=blankF();activeList=""}$("q").value=F.q||"";LS.set("filter",F);sel.clear();render();return}
+ const so=t.closest("[data-sort]");if(so){const k=so.dataset.sort;if(sortK===k)sortD*=-1;else{sortK=k;sortD=1}LS.set("sortK",sortK);LS.set("sortD",sortD);render();return}
+ const tf=t.closest("[data-tf]");if(tf){taskFilter=tf.dataset.tf;render();return}
+ const td=t.closest("[data-tdel]");if(td){const x=tasks.find(y=>y.id===td.dataset.tdel);if(x){db.doc("tasks/"+x.id).delete().then(()=>toast("Task deleted",()=>db.doc("tasks/"+x.id).set(strip(x)))).catch(()=>toast("Couldn't delete task"))}return}
+ const ad=t.closest("[data-adel]");if(ad){const x=acts.find(y=>y.id===ad.dataset.adel);if(x){db.doc("activities/"+x.id).delete().then(()=>toast("Entry deleted",()=>db.doc("activities/"+x.id).set(strip(x)))).catch(()=>toast("Couldn't delete"))}return}
+ if(t.closest("[data-bnone]")){sel.clear();render();return}
+ if(t.closest("[data-bdel]")){const ids=filtered().filter(l=>sel.has(l.id)).map(l=>l.id);deleteLeads(ids);return}
+ const bt=t.closest("[data-btag]");if(bt){const tag=$("bTag").value.trim();if(!tag){$("bTag").focus();return}const add=bt.dataset.btag==="add";
+  bulk(id=>{const l=leads.find(x=>x.id===id);const tags=new Set(l.tags||[]);add?tags.add(tag):tags.delete(tag);return patchLead(id,{tags:[...tags]},true)},add?`Tagged "${tag}"`:`Removed "${tag}"`);return}
+ /* settings */
+ const i=k=>+t.closest(`[${k}]`).getAttribute(k);
+ if(t.closest("[data-sadd]")){draftStages.push({k:"s"+uid().slice(0,8),n:"New stage",c:"#a9b3d6",t:"open"});render();return}
+ if(t.closest("[data-sup]")){const n=i("data-sup");[draftStages[n-1],draftStages[n]]=[draftStages[n],draftStages[n-1]];render();return}
+ if(t.closest("[data-sdn]")){const n=i("data-sdn");[draftStages[n+1],draftStages[n]]=[draftStages[n],draftStages[n+1]];render();return}
+ if(t.closest("[data-sdel]")){draftStages.splice(i("data-sdel"),1);render();return}
+ if(t.closest("[data-sreset]")){draftStages=null;render();return}
+ if(t.closest("[data-ssave]")){if(!draftStages.some(s=>s.t==="open")){toast("Keep at least one open stage");return}const ks=new Set(draftStages.map(s=>s.k));if(leads.some(l=>!ks.has(l.stage)&&l.stage)){toast("Move leads out of removed stages first");return}
+  await saveCfg({...(cfg||{}),stages:draftStages.map(s=>({...s,n:s.n.trim()||"Stage"})),fields:fields()});draftStages=null;toast("Stages saved");return}
+ if(t.closest("[data-fadd]")){draftFields.push({k:"f"+uid().slice(0,8),n:"",type:"text",options:[]});render();return}
+ if(t.closest("[data-fdel]")){draftFields.splice(i("data-fdel"),1);render();return}
+ if(t.closest("[data-fsave]")){await saveCfg({...(cfg||{}),stages:stages(),fields:draftFields.filter(f=>f.n.trim()).map(f=>({...f,n:f.n.trim(),options:f.type==="select"?(f.options||[]):[]}))});draftFields=null;toast("Fields saved");return}
+ const vr=t.closest("[data-vren]");if(vr){const v=views.find(x=>x.id===vr.dataset.vren);const nn=document.querySelector(`[data-vn="${CSS.escape(v.id)}"]`).value.trim();if(v&&nn){try{await db.doc("views/"+v.id).set({...strip(v),name:nn});toast("Renamed")}catch(err){toast("Couldn't rename")}}return}
+ const vd=t.closest("[data-vdel]");if(vd){const v=views.find(x=>x.id===vd.dataset.vdel);if(v){try{await db.doc("views/"+v.id).delete();if(activeList===v.id)activeList="";toast(`Deleted list "${v.name}"`,()=>db.doc("views/"+v.id).set(strip(v)))}catch(err){toast("Couldn't delete list")}}return}
+});
+document.addEventListener("input",e=>{const t=e.target;
+ if(t.dataset.sn!==undefined)draftStages[+t.dataset.sn].n=t.value;
+ if(t.dataset.sc!==undefined)draftStages[+t.dataset.sc].c=t.value;
+ if(t.dataset.fn!==undefined)draftFields[+t.dataset.fn].n=t.value;
+ if(t.dataset.fo!==undefined)draftFields[+t.dataset.fo].options=t.value.split(",").map(s=>s.trim()).filter(Boolean);
+ if(t.dataset.f==="vmin"||t.dataset.f==="vmax"){clearTimeout(qt);qt=setTimeout(()=>{const p={};p[t.dataset.f]=t.value;const pos=t.dataset.f;setF(p);const el=document.querySelector(`[data-f="${pos}"]`);if(el){el.focus();el.setSelectionRange&&0}},400)}
+});
+document.addEventListener("change",async e=>{const t=e.target;
+ if(t.dataset.done){toggleTask(t.dataset.done,t.checked);return}
+ if(t.dataset.f&&t.tagName==="SELECT"){const p={};p[t.dataset.f]=t.value;setF(p);return}
+ if(t.dataset.st!==undefined){draftStages[+t.dataset.st].t=t.value;return}
+ if(t.dataset.ft!==undefined){draftFields[+t.dataset.ft].type=t.value;render();return}
+ if(t.dataset.sel){t.checked?sel.add(t.dataset.sel):sel.delete(t.dataset.sel);render();return}
+ if(t.dataset.all!==undefined){const L=filtered();if(t.checked)L.forEach(l=>sel.add(l.id));else sel.clear();render();return}
+ if(t.dataset.istage){patchLead(t.dataset.istage,{stage:t.value}).then(()=>toast("Stage updated")).catch(()=>{});return}
+ if(t.dataset.iowner!==undefined&&t.dataset.iowner){patchLead(t.dataset.iowner,{owner:t.value}).then(()=>toast("Owner updated")).catch(()=>{});return}
+ if(t.id==="bStage"&&t.value){const k=t.value;bulk(id=>patchLead(id,{stage:k},true),`Moved to ${stg(k).n}`);return}
+ if(t.id==="bOwner"&&t.value&&t.value!=="__"){const o=t.value==="_none"?"":t.value;bulk(id=>patchLead(id,{owner:o},true),`Assigned to ${nm(o)}`);return}
+});
+let dragId=null;
+document.addEventListener("dragstart",e=>{const c=e.target.closest&&e.target.closest(".card");if(c){dragId=c.dataset.id;e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",dragId)}catch(x){}}});
+document.addEventListener("dragover",e=>{const col=e.target.closest&&e.target.closest(".col");if(col&&dragId){e.preventDefault();document.querySelectorAll(".col.over").forEach(x=>x!==col&&x.classList.remove("over"));col.classList.add("over")}});
+document.addEventListener("dragleave",e=>{const col=e.target.closest&&e.target.closest(".col");if(col&&!col.contains(e.relatedTarget))col.classList.remove("over")});
+document.addEventListener("drop",e=>{const col=e.target.closest&&e.target.closest(".col");document.querySelectorAll(".col.over").forEach(x=>x.classList.remove("over"));if(col&&dragId){e.preventDefault();patchLead(dragId,{stage:col.dataset.stage}).catch(()=>{})}dragId=null});
 
 /* data */
-/* local mode: when opened outside Claude (e.g. Docker), keep data in this browser */
 function localDb(){
  const K="crm-ninja:",subs={};
  const load=c=>{try{return JSON.parse(localStorage.getItem(K+c)||"{}")}catch(e){return{}}};
  const snap=c=>({docs:Object.entries(load(c)).map(([id,v])=>({id,data:()=>v}))});
  const save=(c,o)=>{localStorage.setItem(K+c,JSON.stringify(o));(subs[c]||[]).forEach(f=>f(snap(c)))};
  return{collection:c=>({onSnapshot:f=>{(subs[c]=subs[c]||[]).push(f);setTimeout(()=>f(snap(c)));return()=>{}}}),
-  doc:p=>{const [c,id]=p.split("/");return{set:async v=>{const o=load(c);o[id]=v;save(c,o)},delete:async()=>{const o=load(c);delete o[id];save(c,o)}}}};
+  doc:p=>{const [c,id]=p.split("/");return{set:async v=>{const o=load(c);o[id]=v;save(c,o)},delete:async()=>{const o=load(c);delete o[id];save(c,o)},
+   onSnapshot:f=>{(subs[c]=subs[c]||[]).push(s=>{const d=load(c)[id];f({exists:!!d,data:()=>d})});setTimeout(()=>{const d=load(c)[id];f({exists:!!d,data:()=>d})});return()=>{}}}}};
 }
-function snapRows(s){return (s.docs||[]).map(d=>({id:d.id??(d.ref&&d.ref.id),...d.data()}))}
+const snapRows=s=>(s.docs||[]).map(d=>({id:d.id??(d.ref&&d.ref.id),...d.data()}));
 async function start(){
  setView();
  const lt=setTimeout(()=>{if(!ready.l)$("msg").textContent="Still waiting for your team's data. Check your connection, or make sure you're signed in to Claude."},10000);
- if(typeof claude==="undefined"){
-  db=localDb();user=null;me="local";names.local="Me";
-  const sub=(col,key,set)=>db.collection(col).onSnapshot(s=>{set(snapRows(s));ready[key]=1;clearTimeout(lt);$("msg").textContent="Local mode: data is saved in this browser only.";render();if(cur)drawDetail()});
-  sub("leads","l",r=>leads=r);sub("tasks","t",r=>tasks=r);sub("activities","a",r=>acts=r);return;
+ if(typeof claude==="undefined"){db=localDb();me="local";names.local="Me"}
+ else{
+  try{db=await claude.use("db")}catch(e){db=null}
+  try{user=await claude.use("user")}catch(e){user=null}
+  try{dl=await claude.use("downloads")}catch(e){dl=null}
+  if(!db){clearTimeout(lt);$("msg").textContent="Sign in to Claude to see and edit your team's leads.";return}
+  if(user){try{me=await user.id()}catch(e){}loadPeople().then(render)}
  }
- try{db=await claude.use("db")}catch(e){db=null}
- try{user=await claude.use("user")}catch(e){user=null}
- if(!db){clearTimeout(lt);$("msg").textContent="Sign in to Claude to see and edit your team's leads.";return}
- if(user){try{me=await user.id()}catch(e){}}
- const sub=(col,key,set)=>db.collection(col).onSnapshot(s=>{set(snapRows(s));ready[key]=1;if(key==="l"){clearTimeout(lt);$("msg").textContent=""}
-   resolveNames([...leads.map(l=>l.owner),...tasks.map(t=>t.owner)]);render();if(cur)drawDetail()},
+ const after=()=>{buildIndex();resolveNames([...leads.map(l=>l.owner),...tasks.map(t=>t.owner)]);render();if(cur)drawDetail()};
+ const sub=(col,set,key)=>db.collection(col).onSnapshot(s=>{set(snapRows(s));if(key){ready[key]=1;clearTimeout(lt);$("msg").textContent=user?"":"Local mode: data is saved in this browser only."}after()},
   err=>{clearTimeout(lt);$("msg").textContent="Couldn't load "+col+". You may not have access to this CRM."});
- sub("leads","l",r=>leads=r);sub("tasks","t",r=>tasks=r);sub("activities","a",r=>acts=r);
+ sub("leads",r=>leads=r,"l");sub("tasks",r=>tasks=r);sub("activities",r=>acts=r);sub("views",r=>views=r);
+ db.doc("config/main").onSnapshot(s=>{cfg=s.exists?s.data():null;if(view!=="settings"){draftStages=null;draftFields=null}render()},()=>{});
 }
 start();
 }

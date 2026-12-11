@@ -2,10 +2,13 @@
 
 A simple shared sales CRM for a small team (V1).
 
-- Leads and contacts with notes and an activity log
-- Pipeline board: New, Contacted, Qualified, Proposal, Won, Lost (drag to move)
-- Follow-up tasks with due dates and owners
-- Click to call, text or email, then log the outcome
+- Leads with multiple contacts, tags, source, value and custom fields
+- Pipeline board with drag-and-drop; stages are editable in Settings
+- Leads table: sortable columns, inline stage/owner editing, bulk edit (stage, owner, tags, delete)
+- Filters (stage, owner, tag, source, last contacted, tasks, value) and search across leads, contacts and notes
+- Saved lists (shared filtered views)
+- CSV import with column matching, grouping rows by company, duplicate handling; CSV export
+- Follow-up tasks; call, email, text, meeting and note logging with outcomes
 
 `index.html` is a single self-contained page. It runs as a Claude artifact and uses the
 artifact `db` capability (shared data) and `user` capability (team member names).
