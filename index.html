@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team CRM</title>
+<meta name="claude:search" content="A simple shared sales CRM for a small team: leads with contact details, a drag-and-drop pipeline board, notes and call logs, and follow-up tasks. Team members add leads, move deals through stages, click to call, email or text, and log what happened. Looks like a lightweight Close or Pipedrive alternative on a deep navy ground.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b1433;--panel:#131f4a;--panel2:#1a2a5e;--line:#2a3b78;--ink:#eef1fb;--mute:#a9b3d6;--blue:#3b4fd8;--teal:#4fc1c6;--yel:#f7e463;--red:#e8452c;--grn:#4fc1c6}
+:root[data-theme=light]{color-scheme:light;--bg:#f4f6fc;--panel:#fff;--panel2:#eaeefb;--line:#d3daf2;--ink:#0b1433;--mute:#4a5684}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.05;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:0 16px;background:var(--panel2);font-weight:600}
+button.pri{background:var(--blue);color:#fff}button.ghost{background:transparent;border:1px solid var(--line)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible,.card:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+input,select,textarea{font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--bg);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.top{max-width:1400px;margin:auto;padding:14px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.top h1{font-size:26px;font-weight:800;margin-right:auto}
+.top h1 span{color:var(--yel)}
+nav{display:flex;gap:4px;background:var(--panel);border-radius:12px;padding:4px}
+nav a{color:var(--mute);text-decoration:none;padding:10px 14px;border-radius:9px;font-weight:600;min-height:44px;display:flex;align-items:center}
+nav a[aria-current=page]{background:var(--blue);color:#fff}
+#q{max-width:240px}
+.stats{max-width:1400px;margin:auto;padding:18px 16px 6px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat b{display:block;font:800 34px/1 "Red Hat Display",sans-serif}
+.stat small{color:var(--mute);font-size:14px}
+.stat.hot b{color:var(--yel)}
+#msg{max-width:1400px;margin:auto;padding:0 16px;color:var(--mute);font-size:14px}
+</style>
+<header>
+ <div class="top">
+  <h1>Team <span>CRM</span></h1>
+  <input id="q" type="search" placeholder="Search leads…" aria-label="Search leads">
+  <nav>
+   <a href="#pipeline" data-v="pipeline">Pipeline</a>
+   <a href="#leads" data-v="leads">Leads</a>
+   <a href="#tasks" data-v="tasks">Tasks</a>
+  </nav>
+  <button class="pri" id="addLead">+ New lead</button>
+ </div>
+</header>
+<section class="stats" aria-label="Summary">
+ <div class="stat"><b id="sOpen">–</b><small>open pipeline value</small></div>
+ <div class="stat"><b id="sLeads">–</b><small>active leads</small></div>
+ <div class="stat hot"><b id="sDue">–</b><small>tasks due today or overdue</small></div>
+ <div class="stat"><b id="sWon">–</b><small>won this month</small></div>
+</section>
+<p id="msg">Connecting to your team's data…</p>
+
+<style>
+main{max-width:1400px;margin:auto;padding:12px 16px 60px}
+.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(250px,1fr);gap:12px;overflow-x:auto;padding-bottom:8px;min-height:60vh}
+.col{background:var(--panel);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;border-top:5px solid var(--c)}
+.col.over{outline:2px dashed var(--c)}
+.col h2{font-size:17px;font-weight:800;display:flex;justify-content:space-between;padding:4px 4px 6px}
+.col h2 small{font:500 14px "Red Hat Text";color:var(--mute)}
+.card{background:var(--panel2);border-radius:10px;padding:10px 12px;cursor:grab;border:1px solid transparent}
+.card:hover{border-color:var(--line)}
+.card b{display:block}
+.card .meta{color:var(--mute);font-size:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.card .due{color:var(--yel)}
+.empty{color:var(--mute);font-size:14px;padding:8px 4px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:600;font-size:14px}
+tr.row{cursor:pointer}tr.row:hover{background:var(--panel)}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;background:var(--c);color:#0b1433}
+.tgroup h2{font-size:20px;margin:22px 0 8px}
+.task{display:flex;gap:12px;align-items:center;padding:10px;border-radius:10px;background:var(--panel);margin-bottom:6px}
+.task input{width:22px;min-height:22px;height:22px;flex:none}
+.task .t{flex:1}.task .t small{display:block;color:var(--mute);font-size:14px}
+.task.done .t span{text-decoration:line-through;color:var(--mute)}
+.task.late small b{color:var(--red)}
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.seg button[aria-pressed=true]{background:var(--blue);color:#fff}
+.welcome{background:var(--panel);border-radius:16px;padding:32px;text-align:center;margin:20px auto;max-width:560px}
+.welcome h2{font-size:30px;margin-bottom:10px}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<main id="main"></main>
+
+<style>
+#drawer{position:fixed;inset:0;display:none;z-index:20}
+#drawer.open{display:block}
+#drawer .shade{position:absolute;inset:0;background:#0008}
+#drawer .sheet{position:absolute;right:0;top:0;bottom:0;width:min(560px,100%);background:var(--bg);border-left:1px solid var(--line);overflow-y:auto;padding:18px}
+.dhead{display:flex;justify-content:space-between;gap:10px;align-items:start;margin-bottom:12px}
+.dhead h2{font-size:28px;font-weight:800}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+label{font-size:14px;color:var(--mute);display:grid;gap:4px}
+.reach{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.reach a{display:flex;align-items:center;min-height:44px;padding:0 14px;border-radius:10px;background:var(--teal);color:#0b1433;font-weight:700;text-decoration:none}
+.reach small{color:var(--mute);width:100%;font-size:13px}
+.box{background:var(--panel);border-radius:14px;padding:14px;margin-top:14px}
+.box h3{font-size:18px;margin-bottom:10px}
+.logrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.logrow select{width:auto;flex:none}
+.logrow button{flex:none}
+.act{border-left:3px solid var(--c,var(--line));padding:6px 10px;margin:8px 0}
+.act small{color:var(--mute);display:block;font-size:13px}
+.act p{margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.row2{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.row2 input{flex:1 1 160px;width:auto}
+.danger{color:var(--red);background:transparent;border:1px solid var(--red)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:8px 8px 8px 16px;border-radius:12px;display:none;gap:10px;align-items:center;z-index:30}
+#toast.show{display:flex}
+</style>
+<div id="drawer" aria-hidden="true">
+ <div class="shade" id="shade"></div>
+ <aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="dName">
+  <div class="dhead"><h2 id="dName">New lead</h2><button class="ghost" id="dClose" aria-label="Close">Close</button></div>
+  <form id="f" class="grid2">
+   <label>Company or lead name<input id="fName" required></label>
+   <label>Contact person<input id="fContact"></label>
+   <label>Phone<input id="fPhone" type="tel"></label>
+   <label>Email<input id="fEmail" type="email"></label>
+   <label>Stage<select id="fStage"></select></label>
+   <label>Deal value ($)<input id="fValue" type="number" min="0" step="1" inputmode="decimal"></label>
+   <label>Owner<select id="fOwner"></select></label>
+   <label>Source<input id="fSource" placeholder="Referral, website, list…"></label>
+   <label style="grid-column:1/-1">About<textarea id="fDesc" rows="2"></textarea></label>
+   <div style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap"><button class="pri" type="submit" id="fSave">Save lead</button><button type="button" class="danger" id="fDel">Delete</button></div>
+  </form>
+  <div id="dMore">
+   <div class="reach" id="reach"></div>
+   <div class="box">
+    <h3>Follow-up tasks</h3>
+    <div id="dTasks"></div>
+    <form class="row2" id="tf"><input id="tText" placeholder="e.g. Send pricing" aria-label="Task"><input id="tDue" type="date" aria-label="Due date" style="flex:0 1 170px"><button class="pri">Add</button></form>
+   </div>
+   <div class="box">
+    <h3>Log activity</h3>
+    <textarea id="aText" rows="3" placeholder="What happened on the call, email or text?" aria-label="Activity details"></textarea>
+    <div class="logrow">
+     <select id="aType" aria-label="Activity type"><option value="call">Call</option><option value="email">Email</option><option value="sms">Text</option><option value="note" selected>Note</option></select>
+     <select id="aOut" aria-label="Call outcome"><option value="">Outcome…</option><option>Connected</option><option>Left voicemail</option><option>No answer</option><option>Wrong number</option><option>Not interested</option><option>Booked meeting</option></select>
+     <button class="pri" id="aSave">Log it</button>
+    </div>
+    <div id="dActs"></div>
+   </div>
+  </div>
+ </aside>
+</div>
+<div id="toast" role="status"><span id="tMsg"></span><button id="tUndo">Undo</button></div>
+
+<script>
+{
+const STAGES=[{k:"new",n:"New",c:"#3b4fd8"},{k:"contacted",n:"Contacted",c:"#6f86ff"},{k:"qualified",n:"Qualified",c:"#4fc1c6"},{k:"proposal",n:"Proposal",c:"#f7e463"},{k:"won",n:"Won",c:"#7ee08a"},{k:"lost",n:"Lost",c:"#e8452c"}];
+const SC=Object.fromEntries(STAGES.map(s=>[s.k,s]));
+const ACOL={call:"#4fc1c6",email:"#6f86ff",sms:"#f7e463",note:"#a9b3d6",stage:"#e8452c"};
+const ALAB={call:"Call",email:"Email",sms:"Text",note:"Note",stage:"Stage change"};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=v=>"$"+Math.round(+v||0).toLocaleString();
+const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+const uid=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)).replace(/-/g,"");
+const when=t=>new Date(t).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+const fmtDue=d=>{if(!d)return"";const [y,m,dd]=d.split("-").map(Number);return new Date(y,m-1,dd).toLocaleDateString([], {month:"short",day:"numeric"})};
+
+let db=null,user=null,me=null,names={},people=[];
+let leads=[],acts=[],tasks=[],ready={l:0,a:0,t:0};
+let view="pipeline",cur=null,taskFilter="mine",q="";
+
+function nm(id){return id?(names[id]||"Teammate"):"Unassigned"}
+async function resolveNames(ids){
+ if(!user)return;ids=[...new Set(ids.filter(Boolean))].filter(i=>!(i in names));if(!ids.length)return;
+ try{const ps=await user.profiles(ids);for(const i of ids)names[i]=(ps[i]&&ps[i].name)||"Teammate";render()}catch(e){}
+}
+
+function setView(){const h=location.hash.slice(1);view=["pipeline","leads","tasks"].includes(h)?h:"pipeline";
+ document.querySelectorAll("nav a").forEach(a=>{if(a.dataset.v===view)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});render()}
+window.addEventListener("hashchange",setView);
+
+function filtered(){if(!q)return leads;const s=q.toLowerCase();return leads.filter(l=>[l.name,l.contact,l.email,l.phone,l.source].some(x=>String(x||"").toLowerCase().includes(s)))}
+function openTasksFor(id){return tasks.filter(t=>t.leadId===id&&!t.done).sort((a,b)=>(a.due||"9").localeCompare(b.due||"9"))}
+
+function stats(){
+ const open=leads.filter(l=>!["won","lost"].includes(l.stage));
+ $("sOpen").textContent=money(open.reduce((s,l)=>s+(+l.value||0),0));
+ $("sLeads").textContent=open.length;
+ const t=today();$("sDue").textContent=tasks.filter(x=>!x.done&&x.due&&x.due<=t).length;
+ const d=new Date(),m0=new Date(d.getFullYear(),d.getMonth(),1).getTime();
+ $("sWon").textContent=money(leads.filter(l=>l.stage==="won"&&(l.wonAt||0)>=m0).reduce((s,l)=>s+(+l.value||0),0));
+}
+
+function render(){
+ stats();
+ const M=$("main");
+ if(!db){return}
+ if(!(ready.l)){M.innerHTML="";return}
+ if(!leads.length&&view!=="tasks"){M.innerHTML=`<div class="welcome"><h2>Start your pipeline</h2><p>Add your first lead and the whole team will see it here.</p><button class="pri" data-new>+ Add first lead</button></div>`;return}
+ if(view==="pipeline")renderBoard(M);else if(view==="leads")renderList(M);else renderTasks(M);
+}
+
+function renderBoard(M){
+ const L=filtered(),t=today();
+ M.innerHTML=`<div class="board">${STAGES.map(s=>{const cs=L.filter(l=>(l.stage||"new")===s.k).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+  return `<section class="col" data-stage="${s.k}" style="--c:${s.c}"><h2>${s.n}<small>${cs.length} · ${money(cs.reduce((a,l)=>a+(+l.value||0),0))}</small></h2>
+  ${cs.map(l=>{const nt=openTasksFor(l.id)[0];return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><div class="meta"><span>${esc(l.contact||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}</section>`}).join("")}</div>`;
+}
+
+function renderList(M){
+ const L=filtered().slice().sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+ M.innerHTML=`<table class="stack"><thead><tr><th>Lead</th><th>Contact</th><th>Phone</th><th>Stage</th><th>Value</th><th>Owner</th><th>Next task</th></tr></thead><tbody>${L.map(l=>{const s=SC[l.stage]||SC.new,nt=openTasksFor(l.id)[0];
+ return `<tr class="row" data-id="${esc(l.id)}" tabindex="0"><td><b>${esc(l.name)}</b></td><td>${esc(l.contact||"")}</td><td>${esc(l.phone||"")}</td><td><span class="pill" style="--c:${s.c}">${s.n}</span></td><td>${l.value?money(l.value):""}</td><td>${esc(nm(l.owner))}</td><td>${nt?esc(nt.text)+(nt.due?" · "+fmtDue(nt.due):""):""}</td></tr>`}).join("")}</tbody></table>${L.length?"":`<p class="empty">No leads match “${esc(q)}”.</p>`}`;
+}
+
+function renderTasks(M){
+ const t=today();let T=tasks.slice();
+ if(taskFilter==="mine")T=T.filter(x=>x.owner===me);
+ const lead=id=>leads.find(l=>l.id===id);
+ const g={Overdue:[],Today:[],Upcoming:[],"No date":[],Done:[]};
+ for(const x of T){if(x.done)g.Done.push(x);else if(!x.due)g["No date"].push(x);else if(x.due<t)g.Overdue.push(x);else if(x.due===t)g.Today.push(x);else g.Upcoming.push(x)}
+ g.Done=g.Done.sort((a,b)=>(b.doneAt||0)-(a.doneAt||0)).slice(0,20);
+ for(const k of ["Overdue","Today","Upcoming"])g[k].sort((a,b)=>a.due.localeCompare(b.due));
+ M.innerHTML=`<div class="seg"><button data-tf="mine" aria-pressed="${taskFilter==="mine"}">My tasks</button><button data-tf="all" aria-pressed="${taskFilter==="all"}">Everyone's</button></div>
+ ${Object.entries(g).filter(([,v])=>v.length).map(([k,v])=>`<div class="tgroup"><h2>${k} <small style="color:var(--mute);font-size:15px">${v.length}</small></h2>${v.map(x=>{const l=lead(x.leadId);return `<div class="task ${x.done?"done":""} ${k==="Overdue"?"late":""}"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${l?`<a href="#${view}" data-open="${esc(l.id)}" style="color:var(--teal)">${esc(l.name)}</a> · `:""}<b>${x.due?fmtDue(x.due):""}</b> · ${esc(nm(x.owner))}</small></div></div>`}).join("")}</div>`).join("")||`<p class="empty">No tasks yet. Open a lead to add a follow-up.</p>`}`;
+}
+
+/* drawer */
+async function fillOwners(sel){
+ const o=$("fOwner");let opts=[["","Unassigned"]];
+ if(user){try{const hits=await user.search("");people=hits||[];for(const h of people){names[h.id]=h.name||names[h.id]||"Teammate"}}catch(e){}}
+ const ids=new Set(people.map(p=>p.id));if(me)ids.add(me);if(sel)ids.add(sel);
+ for(const i of ids)opts.push([i,(i===me?"Me – ":"")+nm(i)]);
+ o.innerHTML=opts.map(([v,n])=>`<option value="${esc(v)}">${esc(n)}</option>`).join("");o.value=sel||"";
+}
+function openLead(id){
+ cur=id?leads.find(l=>l.id===id):null;const l=cur||{stage:"new",owner:me};
+ $("dName").textContent=cur?cur.name:"New lead";
+ $("fName").value=l.name||"";$("fContact").value=l.contact||"";$("fPhone").value=l.phone||"";$("fEmail").value=l.email||"";
+ $("fStage").value=l.stage||"new";$("fValue").value=l.value||"";$("fSource").value=l.source||"";$("fDesc").value=l.desc||"";
+ $("fDel").style.display=cur?"":"none";$("dMore").style.display=cur?"":"none";$("fSave").textContent=cur?"Save changes":"Create lead";
+ fillOwners(l.owner);drawDetail();
+ $("drawer").classList.add("open");$("drawer").setAttribute("aria-hidden","false");setTimeout(()=>$("fName").focus(),30);
+}
+function closeLead(){$("drawer").classList.remove("open");$("drawer").setAttribute("aria-hidden","true");cur=null}
+function drawDetail(){
+ if(!cur)return;const l=leads.find(x=>x.id===cur.id)||cur;
+ const ph=(l.phone||"").replace(/[^\d+]/g,"");
+ $("reach").innerHTML=(ph?`<a href="tel:${esc(ph)}" data-log="call">Call</a><a href="sms:${esc(ph)}" data-log="sms">Text</a>`:"")+(l.email?`<a href="mailto:${esc(l.email)}" data-log="email">Email</a>`:"")+
+  `<small>${esc([l.phone,l.email].filter(Boolean).join(" · ")||"Add a phone or email to call, text or email from here.")}${ph||l.email?" — opens your phone or email app, then log what happened below.":""}</small>`;
+ const T=tasks.filter(t=>t.leadId===l.id).sort((a,b)=>(a.done-b.done)||(a.due||"9").localeCompare(b.due||"9"));
+ $("dTasks").innerHTML=T.map(x=>`<div class="task ${x.done?"done":""}" style="background:var(--panel2)"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${x.due?fmtDue(x.due)+" · ":""}${esc(nm(x.owner))}</small></div><button class="ghost" data-tdel="${esc(x.id)}" aria-label="Delete task">✕</button></div>`).join("")||`<p class="empty">No follow-ups yet.</p>`;
+ const A=acts.filter(a=>a.leadId===l.id).sort((a,b)=>b.at-a.at);
+ $("dActs").innerHTML=A.map(a=>`<div class="act" style="--c:${ACOL[a.type]||"var(--line)"}"><small>${ALAB[a.type]||"Note"}${a.outcome?" · "+esc(a.outcome):""} · ${esc(nm(a.by))} · ${when(a.at)}</small>${a.text?`<p>${esc(a.text)}</p>`:""}</div>`).join("")||`<p class="empty">Nothing logged yet.</p>`;
+ resolveNames([...A.map(a=>a.by),...T.map(t=>t.owner),l.owner]);
+}
+
+/* writes */
+async function saveLead(e){
+ e.preventDefault();if(!db)return;
+ const now=Date.now(),id=cur?cur.id:uid(),old=cur||{};
+ const d={name:$("fName").value.trim(),contact:$("fContact").value.trim(),phone:$("fPhone").value.trim(),email:$("fEmail").value.trim(),stage:$("fStage").value,value:+$("fValue").value||0,owner:$("fOwner").value,source:$("fSource").value.trim(),desc:$("fDesc").value.trim(),createdAt:old.createdAt||now,createdBy:old.createdBy||me||"",updatedAt:now,wonAt:old.wonAt||0};
+ if(!d.name){$("fName").focus();return}
+ if(d.stage==="won"&&old.stage!=="won")d.wonAt=now;
+ try{await db.doc("leads/"+id).set(d);
+  if(cur&&old.stage!==d.stage)logAct(id,"stage","",`${SC[old.stage]?.n||"New"} → ${SC[d.stage].n}`);
+  if(!cur){cur={id,...d};$("dName").textContent=d.name;$("fDel").style.display="";$("dMore").style.display="";$("fSave").textContent="Save changes";drawDetail();toast("Lead created")}else toast("Saved")}
+ catch(err){toast("Couldn't save — you may only have view access")}
+}
+async function moveStage(id,stage){
+ const l=leads.find(x=>x.id===id);if(!l||l.stage===stage)return;
+ const d={...l};delete d.id;d.stage=stage;d.updatedAt=Date.now();if(stage==="won")d.wonAt=Date.now();
+ try{await db.doc("leads/"+id).set(d);logAct(id,"stage","",`${SC[l.stage]?.n||"New"} → ${SC[stage].n}`)}catch(e){toast("Couldn't move that lead")}
+}
+async function logAct(leadId,type,text,outcome){
+ try{await db.doc("activities/"+uid()).set({leadId,type,text,outcome:outcome||"",by:me||"",at:Date.now()})}catch(e){toast("Couldn't log that")}
+}
+let undoFn=null,tt=0;
+function toast(m,undo){$("tMsg").textContent=m;undoFn=undo||null;$("tUndo").style.display=undo?"":"none";$("toast").classList.add("show");clearTimeout(tt);tt=setTimeout(()=>$("toast").classList.remove("show"),undo?7000:2500)}
+$("tUndo").onclick=()=>{if(undoFn)undoFn();$("toast").classList.remove("show")};
+
+async function delLead(){
+ if(!cur)return;const l=leads.find(x=>x.id===cur.id);if(!l)return;const d={...l};delete d.id;
+ const myT=tasks.filter(t=>t.leadId===l.id),myA=acts.filter(a=>a.leadId===l.id);
+ try{await db.doc("leads/"+l.id).delete();for(const t of myT)db.doc("tasks/"+t.id).delete();for(const a of myA)db.doc("activities/"+a.id).delete();closeLead();
+  toast(`Deleted ${l.name}`,async()=>{await db.doc("leads/"+l.id).set(d);for(const t of myT){const x={...t};delete x.id;db.doc("tasks/"+t.id).set(x)}for(const a of myA){const x={...a};delete x.id;db.doc("activities/"+a.id).set(x)}})}
+ catch(e){toast("Couldn't delete")}
+}
+async function toggleTask(id,done){const t=tasks.find(x=>x.id===id);if(!t)return;const d={...t};delete d.id;d.done=done;d.doneAt=done?Date.now():0;try{await db.doc("tasks/"+id).set(d)}catch(e){toast("Couldn't update task")}}
+
+/* events */
+$("f").addEventListener("submit",saveLead);
+$("fDel").onclick=delLead;$("dClose").onclick=closeLead;$("shade").onclick=closeLead;
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("drawer").classList.contains("open"))closeLead()});
+$("addLead").onclick=()=>openLead(null);
+$("q").addEventListener("input",e=>{q=e.target.value.trim();render()});
+$("tf").addEventListener("submit",async e=>{e.preventDefault();const text=$("tText").value.trim();if(!text||!cur)return;
+ try{await db.doc("tasks/"+uid()).set({leadId:cur.id,text,due:$("tDue").value||"",owner:me||"",done:false,doneAt:0,createdAt:Date.now()});$("tText").value="";$("tDue").value=""}catch(err){toast("Couldn't add task")}});
+$("aSave").onclick=async()=>{if(!cur)return;const text=$("aText").value.trim(),type=$("aType").value,out=$("aOut").value;if(!text&&!out)return;await logAct(cur.id,type,text,out);$("aText").value="";$("aOut").value="";
+ const l=leads.find(x=>x.id===cur.id);if(l&&type!=="note"&&l.stage==="new")moveStage(l.id,"contacted")};
+$("reach").addEventListener("click",e=>{const a=e.target.closest("[data-log]");if(!a)return;$("aType").value=a.dataset.log;setTimeout(()=>$("aText").focus(),300)});
+document.addEventListener("click",e=>{
+ const c=e.target.closest(".card,tr.row");if(c&&!e.defaultPrevented){openLead(c.dataset.id);return}
+ const o=e.target.closest("[data-open]");if(o){e.preventDefault();openLead(o.dataset.open);return}
+ if(e.target.closest("[data-new]")){openLead(null);return}
+ const tf=e.target.closest("[data-tf]");if(tf){taskFilter=tf.dataset.tf;render();return}
+ const td=e.target.closest("[data-tdel]");if(td){const id=td.dataset.tdel,t=tasks.find(x=>x.id===id);if(t){const d={...t};delete d.id;db.doc("tasks/"+id).delete().then(()=>toast("Task deleted",()=>db.doc("tasks/"+id).set(d))).catch(()=>toast("Couldn't delete task"))}}
+});
+document.addEventListener("change",e=>{const d=e.target.closest("[data-done]");if(d)toggleTask(d.dataset.done,d.checked)});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"){const c=e.target.closest&&e.target.closest(".card,tr.row");if(c)openLead(c.dataset.id)}});
+let dragId=null;
+document.addEventListener("dragstart",e=>{const c=e.target.closest(".card");if(c){dragId=c.dataset.id;e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",dragId)}catch(x){}}});
+document.addEventListener("dragover",e=>{const col=e.target.closest(".col");if(col&&dragId){e.preventDefault();document.querySelectorAll(".col.over").forEach(x=>x!==col&&x.classList.remove("over"));col.classList.add("over")}});
+document.addEventListener("dragleave",e=>{const col=e.target.closest(".col");if(col&&!col.contains(e.relatedTarget))col.classList.remove("over")});
+document.addEventListener("drop",e=>{const col=e.target.closest(".col");document.querySelectorAll(".col.over").forEach(x=>x.classList.remove("over"));if(col&&dragId){e.preventDefault();moveStage(dragId,col.dataset.stage)}dragId=null});
+
+$("fStage").innerHTML=STAGES.map(s=>`<option value="${s.k}">${s.n}</option>`).join("");
+
+/* data */
+function snapRows(s){return (s.docs||[]).map(d=>({id:d.id??(d.ref&&d.ref.id),...d.data()}))}
+async function start(){
+ setView();
+ const lt=setTimeout(()=>{if(!ready.l)$("msg").textContent="Still waiting for your team's data. Check your connection, or make sure you're signed in to Claude."},10000);
+ try{db=await claude.use("db")}catch(e){db=null}
+ try{user=await claude.use("user")}catch(e){user=null}
+ if(!db){clearTimeout(lt);$("msg").textContent="Sign in to Claude to see and edit your team's leads.";return}
+ if(user){try{me=await user.id()}catch(e){}}
+ const sub=(col,key,set)=>db.collection(col).onSnapshot(s=>{set(snapRows(s));ready[key]=1;if(key==="l"){clearTimeout(lt);$("msg").textContent=""}
+   resolveNames([...leads.map(l=>l.owner),...tasks.map(t=>t.owner)]);render();if(cur)drawDetail()},
+  err=>{clearTimeout(lt);$("msg").textContent="Couldn't load "+col+". You may not have access to this CRM."});
+ sub("leads","l",r=>leads=r);sub("tasks","t",r=>tasks=r);sub("activities","a",r=>acts=r);
+}
+start();
+}
+</script>
+</body>
+</html>
