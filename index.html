@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Team CRM</title>
+<title>CRM Ninja</title>
 <meta name="claude:search" content="A simple shared sales CRM for a small team: leads with contact details, a drag-and-drop pipeline board, notes and call logs, and follow-up tasks. Team members add leads, move deals through stages, click to call, email or text, and log what happened. Looks like a lightweight Close or Pipedrive alternative on a deep navy ground.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
@@ -41,7 +41,7 @@ nav a[aria-current=page]{background:var(--blue);color:#fff}
 </style>
 <header>
  <div class="top">
-  <h1>Team <span>CRM</span></h1>
+  <h1>CRM <span>Ninja</span></h1>
   <input id="q" type="search" placeholder="Search leads…" aria-label="Search leads">
   <nav>
    <a href="#pipeline" data-v="pipeline">Pipeline</a>
@@ -65,7 +65,7 @@ main{max-width:1400px;margin:auto;padding:12px 16px 60px}
 .col{background:var(--panel);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;border-top:5px solid var(--c)}
 .col.over{outline:2px dashed var(--c)}
 .col h2{font-size:17px;font-weight:800;display:flex;justify-content:space-between;padding:4px 4px 6px}
-.col h2 small{font:500 14px "Red Hat Text";color:var(--mute)}
+.col h2 small{font:500 14px "Red Hat Text",system-ui,sans-serif;color:var(--mute)}
 .card{background:var(--panel2);border-radius:10px;padding:10px 12px;cursor:grab;border:1px solid transparent}
 .card:hover{border-color:var(--line)}
 .card b{display:block}
@@ -234,7 +234,7 @@ async function fillOwners(sel){
  const o=$("fOwner");let opts=[["","Unassigned"]];
  if(user){try{const hits=await user.search("");people=hits||[];for(const h of people){names[h.id]=h.name||names[h.id]||"Teammate"}}catch(e){}}
  const ids=new Set(people.map(p=>p.id));if(me)ids.add(me);if(sel)ids.add(sel);
- for(const i of ids)opts.push([i,(i===me?"Me – ":"")+nm(i)]);
+ for(const i of ids)opts.push([i,(i===me&&user?"Me – ":"")+nm(i)]);
  o.innerHTML=opts.map(([v,n])=>`<option value="${esc(v)}">${esc(n)}</option>`).join("");o.value=sel||"";
 }
 function openLead(id){
@@ -321,10 +321,24 @@ document.addEventListener("drop",e=>{const col=e.target.closest(".col");document
 $("fStage").innerHTML=STAGES.map(s=>`<option value="${s.k}">${s.n}</option>`).join("");
 
 /* data */
+/* local mode: when opened outside Claude (e.g. Docker), keep data in this browser */
+function localDb(){
+ const K="crm-ninja:",subs={};
+ const load=c=>{try{return JSON.parse(localStorage.getItem(K+c)||"{}")}catch(e){return{}}};
+ const snap=c=>({docs:Object.entries(load(c)).map(([id,v])=>({id,data:()=>v}))});
+ const save=(c,o)=>{localStorage.setItem(K+c,JSON.stringify(o));(subs[c]||[]).forEach(f=>f(snap(c)))};
+ return{collection:c=>({onSnapshot:f=>{(subs[c]=subs[c]||[]).push(f);setTimeout(()=>f(snap(c)));return()=>{}}}),
+  doc:p=>{const [c,id]=p.split("/");return{set:async v=>{const o=load(c);o[id]=v;save(c,o)},delete:async()=>{const o=load(c);delete o[id];save(c,o)}}}};
+}
 function snapRows(s){return (s.docs||[]).map(d=>({id:d.id??(d.ref&&d.ref.id),...d.data()}))}
 async function start(){
  setView();
  const lt=setTimeout(()=>{if(!ready.l)$("msg").textContent="Still waiting for your team's data. Check your connection, or make sure you're signed in to Claude."},10000);
+ if(typeof claude==="undefined"){
+  db=localDb();user=null;me="local";names.local="Me";
+  const sub=(col,key,set)=>db.collection(col).onSnapshot(s=>{set(snapRows(s));ready[key]=1;clearTimeout(lt);$("msg").textContent="Local mode: data is saved in this browser only.";render();if(cur)drawDetail()});
+  sub("leads","l",r=>leads=r);sub("tasks","t",r=>tasks=r);sub("activities","a",r=>acts=r);return;
+ }
  try{db=await claude.use("db")}catch(e){db=null}
  try{user=await claude.use("user")}catch(e){user=null}
  if(!db){clearTimeout(lt);$("msg").textContent="Sign in to Claude to see and edit your team's leads.";return}
