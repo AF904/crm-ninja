@@ -3,7 +3,10 @@
 (()=>{
 const C=window.CRM, esc=C.esc, toast=C.toast, api=C.api;
 const $q=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
-const S={meta:null,tab:"inbox",folder:"inbox",account:"all",q:"",threads:[],total:0,key:null,thread:[],tpls:null,camps:null,camp:null,tpl:null,loadingList:false,listSig:"",poll:0,offset:0,accEdit:null,supp:null};
+const LAY_DEF={pane:"right",side:220,list:400,listH:300,height:0,hideSide:false};
+const LAY=(()=>{try{return {...LAY_DEF,...JSON.parse(localStorage.getItem("crmninja.emLayout")||"{}")}}catch(e){return {...LAY_DEF}}})();
+const saveLay=()=>{try{localStorage.setItem("crmninja.emLayout",JSON.stringify(LAY))}catch(e){}};
+const S={pops:{},popZ:40,meta:null,tab:"inbox",folder:"inbox",account:"all",q:"",threads:[],total:0,key:null,thread:[],tpls:null,camps:null,camp:null,tpl:null,loadingList:false,listSig:"",poll:0,offset:0,accEdit:null,supp:null};
 const FOLDERS=[["inbox","Inbox","📥"],["starred","Starred","★"],["snoozed","Snoozed","⏰"],["draft","Drafts","📝"],["scheduled","Scheduled","🕓"],["outbox","Outbox","📤"],["sent","Sent","✉"],["archive","Archive","🗄"],["trash","Trash","🗑"],["failed","Failed","⚠"]];
 const MERGE=[["contact.first_name","Contact first name"],["contact.name","Contact full name"],["contact.email","Contact email"],["contact.title","Contact title"],["lead.name","Company (lead) name"],["lead.url","Lead website"],["user.name","My name"],["user.email","My email"],["user.signature","My signature"],["company.name","Our company name"],["today","Today's date"],["unsubscribe_url","Unsubscribe link"]];
 const sub=()=>{const h=location.hash.slice(1).split("/");return["inbox","templates","campaigns","accounts"].includes(h[1])?h[1]:"inbox"};
@@ -25,7 +28,30 @@ body.v-email .stats{display:none}
 .em-tabs a{color:var(--mute);text-decoration:none;font-weight:700;padding:8px 14px;border-radius:10px;min-height:40px;display:flex;align-items:center;gap:6px}
 .em-tabs a[aria-current=page]{background:var(--panel2);color:var(--ink)}
 .em-tabs .sp{flex:1}
-.em-inbox{display:grid;grid-template-columns:220px minmax(280px,400px) minmax(0,1fr);gap:0;height:calc(100vh - 190px);min-height:480px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
+.em-inbox{display:grid;grid-template-columns:var(--sw,220px) 6px minmax(0,1fr);gap:0;height:var(--ih,calc(100vh - 215px));min-height:360px;border:1px solid var(--line);border-radius:14px 14px 0 0;overflow:hidden;background:var(--panel)}
+.em-inbox.noside{grid-template-columns:0 0 minmax(0,1fr)}.em-inbox.noside .em-side,.em-inbox.noside [data-split=side]{display:none}
+.em-main{display:flex;min-width:0;min-height:0}
+.em-inbox.pane-right .em-main{flex-direction:row}.em-inbox.pane-right .em-list{flex:0 0 var(--lw,400px);max-width:calc(100% - 300px);border-right:0}
+.em-inbox.pane-bottom .em-main{flex-direction:column}.em-inbox.pane-bottom .em-list{flex:0 0 var(--lh,300px);max-height:calc(100% - 140px);border-right:0}
+.em-inbox.pane-off .em-list{flex:1;border-right:0}.em-inbox.pane-off [data-split=list],.em-inbox.pane-off .em-read{display:none}
+.em-read{flex:1}
+.em-split{background:var(--line);position:relative;z-index:2;touch-action:none;transition:background .15s}
+.em-split:hover,.em-split.drag{background:var(--teal)}
+.em-split[data-split=side],.pane-right [data-split=list]{cursor:col-resize;width:6px;flex:0 0 6px}
+.pane-bottom [data-split=list]{cursor:row-resize;height:6px;flex:0 0 6px}
+.em-hgrip{height:10px;cursor:row-resize;border:1px solid var(--line);border-top:0;border-radius:0 0 14px 14px;background:var(--panel);display:grid;place-items:center;touch-action:none;margin-bottom:6px}
+.em-hgrip::after{content:"";width:46px;height:4px;border-radius:4px;background:var(--line)}.em-hgrip:hover::after,.em-hgrip.drag::after{background:var(--teal)}
+body.em-dragging,body.em-dragging *{user-select:none!important}body.em-dragging iframe{pointer-events:none}
+.em-pop{position:fixed;width:min(760px,94vw);height:min(640px,86vh);background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 60px #000c;display:flex;flex-direction:column;min-width:360px;min-height:240px}
+.em-pop.min{height:auto!important;min-height:0}.em-pop.min .em-rhead,.em-pop.min .em-rbody,.em-pop.min .rz{display:none}
+.em-pop.max{inset:8px!important;width:auto!important;height:auto!important}
+.em-pop .chead{display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);border-radius:14px 14px 0 0;cursor:move;user-select:none;touch-action:none}
+.em-pop .chead b{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.em-pop .chead button{min-height:32px;padding:0 10px;font-size:13px}
+.em-pop .rz,#em-comp .rz{position:absolute;z-index:6;touch-action:none}
+.em-win .rz[data-rz=n],.em-win .rz[data-rz=s]{left:14px;right:14px;height:7px;cursor:ns-resize}.em-win .rz[data-rz=n]{top:0}.em-win .rz[data-rz=s]{bottom:0}
+.em-win .rz[data-rz=e],.em-win .rz[data-rz=w]{top:14px;bottom:14px;width:7px;cursor:ew-resize}.em-win .rz[data-rz=e]{right:0}.em-win .rz[data-rz=w]{left:0}
+.em-win .rz[data-rz=nw],.em-win .rz[data-rz=ne],.em-win .rz[data-rz=sw],.em-win .rz[data-rz=se]{width:16px;height:16px}.em-win .rz[data-rz=nw]{top:0;left:0;cursor:nwse-resize}.em-win .rz[data-rz=se]{bottom:0;right:0;cursor:nwse-resize}.em-win .rz[data-rz=ne]{top:0;right:0;cursor:nesw-resize}.em-win .rz[data-rz=sw]{bottom:0;left:0;cursor:nesw-resize}
+.em-laymenu{width:290px}.em-laymenu input{width:16px!important;height:16px;min-height:0!important;margin:0;padding:0;flex:0 0 16px}.em-laymenu label{display:flex;gap:8px;align-items:center;padding:6px 10px;font-size:14px;cursor:pointer;border-radius:8px}.em-laymenu label:hover{background:var(--panel2)}.em-laymenu h5{margin:6px 10px 2px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
 .em-side{border-right:1px solid var(--line);overflow-y:auto;padding:10px;background:var(--bg)}
 .em-side button.f{display:flex;width:100%;justify-content:space-between;align-items:center;background:transparent;min-height:38px;padding:0 10px;font-weight:600;color:var(--mute);font-size:15px}
 .em-side button.f[aria-current=true]{background:var(--blue);color:#fff}
@@ -122,7 +148,7 @@ body.v-email .stats{display:none}
 .prov button[aria-pressed=true]{outline:3px solid var(--blue)}
 .help{background:var(--panel2);border-radius:12px;padding:10px 12px;font-size:14px;color:var(--mute)}
 .help a{color:var(--teal)}
-@media(max-width:1000px){.em-inbox{grid-template-columns:1fr;height:auto}.em-side{display:flex;flex-wrap:wrap;gap:4px;border-right:0;border-bottom:1px solid var(--line)}.em-side button.f{width:auto}.em-side h4{display:none}.em-list{max-height:45vh}.bld{grid-template-columns:1fr;height:auto}.bld>div{max-height:none}}
+@media(max-width:1000px){.em-inbox,.em-inbox.noside{grid-template-columns:1fr;height:auto}.em-split,.em-hgrip{display:none}.em-inbox .em-main{flex-direction:column!important}.em-inbox .em-list{flex:none!important;max-height:45vh}.em-inbox.pane-off .em-list{max-height:none}.em-pop{inset:6px!important;width:auto!important;height:auto!important}.em-side{display:flex;flex-wrap:wrap;gap:4px;border-right:0;border-bottom:1px solid var(--line)}.em-side button.f{width:auto}.em-side h4{display:none}.em-list{max-height:45vh}.bld{grid-template-columns:1fr;height:auto}.bld>div{max-height:none}}
 </style>`);
 
 /* ---------- data ---------- */
@@ -155,7 +181,8 @@ function showTab(){const B=$q("#em-body");if(!B)return;
 /* ---------- inbox ---------- */
 function drawInbox(B){
  if(S.meta&&!S.meta.accounts.length){B.innerHTML=`<div class="box" style="padding:28px;text-align:center"><h2 style="margin-bottom:8px">Connect your email</h2><p class="mute">Add your Gmail, Microsoft 365 or any IMAP/SMTP mailbox. Your mail shows up here and on each lead's timeline.</p><a class="ebtn" href="#email/accounts" style="display:inline-flex">Add an email account</a></div>`;return}
- B.innerHTML=`<div class="em-inbox"><nav class="em-side" aria-label="Mail folders" id="em-side"></nav><section class="em-list"><div class="em-lhead"><input type="search" id="em-q" placeholder="Search mail…" aria-label="Search mail" value="${esc(S.q)}"><button class="ghost sm" data-esync title="Check for new mail now">↻</button></div><div class="em-rows" id="em-rows" role="listbox" aria-label="Conversations"></div></section><section class="em-read" id="em-read" aria-label="Reading pane"></section></div>`;
+ B.innerHTML=`<div class="em-inbox" id="em-inbox"><nav class="em-side" aria-label="Mail folders" id="em-side"></nav><div class="em-split" data-split="side" role="separator" aria-orientation="vertical" aria-label="Resize folders" title="Drag to resize. Double-click to reset."></div><div class="em-main"><section class="em-list"><div class="em-lhead"><input type="search" id="em-q" placeholder="Search mail…" aria-label="Search mail" value="${esc(S.q)}"><button class="ghost sm" data-esync title="Check for new mail now">↻</button><button class="ghost sm" data-elayout title="Layout: reading pane right, bottom or off" aria-label="Layout">▥</button></div><div class="em-rows" id="em-rows" role="listbox" aria-label="Conversations"></div></section><div class="em-split" data-split="list" role="separator" aria-label="Resize reading pane" title="Drag to resize. Double-click to reset."></div><section class="em-read" id="em-read" aria-label="Reading pane"></section></div></div><div class="em-hgrip" data-split="height" role="separator" aria-orientation="horizontal" aria-label="Resize mail height" title="Drag to make the mail area taller or shorter. Double-click to reset."></div>`;
+ applyLayout();
  drawSide();drawList();drawReader();refreshList(true);
 }
 function drawSide(){const el=$q("#em-side");if(!el||!S.meta)return;
@@ -178,7 +205,7 @@ function drawReader(){const el=$q("#em-read");if(!el)return;
  const draftish=["draft","scheduled","failed","outbox"].includes(last.folder);
  el.innerHTML=`<div class="em-rhead">${draftish?`${last.folder==="scheduled"?`<span class="chipx">🕓 Sends ${esc(full(last.scheduled_at))}</span><button class="pri" data-esendnow="${last.id}">Send now</button>`:""}<button data-eedit="${last.id}">Edit</button><button class="ghost" data-edel="${last.id}">${last.folder==="draft"?"Discard draft":"Cancel send"}</button>`:
   `<button data-ereply="r">↩ Reply</button><button data-ereply="a">↩↩ Reply all</button><button data-ereply="f">→ Forward</button><button class="ghost" data-emove="archive" title="Archive (e)">🗄 Archive</button><button class="ghost" data-emove="trash" title="Trash (#)">🗑</button><button class="ghost" data-estarthread>${st?"★ Starred":"☆ Star"}</button><button class="ghost" data-eunread>Mark unread</button><button class="ghost" data-esnooze>⏰ Snooze</button>${S.folder!=="inbox"&&last.folder!=="inbox"&&last.direction==="in"?`<button class="ghost" data-emove="inbox">Move to Inbox</button>`:""}`}
-  <span style="flex:1"></span>${lead?`<a class="chipx lead" style="padding:6px 10px;text-decoration:none;font-size:13px" href="${C.leadHref(lead)}">● ${esc(leadName(lead)||"Lead")}</a>`:""}<button class="ghost" data-elink>${lead?"Change lead":"🔗 Link to lead"}</button></div>
+  <span style="flex:1"></span>${lead?`<a class="chipx lead" style="padding:6px 10px;text-decoration:none;font-size:13px" href="${C.leadHref(lead)}">● ${esc(leadName(lead)||"Lead")}</a>`:""}<button class="ghost" data-elink>${lead?"Change lead":"🔗 Link to lead"}</button><button class="ghost" data-epop="${esc(S.key)}" title="Open in its own window you can move and resize">⧉ Pop out</button></div>
  <div class="em-rbody"><h2>${esc(last.subject||"(no subject)")}</h2>${T.map((m,i)=>msgHTML(m,i===T.length-1||!m.read)).join("")}</div>`;
  T.forEach((m,i)=>{if(i===T.length-1||!m.read)fillFrame(m)});
 }
@@ -187,7 +214,7 @@ function msgHTML(m,open){const out=m.direction==="out";
  <span class="r">${m.campaign?`<span class="chipx camp">${esc(m.campaign)}</span> `:""}${out?`<span class="chipx ${m.opens?"open":""}" title="${m.first_open_at?"First opened "+esc(full(m.first_open_at)):"Not opened yet (or images are blocked)"}">${m.opens?`Opened ${m.opens}×`:"Not opened"}${m.clicks?` · ${m.clicks} click${m.clicks>1?"s":""}`:""}</span> `:""}${esc(full(m.date))}</span></div>
  ${m.error?`<div class="snip" style="color:#ff8c78">⚠ ${esc(m.error)}</div>`:""}
  ${open?`<iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" title="Email from ${esc(who(m.from))}" data-eframe="${m.id}"></iframe>${(m.attachments||[]).length?`<div class="em-att">${m.attachments.map(a=>`<span class="chipx">📎 ${esc(a.name)} <span class="mute">${Math.max(1,Math.round(a.size/1024))} KB</span></span>`).join("")}<span class="mute" style="font-size:12px">Open attachments in your mail app.</span></div>`:""}`:`<div class="snip">${esc(m.snippet)}</div>`}</article>`}
-function fillFrame(m){const f=$q(`[data-eframe="${m.id}"]`);if(!f)return;
+function fillFrame(m,root){const f=$q(`[data-eframe="${m.id}"]`,root||$q("#em-read")||document);if(!f)return;
  const body=m.html||`<pre style="white-space:pre-wrap;font:15px/1.5 Arial,sans-serif;margin:0">${esc(m.text)}</pre>`;
  f.srcdoc=`<!doctype html><html><head><base target="_blank"><meta charset="utf-8"><style>body{margin:12px 14px;font:15px/1.5 Arial,sans-serif;color:#1f2433;word-wrap:break-word}img{max-width:100%;height:auto}blockquote{margin:0 0 0 8px;padding-left:10px;border-left:3px solid #ccd}</style></head><body>${body}</body></html>`;
  f.onload=()=>{try{const h=f.contentDocument.documentElement.scrollHeight;f.style.height=Math.min(Math.max(h+8,60),6000)+"px"}catch(e){f.style.height="500px"}}}
@@ -236,12 +263,89 @@ async function sendCompose(mode,schedule){if(!CP)return;
   if(S.tab==="inbox"&&C.view==="email"){loadMeta().then(drawSide);refreshList(true);if(S.key)openThread(S.key)}
  }catch(e){$q("#cStat").textContent="";$$("#em-comp .cfoot button").forEach(b=>b.disabled=false);toast(e.message||"Couldn't send")}}
 function quoteOf(m){return `<br><br><blockquote style="margin:0 0 0 8px;padding-left:10px;border-left:3px solid #ccd;color:#555">On ${esc(full(m.date))}, ${esc(who(m.from))} wrote:<br>${m.html||esc(m.text).replace(/\n/g,"<br>")}</blockquote>`}
-function reply(kind){const T=S.thread;if(!T.length)return;const m=[...T].reverse().find(x=>x.folder!=="draft")||T[T.length-1];
+function reply(kind,T=S.thread){if(!T||!T.length)return;const m=[...T].reverse().find(x=>x.folder!=="draft")||T[T.length-1];
  const mineAddrs=new Set(S.meta.accounts.map(a=>a.email.toLowerCase()));
  const subj=m.subject||"",re=kind==="f"?(/^fwd?:/i.test(subj)?subj:"Fwd: "+subj):(/^re:/i.test(subj)?subj:"Re: "+subj);
  let to=[],cc=[];if(kind!=="f"){const from=addrOf(m.from);to=mineAddrs.has(from)?(m.to||[]):[m.from];
   if(kind==="a")cc=[...(m.to||[]),...(m.cc||[])].filter(x=>!mineAddrs.has(addrOf(x))&&!to.map(addrOf).includes(addrOf(x)))}
  compose({to,cc,subject:re,replyTo:kind==="f"?null:m.id,leadId:m.lead_id,account:mineAddrs.size?S.meta.accounts.find(a=>(m.to||[]).concat(m.from).map(addrOf).includes(a.email))?.id||m.account:m.account,quote:quoteOf(m)})}
+
+/* ---------- layout: reading pane right / bottom / off, drag bars ---------- */
+function applyLayout(){const I=$q("#em-inbox");if(!I)return;
+ I.classList.remove("pane-right","pane-bottom","pane-off");I.classList.add("pane-"+LAY.pane);I.classList.toggle("noside",!!LAY.hideSide);
+ I.style.setProperty("--sw",LAY.side+"px");I.style.setProperty("--lw",LAY.list+"px");I.style.setProperty("--lh",LAY.listH+"px");
+ if(LAY.height)I.style.setProperty("--ih",LAY.height+"px");else I.style.removeProperty("--ih")}
+function layoutMenu(anchor){
+ const opt=(name,v,cur,label)=>`<label><input type="radio" name="${name}" value="${v}" ${cur===v?"checked":""}> ${label}</label>`;
+ const m=menu(anchor,[{html:`<div class="em-laymenu"><h5>Reading pane</h5>${opt("pane","right",LAY.pane,"▥ On the right")}${opt("pane","bottom",LAY.pane,"▤ At the bottom")}${opt("pane","off",LAY.pane,"☐ Off: open mail in pop-out windows")}
+ <h5>Folders</h5><label><input type="checkbox" name="side" ${LAY.hideSide?"":"checked"}> Show the folder list</label>
+ <h5>Sizes</h5><button data-lreset style="margin:2px 0">Reset sizes</button><p class="mute" style="font-size:12px;margin:4px 10px">Drag the bars between the panes, or the handle under the mail, to resize. Double-click a bar to reset it.</p></div>`}]);
+ m.addEventListener("change",e=>{const t=e.target;if(t.name==="pane")LAY.pane=t.value;if(t.name==="side")LAY.hideSide=!t.checked;saveLay();applyLayout();if(LAY.pane!=="off"&&S.key&&!S.thread.length)openThread(S.key)});
+ m.addEventListener("click",e=>{if(e.target.closest("[data-lreset]")){Object.assign(LAY,{side:LAY_DEF.side,list:LAY_DEF.list,listH:LAY_DEF.listH,height:0});saveLay();applyLayout();closeMenu()}})}
+document.addEventListener("pointerdown",e=>{const sp=e.target.closest(".em-split,.em-hgrip");if(!sp||!$q("#em-inbox"))return;
+ const kind=sp.dataset.split,I=$q("#em-inbox"),r=I.getBoundingClientRect(),start={x:e.clientX,y:e.clientY,side:LAY.side,list:LAY.list,listH:LAY.listH,h:r.height};
+ e.preventDefault();sp.setPointerCapture(e.pointerId);sp.classList.add("drag");document.body.classList.add("em-dragging");
+ const mv=ev=>{const dx=ev.clientX-start.x,dy=ev.clientY-start.y,w=r.width-(LAY.hideSide?0:LAY.side);
+  if(kind==="side")LAY.side=Math.round(Math.min(Math.max(140,start.side+dx),Math.min(420,r.width-500)));
+  else if(kind==="height")LAY.height=Math.round(Math.min(Math.max(360,start.h+dy),4000));
+  else if(LAY.pane==="bottom")LAY.listH=Math.round(Math.min(Math.max(120,start.listH+dy),r.height-140));
+  else LAY.list=Math.round(Math.min(Math.max(240,start.list+dx),w-300));
+  applyLayout()};
+ const up=()=>{sp.removeEventListener("pointermove",mv);sp.removeEventListener("pointerup",up);sp.removeEventListener("pointercancel",up);sp.classList.remove("drag");document.body.classList.remove("em-dragging");saveLay()};
+ sp.addEventListener("pointermove",mv);sp.addEventListener("pointerup",up);sp.addEventListener("pointercancel",up)});
+document.addEventListener("dblclick",e=>{const sp=e.target.closest(".em-split,.em-hgrip");if(sp){const k=sp.dataset.split;if(k==="side")LAY.side=LAY_DEF.side;else if(k==="height")LAY.height=0;else if(LAY.pane==="bottom")LAY.listH=LAY_DEF.listH;else LAY.list=LAY_DEF.list;saveLay();applyLayout();return}
+ const row=e.target.closest("[data-ekey]");if(row&&!e.target.closest("button")){const T=S.threads.find(z=>z.key===row.dataset.ekey);if(T&&T.folder==="draft"&&T.count===1)return;popOut(row.dataset.ekey)}});
+document.addEventListener("keydown",e=>{if(C.view!=="email"||S.tab!=="inbox"||!S.key)return;const t=e.target;if(t.matches("input,textarea,select,[contenteditable]")||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==="o"){e.preventDefault();popOut(S.key)}});
+
+/* ---------- pop-out windows: one per conversation, move, resize, minimize, maximize ---------- */
+async function popOut(key){
+ const have=S.pops[key];if(have){have.el.classList.remove("min");have.el.style.zIndex=++S.popZ;return}
+ const n=Object.keys(S.pops).length,P={key,thread:[]};S.pops[key]=P;
+ const t=S.threads.find(z=>z.key===key);
+ document.body.insertAdjacentHTML("beforeend",`<section class="em-pop" data-pop="${esc(key)}" role="dialog" aria-label="Email" style="left:${Math.max(8,Math.min(innerWidth-780,140+n*32))}px;top:${Math.max(8,70+n*32)}px;z-index:${++S.popZ}"><div class="chead"><b>${esc(t&&t.subject||"Email")}</b><button class="ghost" data-pwin title="Open in a separate browser window (e.g. on a second screen)">⧉</button><button class="ghost" data-pmin title="Minimize">_</button><button class="ghost" data-pmax title="Full screen">⤢</button><button class="ghost" data-pclose title="Close">✕</button></div><div class="em-rhead"></div><div class="em-rbody"><div class="em-empty">Loading…</div></div>${["n","s","e","w","nw","ne","sw","se"].map(d=>`<span class="rz" data-rz="${d}"></span>`).join("")}</section>`);
+ P.el=$q(`.em-pop[data-pop="${CSS.escape(key)}"]`);winify(P.el,$q(".chead",P.el));P.el.addEventListener("click",e=>popClick(e,P));
+ await popLoad(P);
+ if(t&&t.unread){t.unread=false;drawList();loadMeta().then(drawSide)}
+}
+async function popLoad(P){try{P.thread=await api("GET","/api/mail/thread?key="+encodeURIComponent(P.key))}catch(e){P.thread=[]}popDraw(P)}
+function popDraw(P){const T=P.thread,W=P.el;if(!W)return;
+ if(!T.length){$q(".em-rbody",W).innerHTML=`<div class="em-empty">This conversation isn't available.</div>`;return}
+ const last=T[T.length-1],st=T.some(m=>m.starred),lead=T.map(m=>m.lead_id).find(Boolean);
+ $q(".chead b",W).textContent=last.subject||"(no subject)";
+ $q(".em-rhead",W).innerHTML=`<button data-pact="r">↩ Reply</button><button data-pact="a">↩↩ Reply all</button><button data-pact="f">→ Forward</button><button class="ghost" data-pact="archive" title="Archive">🗄</button><button class="ghost" data-pact="trash" title="Trash">🗑</button><button class="ghost" data-pact="star">${st?"★":"☆"}</button><button class="ghost" data-pact="unread">Unread</button><button class="ghost" data-pact="print">🖨 Print</button><span style="flex:1"></span>${lead?`<a class="chipx lead" style="padding:6px 10px;text-decoration:none;font-size:13px" href="${C.leadHref(lead)}">● ${esc(leadName(lead)||"Lead")}</a>`:""}<button class="ghost" data-pact="link">${lead?"Change lead":"🔗 Link"}</button>`;
+ $q(".em-rbody",W).innerHTML=`<h2>${esc(last.subject||"(no subject)")}</h2>${T.map((m,i)=>msgHTML(m,i===T.length-1||!m.read).replace("data-etoggle=","data-ptoggle=")).join("")}`;
+ T.forEach((m,i)=>{if(i===T.length-1||!m.read)fillFrame(m,W)})}
+function popClose(P){if(P.el)P.el.remove();delete S.pops[P.key];if(P.win&&!P.win.closed)P.win.close()}
+async function popAct(P,patch,msg,close){try{await api("PATCH","/api/mail/thread?key="+encodeURIComponent(P.key),{key:P.key,...patch});toast(msg)}catch(e){toast(e.message||"Couldn't do that");return}
+ if(close)popClose(P);else popLoad(P);
+ if(S.key===P.key){if(close){S.key=null;drawReader()}else openThread(P.key)}
+ refreshList(true);loadMeta().then(drawSide)}
+function popClick(e,P){const t=e.target,g=s=>t.closest(s);let x;
+ if(g("[data-pclose]")){popClose(P);return}
+ if(g("[data-pmin]")){P.el.classList.toggle("min");return}
+ if(g("[data-pmax]")){P.el.classList.toggle("max");return}
+ if(g("[data-pwin]")){popWindow(P);return}
+ if(x=g("[data-ptoggle]")){const id=+x.dataset.ptoggle,m=P.thread.find(z=>z.id===id),art=x.closest(".em-msg");if(!m)return;if($q("iframe",art)){$q("iframe",art).remove();art.insertAdjacentHTML("beforeend",`<div class="snip">${esc(m.snippet)}</div>`)}else{art.outerHTML=msgHTML(m,true).replace("data-etoggle=","data-ptoggle=");fillFrame(m,P.el)}return}
+ if(!(x=g("[data-pact]")))return;const a=x.dataset.pact;
+ if("raf".includes(a)&&a.length===1){reply(a,P.thread);return}
+ if(a==="archive"||a==="trash"){popAct(P,{folder:a},a==="archive"?"Archived":"Moved to Trash",true);return}
+ if(a==="star"){const st=P.thread.some(m=>m.starred);popAct(P,{starred:!st},st?"Unstarred":"Starred");return}
+ if(a==="unread"){popAct(P,{read:false},"Marked unread",true);return}
+ if(a==="link"){pickLead(x,id=>popAct(P,{lead_id:id},id?"Linked to "+leadName(id):"Unlinked"));return}
+ if(a==="print"){const w=popWindow(P,true);return}
+}
+function popWindow(P,print){
+ const T=P.thread;if(!T.length)return;const last=T[T.length-1];
+ const w=window.open("","_blank","width=900,height=800");if(!w){toast("Your browser blocked the new window. Allow pop-ups for this site.");return}
+ P.win=w;
+ const doc=`<!doctype html><html><head><meta charset="utf-8"><title>${esc(last.subject||"Email")}</title><style>body{font:15px/1.5 Arial,sans-serif;margin:0;background:#eef1f7;color:#1f2433}header{padding:14px 20px;background:#fff;border-bottom:1px solid #dde}h1{font-size:20px;margin:0}article{background:#fff;margin:14px 20px;border:1px solid #dde;border-radius:10px;overflow:hidden}.h{padding:10px 14px;border-bottom:1px solid #eef;font-size:14px}.h small{color:#667}iframe{width:100%;border:0;display:block;min-height:80px}@media print{body{background:#fff}article{margin:10px 0;border:0}}</style></head><body><header><h1>${esc(last.subject||"(no subject)")}</h1></header>
+ ${T.map(m=>`<article><div class="h"><b>${esc(who(m.from))}</b> <small>&lt;${esc(addrOf(m.from))}&gt; to ${esc((m.to||[]).map(who).join(", "))} · ${esc(full(m.date))}</small></div><iframe sandbox="allow-same-origin allow-popups" data-m="${m.id}"></iframe></article>`).join("")}</body></html>`;
+ w.document.open();w.document.write(doc);w.document.close();
+ let left=T.length;
+ T.forEach(m=>{const f=w.document.querySelector(`[data-m="${m.id}"]`);const body=m.html||`<pre style="white-space:pre-wrap;font:15px/1.5 Arial,sans-serif;margin:0">${esc(m.text)}</pre>`;
+  f.onload=()=>{try{f.style.height=(f.contentDocument.documentElement.scrollHeight+10)+"px"}catch(e){f.style.height="600px"}if(--left===0&&print)setTimeout(()=>w.print(),200)};
+  f.srcdoc=`<!doctype html><html><head><base target="_blank"><meta charset="utf-8"><style>body{margin:12px 14px;font:15px/1.5 Arial,sans-serif;color:#1f2433;word-wrap:break-word}img{max-width:100%;height:auto}</style></head><body>${body}</body></html>`});
+ return w}
 
 /* ---------- small helpers: window drag/resize, menus, lead picker ---------- */
 function winify(W,handle){let st=null;
@@ -255,7 +359,7 @@ function winify(W,handle){let st=null;
    if(d.includes("w")){const w=Math.max(380,r.width-dx);W.style.width=w+"px";W.style.left=(r.right-w)+"px"}
    if(d.includes("n")){const hh=Math.max(300,r.height-dy);W.style.height=hh+"px";W.style.top=(r.bottom-hh)+"px"}});
   h.addEventListener("pointerup",()=>st=null)});
- const css=document.createElement("style");css.textContent=`#em-comp .rz[data-rz=n],#em-comp .rz[data-rz=s]{left:14px;right:14px;height:7px;cursor:ns-resize}#em-comp .rz[data-rz=n]{top:0}#em-comp .rz[data-rz=s]{bottom:0}#em-comp .rz[data-rz=e],#em-comp .rz[data-rz=w]{top:14px;bottom:14px;width:7px;cursor:ew-resize}#em-comp .rz[data-rz=e]{right:0}#em-comp .rz[data-rz=w]{left:0}#em-comp .rz[data-rz=nw],#em-comp .rz[data-rz=ne],#em-comp .rz[data-rz=sw],#em-comp .rz[data-rz=se]{width:16px;height:16px}#em-comp .rz[data-rz=nw]{top:0;left:0;cursor:nwse-resize}#em-comp .rz[data-rz=se]{bottom:0;right:0;cursor:nwse-resize}#em-comp .rz[data-rz=ne]{top:0;right:0;cursor:nesw-resize}#em-comp .rz[data-rz=sw]{bottom:0;left:0;cursor:nesw-resize}`;W.appendChild(css)}
+ W.classList.add("em-win");W.addEventListener("pointerdown",()=>{if(W.classList.contains("em-pop")||W.id==="em-comp")W.style.zIndex=++S.popZ},true)}
 function menu(anchor,items){closeMenu();const r=anchor.getBoundingClientRect();
  document.body.insertAdjacentHTML("beforeend",`<div class="menu" id="em-menu" role="menu" style="left:${Math.min(r.left,innerWidth-230)+scrollX}px;top:${r.bottom+4+scrollY}px">${items.map((it,i)=>it.html?it.html:`<button role="menuitem" data-mi="${i}">${esc(it.label)}</button>`).join("")}</div>`);
  const m=$q("#em-menu");m.addEventListener("click",e=>{const b=e.target.closest("[data-mi]");if(b){const it=items[+b.dataset.mi];closeMenu();it.run()}});
@@ -470,7 +574,9 @@ document.addEventListener("click",async e=>{const t=e.target;
  if(x=g("[data-eacct]")){S.account=x.dataset.eacct;S.key=null;S.offset=0;S.listSig="";drawSide();refreshList(true);drawReader();return}
  if(x=g("[data-estar]")){e.stopPropagation();const k=x.dataset.estar,th=S.threads.find(z=>z.key===k);await api("PATCH","/api/mail/thread?key="+encodeURIComponent(k),{key:k,starred:!th.starred});th.starred=!th.starred;drawList();if(S.key===k)openThread(k);return}
  if(g("[data-emore]")){S.offset+=100;await loadThreads();drawList();return}
- if(x=g("[data-ekey]")){$$(".em-row").forEach(r=>r.setAttribute("aria-selected",r===x));const T=S.threads.find(z=>z.key===x.dataset.ekey);if(T&&T.folder==="draft"&&T.count===1){openDraft(T.id);return}openThread(x.dataset.ekey);return}
+ if(x=g("[data-ekey]")){$$(".em-row").forEach(r=>r.setAttribute("aria-selected",r===x));const T=S.threads.find(z=>z.key===x.dataset.ekey);if(T&&T.folder==="draft"&&T.count===1){openDraft(T.id);return}if(LAY.pane==="off"){S.key=x.dataset.ekey;popOut(x.dataset.ekey);return}openThread(x.dataset.ekey);return}
+ if(x=g("[data-epop]")){popOut(x.dataset.epop);return}
+ if(x=g("[data-elayout]")){layoutMenu(x);return}
  if(g("[data-esync]")){const A=(S.meta.accounts||[]).filter(a=>a.readable&&a.can_receive);toast("Checking mail…");let n=0,err="";for(const a of A){try{const r=await api("POST",`/api/mail/accounts/${a.id}/sync`);n+=r.new||0;if(!r.ok)err=r.message}catch(z){}}toast(err?"⚠ "+err:n?`${n} new message${n>1?"s":""}`:"No new mail");await loadMeta();drawSide();refreshList(true);return}
  if(x=g("[data-etoggle]")){const id=+x.dataset.etoggle,m=S.thread.find(z=>z.id===id),art=x.closest(".em-msg");if(!m)return;if($q("iframe",art)){$q("iframe",art).remove();art.insertAdjacentHTML("beforeend",`<div class="snip">${esc(m.snippet)}</div>`)}else{art.outerHTML=msgHTML(m,true);fillFrame(m)}return}
  if(x=g("[data-ereply]")){reply(x.dataset.ereply);return}
