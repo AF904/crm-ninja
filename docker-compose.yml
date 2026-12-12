@@ -7,7 +7,8 @@ services:
     environment:
       POSTGRES_DB: crmninja
       POSTGRES_USER: crmninja
-      POSTGRES_PASSWORD: crmninja-local
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-crmninja-local}
+    restart: unless-stopped
     volumes:
       - crmninja_db:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +23,7 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgres://crmninja:crmninja-local@db:5432/crmninja
+      DATABASE_URL: postgres://crmninja:${DB_PASSWORD:-crmninja-local}@db:5432/crmninja
       DJANGO_DEBUG: "false"
       DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
       DJANGO_CSRF_TRUSTED_ORIGINS: "http://localhost:${CRM_PORT:-8090},http://127.0.0.1:${CRM_PORT:-8090}"
@@ -44,7 +45,7 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgres://crmninja:crmninja-local@db:5432/crmninja
+      DATABASE_URL: postgres://crmninja:${DB_PASSWORD:-crmninja-local}@db:5432/crmninja
       DJANGO_DEBUG: "false"
       PUBLIC_URL: "${PUBLIC_URL:-http://localhost:${CRM_PORT:-8090}}"
     restart: unless-stopped

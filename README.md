@@ -57,6 +57,21 @@ Every create, change and delete is recorded in the Audit log (admin).
 
 To move data from the browser-only version: Settings, Download full backup, then in the server version Settings, Restore / load JSON.
 
+## Put it online (Amazon Lightsail)
+
+1. Create a Lightsail instance: Linux/Unix, OS only, Ubuntu 24.04, the 4 GB plan. Attach a static IP. Open port 443 (HTTPS) in its firewall.
+2. Add an A record for your address (e.g. `crm.billerbolt.com`) pointing to the static IP.
+3. Open the instance's browser SSH window and run:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/AF904/crm-ninja/main/deploy/setup.sh | bash
+   ```
+   It installs Docker, asks for your address and owner login, and starts everything with automatic HTTPS (Caddy + Let's Encrypt). Run the same command to update.
+4. Optional: copy your data from your PC. On the PC:
+   ```powershell
+   cd $HOME\crm-ninja; docker compose exec -T web python manage.py dumpdata --exclude contenttypes --exclude auth.permission --exclude admin.logentry --exclude sessions -o /tmp/crm.json; docker compose cp web:/tmp/crm.json crm-backup.json
+   ```
+   Upload `crm-backup.json` in the SSH window, then run `bash ~/crm-ninja/deploy/restore.sh`.
+
 ## Email (full version)
 
 Open **Email** in the top menu.

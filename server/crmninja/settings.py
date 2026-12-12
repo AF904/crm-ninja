@@ -61,3 +61,11 @@ SESSION_COOKIE_AGE = 60 * 60 * 24 * 14
 PUBLIC_URL = env("PUBLIC_URL", default="http://localhost:8090")
 EMAIL_JS = env("EMAIL_JS", default=str(BASE_DIR.parent / "email.js"))
 FRONTEND_INDEX = env("FRONTEND_INDEX", default=str(BASE_DIR.parent / "index.html"))
+
+# Behind HTTPS on a real server (set CRM_HTTPS=true, done by docker-compose.prod.yml)
+if env.bool("CRM_HTTPS", default=False):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 30
+    SECURE_CONTENT_TYPE_NOSNIFF = True

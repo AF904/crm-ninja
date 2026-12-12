@@ -1,0 +1,35 @@
+# Production on a real server with HTTPS. Used by deploy/setup.sh:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Needs CRM_DOMAIN (e.g. crm.billerbolt.com) and DB_PASSWORD in .env.
+services:
+  web:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      DJANGO_ALLOWED_HOSTS: "${CRM_DOMAIN}"
+      DJANGO_CSRF_TRUSTED_ORIGINS: "https://${CRM_DOMAIN}"
+      PUBLIC_URL: "https://${CRM_DOMAIN}"
+      CRM_HTTPS: "true"
+  worker:
+    environment:
+      PUBLIC_URL: "https://${CRM_DOMAIN}"
+  caddy:
+    # Gets and renews the free HTTPS certificate automatically (Let's Encrypt).
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      CRM_DOMAIN: "${CRM_DOMAIN}"
+      ACME_EMAIL: "${ACME_EMAIL:-}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+volumes:
+  caddy_data:
+  caddy_config:
