@@ -131,6 +131,9 @@ td[data-l=Phone]{white-space:nowrap}td.nm{cursor:pointer}td.nm b{color:var(--ink
 .srow{display:flex;gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap}
 .srow input[type=text]{flex:1 1 140px;width:auto}
 .srow select{width:auto}
+.frow{border-bottom:1px solid var(--line);padding:8px 0}.frow.fhid .srow input[type=text]{opacity:.55;text-decoration:line-through}
+.fopts{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:13px}.fopts label{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--ink)}.fopts input{width:16px;height:16px;min-height:16px}
+.showall{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute);margin:2px 0 4px}.showall input{width:16px;height:16px;min-height:16px}
 @media(max-width:700px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
 </style>
 <main id="main"></main>
@@ -262,6 +265,16 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
  </div>
 </div>
 
+<div class="ov" id="fdelOv" aria-hidden="true">
+ <div class="shade" data-close></div>
+ <div class="modal" role="dialog" aria-modal="true" aria-labelledby="fdTitle" style="width:min(520px,94vw)">
+  <div class="dhead"><h2 id="fdTitle">Delete field</h2><button class="ghost" data-close>Cancel</button></div>
+  <p id="fdDesc"></p>
+  <p class="mute" style="font-size:14px">This can't be undone. To keep the data but stop showing the field, tick <b>Hidden</b> instead.</p>
+  <form id="fdForm" class="btns"><input id="fdName" autocomplete="off" style="flex:1 1 220px;width:auto" aria-label="Type the field name to confirm"><button class="danger" id="fdGo" disabled>Delete field and data</button></form>
+  <p class="mute" id="fdProg" style="font-size:14px"></p>
+ </div>
+</div>
 <datalist id="tagList"></datalist><datalist id="srcList"></datalist>
 <div id="toast" role="status"><span id="tMsg"></span><button id="tUndo" class="sm">Undo</button></div>
 
@@ -285,7 +298,7 @@ let wantOpen=null;
 function tryOpen(){if(!wantOpen||!ready.l)return;const l=leads.find(x=>hid(x.id)===wantOpen);wantOpen=null;if(l)openLead(l.id);else{toast("That lead wasn't found");location.hash="#"+view}}
 const LS={get(k,d){try{const v=localStorage.getItem("crmninja."+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem("crmninja."+k,JSON.stringify(v))}catch(e){}}};
 
-let db=null,user=null,dl=null,me=null,names={},people=[],pending=null,loadingImp=false;
+let isAdmin=true,db=null,user=null,dl=null,me=null,names={},people=[],pending=null,loadingImp=false;
 let leads=[],acts=[],tasks=[],views=[],cfg=null,ready={l:0};
 let view="pipeline",cur=null,taskFilter="mine",sel=new Set(),activeList=LS.get("group","");
 let F=LS.get("filter",{q:"",stage:"",owner:"",tag:"",source:"",contacted:"",task:"",vmin:"",vmax:""});
@@ -454,7 +467,10 @@ function renderTasks(M){
 
 /* settings */
 let draftStages=null,draftFields=null,draftCF=null;
-function fieldEditor(list,p){return list.map((f,i)=>`<div class="srow"><input type="text" value="${esc(f.n)}" data-${p}n="${i}" aria-label="Field name"><select data-${p}t="${i}" aria-label="Type"><option value="text" ${f.type==="text"?"selected":""}>Text</option><option value="number" ${f.type==="number"?"selected":""}>Number</option><option value="date" ${f.type==="date"?"selected":""}>Date</option><option value="select" ${f.type==="select"?"selected":""}>Dropdown</option></select>${f.type==="select"?`<input type="text" value="${esc((f.options||[]).join(", "))}" data-${p}o="${i}" placeholder="Options, comma separated" aria-label="Options">`:""}<button class="sm danger" data-${p}del="${i}" aria-label="Remove field">✕</button></div>`).join("")||`<p class="empty">No custom fields yet.</p>`}
+function fieldEditor(list,p,saved){const used=k=>p==="f"?leads.filter(l=>(l.custom||{})[k]!==undefined&&(l.custom||{})[k]!=="").length:leads.filter(l=>contactsOf(l).some(c=>(c.custom||{})[k]!==undefined&&(c.custom||{})[k]!=="")).length;
+ return list.map((f,i)=>{const isSaved=saved.some(x=>x.k===f.k),n=isSaved?used(f.k):0;return `<div class="frow${f.hidden?" fhid":""}"><div class="srow"><input type="text" value="${esc(f.n)}" data-${p}n="${i}" aria-label="Field name" placeholder="Field name"><select data-${p}t="${i}" aria-label="Type"><option value="text" ${f.type==="text"?"selected":""}>Text</option><option value="number" ${f.type==="number"?"selected":""}>Number</option><option value="date" ${f.type==="date"?"selected":""}>Date</option><option value="select" ${f.type==="select"?"selected":""}>Dropdown</option></select>${isSaved?`<button class="sm danger" data-${p}del="${esc(f.k)}" ${isAdmin?"":"disabled title=\"Admins only\""}>Delete…</button>`:`<button class="sm ghost" data-${p}rm="${i}" aria-label="Remove new field">✕</button>`}</div>
+ ${f.type==="select"?`<input type="text" value="${esc((f.options||[]).join(", "))}" data-${p}o="${i}" placeholder="Options, comma separated" aria-label="Options" style="margin-bottom:6px">`:""}
+ <div class="fopts"><label><input type="checkbox" data-${p}h="${i}" ${f.hidden?"checked":""}> Hidden</label><label><input type="checkbox" data-${p}e="${i}" ${f.hideEmpty?"checked":""}> Hide when empty</label><span class="mute">${isSaved?`${n} ${p==="f"?"lead":"lead"}${n===1?"":"s"} with data`:"new, not saved"}</span></div></div>`}).join("")||`<p class="empty">No custom fields yet.</p>`}
 function renderSettings(M){
  if(!draftStages)draftStages=stages().map(s=>({...s}));
  if(!draftFields)draftFields=fields().map(f=>({...f}));
@@ -465,13 +481,13 @@ function renderSettings(M){
   ${draftStages.map((s,i)=>`<div class="srow"><input type="text" value="${esc(s.n)}" data-sn="${i}" aria-label="Stage name"><input type="color" value="${esc(s.c)}" data-sc="${i}" aria-label="Colour"><select data-st="${i}" aria-label="Type"><option value="open" ${s.t==="open"?"selected":""}>Open</option><option value="won" ${s.t==="won"?"selected":""}>Won</option><option value="lost" ${s.t==="lost"?"selected":""}>Lost</option></select><button class="sm ghost" data-sup="${i}" aria-label="Move up" ${i?"":"disabled"}>↑</button><button class="sm ghost" data-sdn="${i}" aria-label="Move down" ${i<draftStages.length-1?"":"disabled"}>↓</button><button class="sm danger" data-sdel="${i}" ${cnt(s.k)||draftStages.length<2?"disabled":""} title="${cnt(s.k)} leads">✕</button></div>`).join("")}
   <div class="btns" style="margin-top:8px"><button class="ghost sm" data-sadd>+ Add stage</button><button class="pri sm" data-ssave>Save stages</button><button class="ghost sm" data-sreset>Undo changes</button></div>
  </section>
- <section class="box"><h3>Custom fields</h3><p class="mute">Extra fields shown on every lead, in import and in export (e.g. Monthly volume, Processor, Industry).</p>
-  ${fieldEditor(draftFields,"f")}
+ <section class="box"><h3>Custom fields</h3><p class="mute">Rename, change type, hide, or hide when empty. Hiding keeps the data. <b>Delete</b> permanently erases the field and its data from every lead (admins only).</p>
+  ${fieldEditor(draftFields,"f",fields())}
   <div class="btns" style="margin-top:8px"><button class="ghost sm" data-fadd>+ Add field</button><button class="pri sm" data-fsave>Save fields</button></div>
  </section>
- <section class="box"><h3>Contact custom fields</h3><p class="mute">Extra fields on each contact (e.g. Contact role, Consent).</p>
-  ${fieldEditor(draftCF,"g")}
-  <div class="btns" style="margin-top:8px"><button class="ghost sm" data-gadd>+ Add field</button><button class="pri sm" data-gsave>Save contact fields</button></div>
+ <section class="box"><h3>Contact custom fields</h3><p class="mute">Same controls for the fields on each contact. Hiding keeps the data.</p>
+  ${fieldEditor(draftCF,"x",cfields())}
+  <div class="btns" style="margin-top:8px"><button class="ghost sm" data-xadd>+ Add field</button><button class="pri sm" data-xsave>Save contact fields</button></div>
  </section>
  <section class="box"><h3>Lead Groups</h3><p class="mute">Lead Groups are saved searches and filters shared with the team. Create them from the Leads or Pipeline page with "Save as Lead Group".</p>
   ${views.map(v=>`<div class="srow"><input type="text" value="${esc(v.name)}" data-vn="${esc(v.id)}" aria-label="Lead Group name"><button class="sm" data-vren="${esc(v.id)}">Rename</button><button class="sm danger" data-vdel="${esc(v.id)}">Delete</button></div>`).join("")||`<p class="empty">No Lead Groups yet.</p>`}
@@ -484,19 +500,32 @@ function renderSettings(M){
 /* drawer */
 function contactRow(c,i){const cu=c.custom||{};return `<div class="crow" data-ci="${i}"><input placeholder="Name" value="${esc(c.name||"")}" data-cf="name" aria-label="Contact name"><input placeholder="Title" value="${esc(c.title||"")}" data-cf="title" aria-label="Title"><input placeholder="Phone" type="tel" value="${esc(c.phone||"")}" data-cf="phone" aria-label="Phone"><input placeholder="Email" type="email" value="${esc(c.email||"")}" data-cf="email" aria-label="Email">
  <label>Other phones<input value="${esc((c.otherPhones||[]).join(", "))}" data-cl="otherPhones" placeholder="comma separated"></label><label>Other emails<input value="${esc((c.otherEmails||[]).join(", "))}" data-cl="otherEmails"></label><label>Links<input value="${esc((c.urls||[]).join(", "))}" data-cl="urls" placeholder="website, social"></label>
- ${cfields().map(f=>`<label>${esc(f.n)}${f.type==="select"?`<select data-ccf="${esc(f.k)}"><option value=""></option>${(f.options||[]).map(o=>`<option ${o===cu[f.k]?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input value="${esc(cu[f.k]??"")}" data-ccf="${esc(f.k)}">`}</label>`).join("")}
+ ${cfields().filter(f=>visibleF(f,cu[f.k])).map(f=>`<label>${esc(f.n)}${f.type==="select"?`<select data-ccf="${esc(f.k)}"><option value=""></option>${(f.options||[]).map(o=>`<option ${o===cu[f.k]?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input value="${esc(cu[f.k]??"")}" data-ccf="${esc(f.k)}">`}</label>`).join("")}
  <div class="acts reach">${reach(c)}<button type="button" class="sm ghost" data-crm="${i}" style="margin-left:auto">Remove</button></div></div>`}
 function reach(c){const ph=(c.phone||"").replace(/[^\d+]/g,"");return (ph?`<a href="tel:${esc(ph)}" data-log="call">Call</a><a href="sms:${esc(ph)}" data-log="sms">Text</a>`:"")+(c.email?`<a href="mailto:${esc(c.email)}" data-log="email">Email</a>`:"")+(ph||c.email?`<span class="mute" style="font-size:13px">${esc([c.phone,c.email].filter(Boolean).join(" · "))}</span>`:"")}
-function readContacts(){return [...document.querySelectorAll("#fContacts .crow")].map(r=>{const o={custom:{}};r.querySelectorAll("[data-cf]").forEach(i=>o[i.dataset.cf]=i.value.trim());r.querySelectorAll("[data-cl]").forEach(i=>o[i.dataset.cl]=i.value.split(",").map(s=>s.trim()).filter(Boolean));r.querySelectorAll("[data-ccf]").forEach(i=>{if(i.value.trim())o.custom[i.dataset.ccf]=i.value.trim()});return o}).filter(c=>c.name||c.phone||c.email||c.title||c.otherPhones.length||c.otherEmails.length)}
-function customInputs(l){return fields().map(f=>{const v=(l.custom||{})[f.k]??"";const id="cf_"+f.k;
+function origContacts(){const l=cur?leads.find(x=>x.id===cur.id)||cur:null;return l?contactsOf(l):[]}
+function readContactRow(r){const base=r.dataset.ci!=="new"?origContacts()[+r.dataset.ci]||{}:{};const o={...base,custom:{...(base.custom||{})}};
+ r.querySelectorAll("[data-cf]").forEach(i=>o[i.dataset.cf]=i.value.trim());r.querySelectorAll("[data-cl]").forEach(i=>o[i.dataset.cl]=i.value.split(",").map(s=>s.trim()).filter(Boolean));
+ r.querySelectorAll("[data-ccf]").forEach(i=>{const v=i.value.trim();if(v)o.custom[i.dataset.ccf]=v;else delete o.custom[i.dataset.ccf]});return o}
+function readContacts(){return [...document.querySelectorAll("#fContacts .crow")].map(readContactRow).filter(c=>c.name||c.phone||c.email||c.title||(c.otherPhones||[]).length||(c.otherEmails||[]).length||Object.keys(c.custom||{}).length)}
+let showAllNow=false;
+const hasV=v=>v!==undefined&&v!==null&&v!=="";
+const visibleF=(f,v)=>!f.hidden&&(showAllNow||!f.hideEmpty||hasV(v));
+function rerenderFields(){if(!$("drawer").classList.contains("open"))return;const l=cur?leads.find(x=>x.id===cur.id)||cur:{};
+ const keep={};document.querySelectorAll("[data-cust]").forEach(i=>keep[i.dataset.cust]=i.value);const merged={...l,custom:{...(l.custom||{}),...keep}};
+ $("fCustom").innerHTML=customInputs(merged);
+ const rows=[...document.querySelectorAll("#fContacts .crow")].map(r=>({ci:r.dataset.ci,c:readContactRow(r)}));
+ $("fContacts").innerHTML=rows.map(({ci,c})=>contactRow(c,ci)).join("")}
+function hiddenCount(l){let n=fields().filter(f=>!f.hidden&&f.hideEmpty&&!hasV((l.custom||{})[f.k])).length;return n}
+function customInputs(l){const n=hiddenCount(l);return `<label class="showall full"><input type="checkbox" id="fShowAll" ${showAllNow?"checked":""}> Show empty fields on this lead${n&&!showAllNow?` (${n} hidden)`:""}</label>`+fields().filter(f=>visibleF(f,(l.custom||{})[f.k])).map(f=>{const v=(l.custom||{})[f.k]??"";
  if(f.type==="select")return `<label>${esc(f.n)}<select data-cust="${esc(f.k)}"><option value=""></option>${(f.options||[]).map(o=>`<option ${o===v?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
  return `<label>${esc(f.n)}<input data-cust="${esc(f.k)}" type="${f.type==="number"?"number":f.type==="date"?"date":"text"}" value="${esc(v)}"></label>`}).join("")}
 async function openLead(id){
- cur=id?leads.find(l=>l.id===id):null;const l=cur||{stage:stages()[0].k,owner:me};
+ cur=id?leads.find(l=>l.id===id):null;const l=cur||{stage:stages()[0].k,owner:me};showAllNow=!!l.showAllFields;
  $("dName").textContent=cur?cur.name:"New lead";
  $("fName").value=l.name||"";$("fStage").innerHTML=stageOpts(stg(l.stage).k);$("fValue").value=l.value||"";$("fSource").value=l.source||"";$("fDesc").value=l.desc||"";$("fUrl").value=l.url||"";$("fAddr").value=l.address||"";$("fTags").value=(l.tags||[]).join(", ");
  $("fCustom").innerHTML=customInputs(l);
- const cs=contactsOf(l);$("fContacts").innerHTML=(cs.length?cs:[{}]).map(contactRow).join("");
+ const cs=contactsOf(l);$("fContacts").innerHTML=(cs.length?cs.map((c,i)=>contactRow(c,i)):[contactRow({},"new")]).join("");
  $("fDel").style.display=cur?"":"none";$("dMore").style.display=cur?"":"none";$("fSave").textContent=cur?"Save changes":"Create lead";
  $("fOwner").innerHTML=ownerOpts(l.owner||"");drawDetail();openOv("drawer");setTimeout(()=>$("fName").focus(),30);
  await loadPeople();$("fOwner").innerHTML=ownerOpts($("fOwner").value||l.owner||"");
@@ -550,9 +579,9 @@ function drawDetail(){
 /* writes */
 async function putLead(id,d){await db.doc("leads/"+id).set(d)}
 function readForm(old){
- const now=Date.now(),custom={};document.querySelectorAll("[data-cust]").forEach(i=>{if(i.value!=="")custom[i.dataset.cust]=i.type==="number"?+i.value:i.value});
+ const now=Date.now(),custom={...(old.custom||{})};document.querySelectorAll("[data-cust]").forEach(i=>{if(i.value!=="")custom[i.dataset.cust]=i.type==="number"?+i.value:i.value;else delete custom[i.dataset.cust]});
  const d={...strip(old),name:$("fName").value.trim(),contacts:readContacts(),stage:$("fStage").value,value:+$("fValue").value||0,owner:$("fOwner").value,source:$("fSource").value.trim(),desc:$("fDesc").value.trim(),url:$("fUrl").value.trim(),address:$("fAddr").value.trim(),
-  tags:[...new Set($("fTags").value.split(",").map(s=>s.trim()).filter(Boolean))],custom,createdAt:old.createdAt||now,createdBy:old.createdBy||me||"",updatedAt:now,wonAt:old.wonAt||0,lastContact:old.lastContact||0};
+  tags:[...new Set($("fTags").value.split(",").map(s=>s.trim()).filter(Boolean))],custom,showAllFields:showAllNow,createdAt:old.createdAt||now,createdBy:old.createdBy||me||"",updatedAt:now,wonAt:old.wonAt||0,lastContact:old.lastContact||0};
  delete d.contact;delete d.phone;delete d.email;
  if(stg(d.stage).t==="won"&&stg(old.stage||"").t!=="won")d.wonAt=now;
  return d;
@@ -663,14 +692,33 @@ async function exportCSV(){
  try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=filename;document.body.appendChild(a);a.click();a.remove();toast(`Exported ${L.length} leads`)}catch(e){toast("Couldn't export here")}
 }
 
+/* field delete (admins only) */
+let fdTarget=null;
+function openFieldDelete(kind,k){if(!isAdmin){toast("Only admins can delete fields");return}
+ const f=(kind==="lead"?fields():cfields()).find(x=>x.k===k);if(!f)return;
+ const n=kind==="lead"?leads.filter(l=>hasV((l.custom||{})[k])).length:leads.filter(l=>contactsOf(l).some(c=>hasV((c.custom||{})[k]))).length;
+ fdTarget={kind,k,n:f.n};$("fdDesc").innerHTML=`Permanently delete the ${kind} field <b>${esc(f.n)}</b> and erase its data from <b>${n}</b> lead${n===1?"":"s"}?<br>Type <b>${esc(f.n)}</b> below to confirm.`;
+ $("fdName").value="";$("fdGo").disabled=true;$("fdProg").textContent="";$("fdName").placeholder=f.n;openOv("fdelOv");setTimeout(()=>$("fdName").focus(),30)}
+$("fdName").addEventListener("input",()=>{$("fdGo").disabled=!fdTarget||$("fdName").value.trim()!==fdTarget.n});
+$("fdForm").addEventListener("submit",async e=>{e.preventDefault();if(!fdTarget||$("fdName").value.trim()!==fdTarget.n||!isAdmin)return;
+ const {kind,k,n:name}=fdTarget;$("fdGo").disabled=true;let done=0;
+ try{
+  const hit=kind==="lead"?leads.filter(l=>(l.custom||{})[k]!==undefined):leads.filter(l=>contactsOf(l).some(c=>(c.custom||{})[k]!==undefined));
+  for(const l of hit){const d=strip(l);if(kind==="lead"){d.custom={...(l.custom||{})};delete d.custom[k]}else d.contacts=contactsOf(l).map(c=>{const cc={...c,custom:{...(c.custom||{})}};delete cc.custom[k];return cc});
+   await putLead(l.id,d);done++;if(done%10===0)$("fdProg").textContent=`Erasing… ${done} of ${hit.length}`}
+  const next={...(cfg||{}),stages:stages(),fields:fields(),contactFields:cfields()};if(kind==="lead")next.fields=next.fields.filter(f=>f.k!==k);else next.contactFields=next.contactFields.filter(f=>f.k!==k);
+  await saveCfg(next);draftFields=null;draftCF=null;closeOv("fdelOv");toast(`Deleted field "${name}" and its data from ${done} lead${done===1?"":"s"}`)}
+ catch(err){toast("Delete stopped: couldn't save. Only admins can delete fields.");$("fdGo").disabled=false}
+ fdTarget=null;render()});
+
 /* events */
 $("f").addEventListener("submit",saveLead);
 $("fDel").onclick=()=>{if(cur){const id=cur.id;closeOv("drawer");deleteLeads([id])}};
 $("addLead").onclick=()=>openLead(null);$("importBtn").onclick=openImport;
-$("addContact").onclick=()=>{const n=document.querySelectorAll("#fContacts .crow").length;$("fContacts").insertAdjacentHTML("beforeend",contactRow({},n));$("fContacts").lastElementChild.querySelector("input").focus()};
+$("addContact").onclick=()=>{$("fContacts").insertAdjacentHTML("beforeend",contactRow({},"new"));$("fContacts").lastElementChild.querySelector("input").focus()};
 $("q").value=F.q||"";
 let qt=0;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{setF({q:e.target.value.trim()});if(view==="tasks"||view==="settings")location.hash="#leads"},150)});
-document.addEventListener("keydown",e=>{if(e.key==="Escape")["saveList","imp","drawer"].forEach(id=>$(id).classList.contains("open")&&closeOv(id));
+document.addEventListener("keydown",e=>{if(e.key==="Escape")["fdelOv","saveList","imp","drawer"].forEach(id=>$(id).classList.contains("open")&&closeOv(id));
  if(e.key==="Enter"){const c=e.target.closest&&e.target.closest(".card,[data-open]");if(c&&!e.target.matches("input,select,textarea,a"))location.hash=leadHref(c.dataset.id||c.dataset.open)}});
 $("tf").addEventListener("submit",async e=>{e.preventDefault();const text=$("tText").value.trim();if(!text||!cur)return;
  try{await db.doc("tasks/"+uid()).set({leadId:cur.id,text,due:$("tDue").value||"",owner:me||"",done:false,doneAt:0,createdAt:Date.now()});$("tText").value="";$("tDue").value=""}catch(err){toast("Couldn't add task")}});
@@ -719,11 +767,12 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-ssave]")){if(!draftStages.some(s=>s.t==="open")){toast("Keep at least one open stage");return}const ks=new Set(draftStages.map(s=>s.k));if(leads.some(l=>!ks.has(l.stage)&&l.stage)){toast("Move leads out of removed stages first");return}
   await saveCfg({...(cfg||{}),stages:draftStages.map(s=>({...s,n:s.n.trim()||"Stage"})),fields:fields(),contactFields:cfields()});draftStages=null;toast("Stages saved");return}
  if(t.closest("[data-fadd]")){draftFields.push({k:"f"+uid().slice(0,8),n:"",type:"text",options:[]});render();return}
- if(t.closest("[data-fdel]")){draftFields.splice(i("data-fdel"),1);render();return}
+ if(t.closest("[data-frm]")){draftFields.splice(i("data-frm"),1);render();return}
+ if(t.closest("[data-xrm]")){draftCF.splice(i("data-xrm"),1);render();return}
+ const fdl=t.closest("[data-fdel],[data-xdel]");if(fdl){openFieldDelete(fdl.dataset.fdel?"lead":"contact",fdl.dataset.fdel||fdl.dataset.xdel);return}
  if(t.closest("[data-fsave]")){await saveCfg({...(cfg||{}),stages:stages(),contactFields:cfields(),fields:draftFields.filter(f=>f.n.trim()).map(f=>({...f,n:f.n.trim(),options:f.type==="select"?(f.options||[]):[]}))});draftFields=null;toast("Fields saved");return}
- if(t.closest("[data-gadd]")){draftCF.push({k:"g"+uid().slice(0,8),n:"",type:"text",options:[]});render();return}
- if(t.closest("[data-gdel]")){draftCF.splice(i("data-gdel"),1);render();return}
- if(t.closest("[data-gsave]")){await saveCfg({...(cfg||{}),stages:stages(),fields:fields(),contactFields:draftCF.filter(f=>f.n.trim()).map(f=>({...f,n:f.n.trim(),options:f.type==="select"?(f.options||[]):[]}))});draftCF=null;toast("Contact fields saved");return}
+ if(t.closest("[data-xadd]")){draftCF.push({k:"g"+uid().slice(0,8),n:"",type:"text",options:[]});render();return}
+ if(t.closest("[data-xsave]")){await saveCfg({...(cfg||{}),stages:stages(),fields:fields(),contactFields:draftCF.filter(f=>f.n.trim()).map(f=>({...f,n:f.n.trim(),options:f.type==="select"?(f.options||[]):[]}))});draftCF=null;toast("Contact fields saved");return}
  const vr=t.closest("[data-vren]");if(vr){const v=views.find(x=>x.id===vr.dataset.vren);const nn=document.querySelector(`[data-vn="${CSS.escape(v.id)}"]`).value.trim();if(v&&nn){try{await db.doc("views/"+v.id).set({...strip(v),name:nn});toast("Renamed")}catch(err){toast("Couldn't rename")}}return}
  const vd=t.closest("[data-vdel]");if(vd){const v=views.find(x=>x.id===vd.dataset.vdel);if(v){try{await db.doc("views/"+v.id).delete();if(activeList===v.id)activeList="";toast(`Deleted Lead Group "${v.name}"`,()=>db.doc("views/"+v.id).set(strip(v)))}catch(err){toast("Couldn't delete Lead Group")}}return}
 });
@@ -732,8 +781,8 @@ document.addEventListener("input",e=>{const t=e.target;
  if(t.dataset.sc!==undefined)draftStages[+t.dataset.sc].c=t.value;
  if(t.dataset.fn!==undefined)draftFields[+t.dataset.fn].n=t.value;
  if(t.dataset.fo!==undefined)draftFields[+t.dataset.fo].options=t.value.split(",").map(s=>s.trim()).filter(Boolean);
- if(t.dataset.gn!==undefined)draftCF[+t.dataset.gn].n=t.value;
- if(t.dataset.go!==undefined)draftCF[+t.dataset.go].options=t.value.split(",").map(s=>s.trim()).filter(Boolean);
+ if(t.dataset.xn!==undefined)draftCF[+t.dataset.xn].n=t.value;
+ if(t.dataset.xo!==undefined)draftCF[+t.dataset.xo].options=t.value.split(",").map(s=>s.trim()).filter(Boolean);
  if(t.dataset.f==="vmin"||t.dataset.f==="vmax"){clearTimeout(qt);qt=setTimeout(()=>{const p={};p[t.dataset.f]=t.value;const pos=t.dataset.f;setF(p);const el=document.querySelector(`[data-f="${pos}"]`);if(el){el.focus();el.setSelectionRange&&0}},400)}
 });
 document.addEventListener("change",async e=>{const t=e.target;
@@ -746,7 +795,12 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.f&&t.tagName==="SELECT"){const p={};p[t.dataset.f]=t.value;setF(p);return}
  if(t.dataset.st!==undefined){draftStages[+t.dataset.st].t=t.value;return}
  if(t.dataset.ft!==undefined){draftFields[+t.dataset.ft].type=t.value;render();return}
- if(t.dataset.gt!==undefined){draftCF[+t.dataset.gt].type=t.value;render();return}
+ if(t.dataset.xt!==undefined){draftCF[+t.dataset.xt].type=t.value;render();return}
+ if(t.dataset.fh!==undefined){draftFields[+t.dataset.fh].hidden=t.checked;return}
+ if(t.dataset.fe!==undefined){draftFields[+t.dataset.fe].hideEmpty=t.checked;return}
+ if(t.dataset.xh!==undefined){draftCF[+t.dataset.xh].hidden=t.checked;return}
+ if(t.dataset.xe!==undefined){draftCF[+t.dataset.xe].hideEmpty=t.checked;return}
+ if(t.id==="fShowAll"){showAllNow=t.checked;rerenderFields();return}
  if(t.dataset.sel){t.checked?sel.add(t.dataset.sel):sel.delete(t.dataset.sel);render();return}
  if(t.dataset.all!==undefined){const L=filtered();if(t.checked)L.forEach(l=>sel.add(l.id));else sel.clear();render();return}
  if(t.dataset.istage){patchLead(t.dataset.istage,{stage:t.value}).then(()=>toast("Stage updated")).catch(()=>{});return}
@@ -785,7 +839,7 @@ async function start(){
   try{user=await claude.use("user")}catch(e){user=null}
   try{dl=await claude.use("downloads")}catch(e){dl=null}
   if(!db){clearTimeout(lt);$("msg").textContent="Sign in to Claude to see and edit your team's leads.";return}
-  if(user){try{me=await user.id()}catch(e){}loadPeople().then(render)}
+  if(user){try{me=await user.id()}catch(e){}try{isAdmin=!!(await user.canEdit())}catch(e){isAdmin=false}loadPeople().then(render)}
  }
  fetch("close-import.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j&&j.leads){pending=j;render()}}).catch(()=>{});
  const after=()=>{tryOpen();buildIndex();resolveNames([...leads.map(l=>l.owner),...tasks.map(t=>t.owner)]);render();if(cur)drawDetail()};
