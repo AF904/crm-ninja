@@ -27,8 +27,8 @@ if [ ! -f .env ]; then
   read -r -u 3 -p "Owner username [adam]: " U; U=${U:-adam}
   read -r -u 3 -p "Owner full name [Adam Friedman]: " N; N=${N:-Adam Friedman}
   while true; do
-    read -r -s -u 3 -p "Owner password (10+ characters, not one you use elsewhere): " P; echo
-    [ ${#P} -ge 10 ] && break; echo "Too short, try again."
+    read -r -s -u 3 -p "Owner password (8+ characters): " P; echo
+    [ ${#P} -ge 8 ] && break; echo "Too short, try again."
   done
   umask 077
   cat > .env <<ENV
