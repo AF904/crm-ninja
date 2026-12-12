@@ -54,5 +54,24 @@ services:
         condition: service_healthy
       web:
         condition: service_started
+  phone:
+    # Runs the predictive dialer (every second), sends queued texts, and checks voip.ms for texts.
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    command: ["sh", "-c", "sleep 10 && python manage.py phone_worker"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://crmninja:${DB_PASSWORD:-crmninja-local}@db:5432/crmninja
+      DJANGO_DEBUG: "false"
+      PUBLIC_URL: "${PUBLIC_URL:-http://localhost:${CRM_PORT:-8090}}"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started
 volumes:
   crmninja_db:

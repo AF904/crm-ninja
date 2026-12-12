@@ -13,10 +13,6 @@ A simple shared sales CRM for a small team (V1).
 `index.html` is a single self-contained page. It runs as a Claude artifact and uses the
 artifact `db` capability (shared data) and `user` capability (team member names).
 
-## Roadmap
-
-Next: Twilio calling and SMS, then the predictive dialer. See the V2 dialer plan doc.
-
 ## Run it locally with Docker
 
 ```bash
@@ -86,10 +82,74 @@ Open **Email** in the top menu.
 The `worker` container sends scheduled mail, runs campaigns and checks mailboxes every 2 minutes.
 Open and click tracking and unsubscribe links only work for recipients once CRM Ninja runs on a public web address. Set `PUBLIC_URL=https://crm.yourdomain.com` in `.env` when you deploy. On localhost, sending and receiving work, but recipients can't reach the tracking links.
 
+## Admin (full version)
+
+Open **Admin** in the top menu. Owners and Admins see all of it. Anyone else sees only the parts
+ticked for them in the **Admin access** column on Users & access (for example, a team lead who runs
+the dialer gets *Dialer campaigns and live monitor* and *All calls, texts and recordings*).
+
+- **Overview**: counts, email and phone health, whether the workers are running, database size.
+- **Users & access**: users, roles, teams and Admin access.
+- **Phone setup**: phone providers, numbers, calling settings, the Do Not Call list.
+- **Audit log**: every change with who and when, a before/after view, and **Restore** for leads, tasks, activities, Lead Groups and settings.
+- **Data**: a browser for every table (users, records, mail accounts, templates, campaigns, messages, suppressions, calls, texts, dialer queue, agent sessions) with search, filters, edit, delete and CSV export.
+- **Settings**: links to the Settings page, plus the raw settings JSON for rare fixes.
+
+The old Django screen at `/admin/` still works for the Owner (linked from Admin > Overview).
+
+## Phone and predictive dialer (full version)
+
+### Connect a provider (Admin > Phone setup > Add a provider)
+
+- **Twilio** (recommended): browser calling, the predictive dialer, texts, recordings, voicemail and buying numbers.
+  Paste the **Account SID** and **Auth Token** from the Twilio Console. CRM Ninja creates the API key and
+  the browser-calling app, imports your numbers, and points their calls and texts at the CRM.
+  Use an upgraded (paid) Twilio account. Before texting US numbers, register for A2P 10DLC in the Twilio Console.
+  Twilio starts calls at 1 per second by default; raise **Calls started per second** on the provider after Twilio raises your limit.
+- **voip.ms**: texts in and out, call history, and calling from your own SIP or desk phone (the CRM logs the call).
+  voip.ms has no API to start calls, so it can't run the dialer or browser calling.
+  In voip.ms > Main Menu > SOAP and REST/JSON API: set an API password, turn the API on, and allow the server's IP
+  (the Lightsail static IP). Paste the **Incoming texts link** shown on the provider into each DID's *SMS URL Callback*.
+- **Practice mode**: pretend calls and texts. Use it to train agents and try the dialer settings for free.
+
+Webhooks need the public HTTPS address (`PUBLIC_URL`, set by `deploy/setup.sh`). Every Twilio webhook is checked against your Auth Token signature.
+
+### Calls and texts
+
+- A phone button sits at the bottom right of every page: keypad, caller ID choice, mute, keypad tones, notes, and a short wrap-up that saves the call to the lead's timeline.
+- **Call** and **Text** on a contact in a lead use the CRM phone. Incoming calls ring everyone signed in (or the people set on the number), show the lead, and go to voicemail if nobody answers.
+- **Phone > Calls**: history with recordings, missed calls and voicemails. **Phone > Texts**: two-way text conversations. **Phone > Report**: calls, talk time and results by person and by day.
+- On the Leads page, select leads and use **💬 Text…** for a bulk text (with {{first_name}}, {{company}} fill-ins) or **📞 Add to dialer…**.
+- Texting STOP adds the number to the Do Not Call list.
+
+### Predictive dialer (Dialer in the top menu)
+
+- **Campaigns** (needs *Dialer* access): add leads from a Lead Group, then set:
+  - **Mode**: predictive (several lines per agent), power (one line per ready agent, never abandons), or preview (agent sees the lead, then clicks Call).
+  - **Pacing**: lines per agent, fixed or automatic from the answer rate, with a maximum.
+  - **Abandon limit**: a suggestion, not mandatory. The default is 3% (the US FCC limit); leave it empty for no limit. With a limit, the dialer slows down as it gets close. You also set how long an answered call waits for an agent, and the message callers hear when nobody is free.
+  - **Answering machines**: detect, then hang up, leave a voicemail message (text or recording), or connect anyway.
+  - **Caller ID**: which numbers to use, and local presence (same area code, then same state).
+  - **Hours and retries**: calling hours in each lead's own time zone (suggested 8 AM to 9 PM, can be turned off), days, ring time, attempts, minutes between attempts, which results to retry, and trying every contact number.
+  - **Script**: with fill-ins like {{contact.first_name}}, {{lead.name}} and custom fields.
+  - **Dispositions**: buttons (keys 1–9) that finish the lead, call it again later, schedule a call back (with a task), try the next number, add it to Do Not Call, and move the lead's stage.
+- **Dial**: agents pick a running campaign and put on a headset. A live answer pops the lead with the script. After the call they pick a disposition. They can pause with a reason, pause after the current call, mute, and hang up.
+- **Live monitor**: dialed, connected, answer rate, abandon rate today and over 30 days, lines per agent right now, ringing calls, every agent's state and time, **Listen**, **Whisper** (only the agent hears you) and **Barge** (Twilio), and force pause or sign out.
+- Every dialer call is logged on the lead's timeline with the disposition, notes and recording.
+
+The `phone` container runs the dialer every second, sends queued texts, and checks voip.ms.
+
+**Before dialing for real**: you're responsible for the rules where you call. In the US that includes consent for
+calls to cell phones made with a dialer (TCPA), the 3% abandon limit and a message on abandoned calls, calling
+hours, and the National Do Not Call Registry (load scrubbed numbers into the Do Not Call list). In Canada the
+CRTC Unsolicited Telecommunications Rules apply (5% abandon limit). CRM Ninja suggests these settings but doesn't
+force them.
+
 ## Roadmap
 
 1. Server, users, roles, permissions, audit log (done)
 2. Email: inbox, templates, drips, blasts (done)
-3. Twilio: browser calling, recording, inbound, two-way SMS, logged on the lead
-4. Predictive dialer with legal abandon-rate caps (3% US / 5% Canada), DNC and calling-hours checks
-5. Reporting, invites/MFA (allauth), field-level permissions, deploy to a server
+3. Admin screen inside the CRM, with per-person Admin access (done)
+4. Phone: Twilio and voip.ms, browser calling, recording, voicemail, two-way texts, logged on the lead (done)
+5. Predictive, power and preview dialer with live monitor (done)
+6. Next: invites and two-step sign-in, more providers (Telnyx, SignalWire)

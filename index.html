@@ -40,7 +40,7 @@ nav a[aria-current=page]{background:var(--blue);color:#fff}
 .who{display:flex;gap:8px;align-items:center;font-size:14px}.who small{color:var(--mute);margin-left:4px}.who form{margin:0}
 body.ro #addLead,body.ro #importBtn,body.ro [data-import],body.ro #fSave,body.ro #addContact,body.ro #tf,body.ro #aSave{display:none!important}
 body.nodel #fDel,body.nodel [data-bdel]{display:none!important}
-body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.srv) nav a.srvadmin,body:not(.srv) .srvonly{display:none}
+body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.srv) nav a.srvadmin,body:not(.srv) .srvonly,body.noarea nav a.srvarea{display:none}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px}.kpis .box b{display:block;font:800 30px/1.1 "Red Hat Display",system-ui,sans-serif}.kpis .box small{color:var(--mute)}
 .bars{display:grid;gap:8px}.bar{display:grid;grid-template-columns:minmax(90px,180px) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px}.bar i{display:block;height:18px;border-radius:6px;background:var(--c,var(--blue));min-width:2px}
 .rgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:16px}
@@ -64,9 +64,11 @@ body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.s
    <a href="#leads" data-v="leads">Leads</a>
    <a href="#tasks" data-v="tasks">Tasks</a>
    <a href="#email" data-v="email" class="srvonly">Email</a>
+   <a href="#phone" data-v="phone" class="srvonly">Phone</a>
+   <a href="#dialer" data-v="dialer" class="srvonly">Dialer</a>
    <a href="#reports" data-v="reports">Reports</a>
    <a href="#settings" data-v="settings">Settings</a>
-   <a href="#users" data-v="users" class="srvadmin">Users</a>
+   <a href="#admin" data-v="admin" class="srvonly srvarea">Admin</a>
   </nav>
   <button class="ghost" id="importBtn">Import</button>
   <button class="pri" id="addLead">+ New lead</button>
@@ -399,8 +401,8 @@ function stats(){
 }
 
 /* routing + render */
-function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(view==="settings")view="leads";wantOpen=h.slice(5);tryOpen();return}if($("drawer").classList.contains("open")&&cur)closeOv("drawer",true);view=["pipeline","leads","tasks","reports","settings","users","email"].includes(h.split("/")[0])?h.split("/")[0]:"pipeline";if(view!=="email")document.body.classList.remove("v-email");
- document.querySelectorAll("nav a").forEach(a=>{if(a.dataset.v===view)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});render()}
+function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(view==="settings")view="leads";wantOpen=h.slice(5);tryOpen();return}if($("drawer").classList.contains("open")&&cur)closeOv("drawer",true);view=["pipeline","leads","tasks","reports","settings","users","email","phone","dialer","admin"].includes(h.split("/")[0])?h.split("/")[0]:"pipeline";if(view==="users"&&serverMode){location.replace("#admin/users");return}["email","admin","phone","dialer"].forEach(v=>{if(view!==v)document.body.classList.remove("v-"+v)});
+ document.querySelectorAll("nav a").forEach(a=>{if(a.dataset.v===view||(view==="users"&&a.dataset.v==="admin"))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});render()}
 window.addEventListener("hashchange",setView);
 
 function render(){
@@ -419,6 +421,8 @@ function _render(){
  if(view==="reports")return renderReports(M);
  if(view==="users")return renderUsers(M);
  if(view==="tasks")return renderTasks(M);
+ if(view==="admin"){if(window.AdminUI)AdminUI.mount(M);else M.innerHTML=serverMode?`<p class="mute">Loading admin…</p>`:`<div class="box" style="padding:24px"><h2>Admin needs the full version</h2></div>`;return}
+ if(view==="phone"||view==="dialer"){if(window.PhoneUI)PhoneUI.mount(M,view);else M.innerHTML=serverMode?`<p class="mute">Loading phone…</p>`:`<div class="box" style="padding:24px"><h2>Phone and dialer need the full version</h2><p class="mute">Run CRM Ninja with Docker (the full version) to connect Twilio or voip.ms.</p></div>`;return}
  if(view==="email"){if(window.EmailUI)EmailUI.mount(M);else M.innerHTML=serverMode?`<p class="mute">Loading email…</p>`:`<div class="box" style="padding:24px"><h2>Email needs the full version</h2><p class="mute">Run CRM Ninja with Docker (the full version) to connect mailboxes, send drips and blasts, and build templates.</p></div>`;return}
  if(!leads.length){M.innerHTML=`${impBanner()}<div class="welcome"><h2>Start your pipeline</h2><p>Add a lead by hand, or import a list from Close or a spreadsheet. Everyone you share this with sees the same leads.</p><div><button class="pri" data-new>+ Add a lead</button><button class="ghost" data-import>Import CSV</button></div></div>`;return}
  if(view==="pipeline")renderBoard(M);else renderList(M);
@@ -527,7 +531,7 @@ function renderList(M){
   <select id="bStage" aria-label="Move to stage">${stageOpts("","Move to stage…")}</select>
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
   <input id="bTag" list="tagList" placeholder="Tag" style="width:130px;min-height:36px;font-size:14px" aria-label="Tag"><button class="sm" data-btag="add">Add tag</button><button class="sm ghost" data-btag="rm">Remove tag</button>
-  ${serverMode?`<button class="sm" data-bemail>✉ Email…</button>`:""}<button class="sm danger" data-bdel>Delete</button><button class="sm ghost" data-bnone>Clear selection</button></div>`:""}
+  ${serverMode?`<button class="sm" data-bemail>✉ Email…</button><button class="sm" data-bsms>💬 Text…</button><button class="sm" data-bdial>📞 Add to dialer…</button>`:""}<button class="sm danger" data-bdel>Delete</button><button class="sm ghost" data-bnone>Clear selection</button></div>`:""}
  ${(()=>{const C=curCols(),m=colMeta(),tw=44+90+C.reduce((s2,c)=>s2+c.w,0);return `<div class="scroll"><table class="stack ltab" style="width:${tw}px"><colgroup><col style="width:44px">${C.map(c=>`<col data-colw="${esc(c.k)}" style="width:${c.w}px">`).join("")}<col style="width:90px"></colgroup><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${C.map(c=>`<th draggable="true" data-col="${esc(c.k)}" title="Drag to move · drag the right edge to resize"><button data-sort="${esc(c.k)}">${esc(m[c.k].n)}${sortK===c.k?(sortD>0?" ▲":" ▼"):""}</button><span class="crz" data-crz="${esc(c.k)}" aria-hidden="true"></span></th>`).join("")}<th></th></tr></thead>`})()}
  <tbody>${(()=>{const C=curCols(),m=colMeta();return L.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")})()}</tbody></table></div>
  ${L.length?"":`<p class="empty">No leads match these filters.</p>`}</div></div>`;
@@ -575,22 +579,23 @@ function renderUsers(M){
  const roleSel=u=>`<select data-urole="${esc(u.id)}" aria-label="Role" ${u.id===uData.me?"disabled":""}>${R.map(([v,n])=>`<option value="${v}" ${u.role===v?"selected":""}>${n}</option>`).join("")}</select>`;
  M.innerHTML=`<div class="set">
  <section class="box"><h3>Add a user</h3><p class="mute">They sign in at this address with the username and password you set. Passwords need at least 8 characters.</p>
-  <form id="uAdd" class="grid2"><label>Username<input name="username" required autocomplete="off"></label><label>Full name<input name="name"></label><label>Email<input name="email" type="email"></label><label>Role<select name="role">${R.filter(([v])=>uData.meRole==="owner"||!["owner","admin"].includes(v)).map(([v,n])=>`<option value="${v}" ${v==="rep"?"selected":""}>${n}</option>`).join("")}</select></label><label class="full">Temporary password<input name="password" type="text" minlength="10" required autocomplete="off"></label><div class="full"><button class="pri">Add user</button></div></form></section>
+  <form id="uAdd" class="grid2"><label>Username<input name="username" required autocomplete="off"></label><label>Full name<input name="name"></label><label>Email<input name="email" type="email"></label><label>Role<select name="role">${R.filter(([v])=>uData.meRole==="owner"||!["owner","admin"].includes(v)).map(([v,n])=>`<option value="${v}" ${v==="rep"?"selected":""}>${n}</option>`).join("")}</select></label><label class="full">Temporary password<input name="password" type="text" minlength="8" required autocomplete="off"></label><div class="full"><button class="pri">Add user</button></div></form></section>
  <section class="box"><h3>Roles</h3><div class="scroll"><table><thead><tr><th>Role</th><th>Sees</th><th>Can</th></tr></thead><tbody>
   <tr><td><b>Owner / Admin</b></td><td>All leads</td><td>Everything: settings, fields, users, import/export. Only Owners manage Owners and Admins.</td></tr>
   <tr><td><b>Manager</b></td><td>Own, team members' and unassigned leads</td><td>Edit, reassign within their teams, delete and merge leads</td></tr>
   <tr><td><b>Sales rep</b></td><td>Own${uData.repsSeeUnassigned?" and unassigned":""} leads</td><td>Edit own leads, claim unassigned, tasks and notes. No deletes or settings.</td></tr>
   <tr><td><b>View only</b></td><td>Own${uData.repsSeeUnassigned?" and unassigned":""} leads</td><td>Read only</td></tr></tbody></table></div>
   <label style="display:flex;gap:8px;align-items:center;color:var(--ink);margin-top:10px"><input type="checkbox" data-rsu ${uData.repsSeeUnassigned?"checked":""} style="width:18px;height:18px;min-height:18px"> Sales reps can see and claim unassigned leads</label></section></div>
- <section class="box" style="margin-top:16px"><h3>Users <small class="mute" style="font-size:15px">${act.length} active</small></h3><div class="scroll"><table class="stack utable"><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Active</th><th>Last sign-in</th><th></th></tr></thead><tbody>
+ <section class="box" style="margin-top:16px"><h3>Users <small class="mute" style="font-size:15px">${act.length} active</small></h3><div class="scroll"><table class="stack utable"><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Active</th><th>Last sign-in</th><th>Admin access</th><th></th></tr></thead><tbody>
  ${U.map(u=>`<tr${u.active?"":` style="opacity:.55"`}><td data-l="Name"><b>${esc(u.name)}</b>${u.id===uData.me?" (you)":""}</td><td data-l="Username">${esc(u.username)}</td><td data-l="Email">${esc(u.email||"")}</td><td data-l="Role">${roleSel(u)}</td><td data-l="Active"><input type="checkbox" data-uact="${esc(u.id)}" ${u.active?"checked":""} ${u.id===uData.me?"disabled":""} aria-label="Active"></td><td data-l="Last sign-in">${u.lastLogin?new Date(u.lastLogin).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"Never"}</td>
- <td>${pwFor===u.id?`<form class="gedrow" data-upwform="${esc(u.id)}"><input name="pw" type="text" minlength="10" placeholder="New password" required autocomplete="off"><button class="pri">Set</button><button type="button" class="ghost" data-upwcancel>Cancel</button></form>`:`<button class="ghost sm" data-upw="${esc(u.id)}">Reset password</button>`}</td></tr>`).join("")}</tbody></table></div></section>
+ <td data-l="Admin access">${["owner","admin"].includes(u.role)?`<span class="mute" style="font-size:13px">Everything</span>`:`<details><summary style="font-size:13px">${(u.perms||[]).length?(u.perms||[]).length+" area"+((u.perms||[]).length===1?"":"s"):"None"}</summary><div class="chk" style="padding:6px 0;min-width:210px;flex-direction:column;gap:4px">${(uData.allAreas||[]).map(a=>`<label><input type="checkbox" data-uperm="${esc(u.id)}" value="${esc(a.k)}" ${(u.perms||[]).includes(a.k)?"checked":""} ${["owner","admin"].includes(uData.meRole)?"":"disabled"}>${esc(a.n)}</label>`).join("")}</div></details>`}</td>
+ <td>${pwFor===u.id?`<form class="gedrow" data-upwform="${esc(u.id)}"><input name="pw" type="text" minlength="8" placeholder="New password" required autocomplete="off"><button class="pri">Set</button><button type="button" class="ghost" data-upwcancel>Cancel</button></form>`:`<button class="ghost sm" data-upw="${esc(u.id)}">Reset password</button>`}</td></tr>`).join("")}</tbody></table></div></section>
  <section class="box" style="margin-top:16px"><h3>Teams</h3><p class="mute">Managers see and manage the leads of everyone on their teams.</p>
   ${uData.teams.map(t=>`<div class="dupg" data-team="${t.id}"><div class="btns" style="align-items:center"><input value="${esc(t.name)}" data-tname style="flex:1 1 200px;width:auto" aria-label="Team name"><button class="pri sm" data-tsave="${t.id}">Save team</button><button class="danger sm" data-tdel="${t.id}">Delete team</button></div>
    <p style="margin:10px 0 4px;font-weight:600">Managers</p><div class="chk">${act.filter(u=>["manager","admin","owner"].includes(u.role)).map(u=>`<label><input type="checkbox" data-tm="mgr" value="${esc(u.id)}" ${t.managers.includes(u.id)?"checked":""}>${esc(u.name)}</label>`).join("")||`<span class="mute">Give someone the Manager role first.</span>`}</div>
    <p style="margin:10px 0 4px;font-weight:600">Members</p><div class="chk">${act.map(u=>`<label><input type="checkbox" data-tm="mem" value="${esc(u.id)}" ${t.members.includes(u.id)?"checked":""}>${esc(u.name)}</label>`).join("")}</div></div>`).join("")||`<p class="empty">No teams yet.</p>`}
   <form id="tAdd" class="btns"><input name="name" placeholder="New team name" required style="flex:1 1 200px;width:auto"><button class="ghost">Add team</button></form></section>
- <section class="box" style="margin-top:16px"><h3>Audit log</h3><p class="mute">Latest 200 changes: who did what, and when.</p><div id="auditBox"><button class="ghost sm" data-audit>Show audit log</button></div></section>`;
+ <section class="box" style="margin-top:16px"><h3>Admin access</h3><p class="mute">Owners and Admins can open all of Admin. Give anyone else just the parts they need with the <b>Admin access</b> column above: for example a team lead who runs the dialer gets <i>Dialer campaigns and live monitor</i> and <i>All calls, texts and recordings</i>.</p><a class="ebtn" href="#admin/audit">Open the audit log</a></section>`;
 }
 
 /* settings */
@@ -712,7 +717,7 @@ function drawDetail(){
  const cnt=k=>k==="all"?all.length:all.filter(a=>a.type===k).length;
  const A=actF==="all"?all:all.filter(a=>a.type===actF);
  const chips=`<div class="afil" role="group" aria-label="Filter activity">${[["all","All"],["call","Calls"],["email","Emails"],["sms","Texts"],["meeting","Meetings"],["note","Notes"],["stage","Stage changes"]].filter(([k])=>k==="all"||cnt(k)).map(([k,n])=>`<button type="button" class="ghost" data-af="${k}" aria-pressed="${actF===k}">${n} ${cnt(k)}</button>`).join("")}</div>`;
- $("dActs").innerHTML=(all.length?chips:"")+A.map(a=>`<div class="act" style="--c:${ACOL[a.type]||"var(--line)"}"><small>${ALAB[a.type]||"Note"}${a.outcome?" · "+esc(a.outcome):""} · ${esc(nm(a.by))} · ${when(a.at)}</small>${a.text?`<p>${esc(a.text)}</p>`:""}${a.emailId&&serverMode?`<button class="ghost sm" data-emopen="${esc(a.emailId)}" style="position:static;margin-top:4px">Open email</button> `:""}${a.type!=="stage"&&!a.emailId?`<button class="ghost sm" data-adel="${esc(a.id)}" aria-label="Delete entry">✕</button>`:""}</div>`).join("")||`<p class="empty">Nothing logged yet.</p>`;
+ $("dActs").innerHTML=(all.length?chips:"")+A.map(a=>`<div class="act" style="--c:${ACOL[a.type]||"var(--line)"}"><small>${ALAB[a.type]||"Note"}${a.outcome?" · "+esc(a.outcome):""} · ${esc(nm(a.by))} · ${when(a.at)}</small>${a.text?`<p>${esc(a.text)}</p>`:""}${a.emailId&&serverMode?`<button class="ghost sm" data-emopen="${esc(a.emailId)}" style="position:static;margin-top:4px">Open email</button> `:""}${a.callId&&serverMode?`<button class="ghost sm" data-callopen="${esc(a.callId)}" style="position:static;margin-top:4px">${a.recording?"▶ Play recording":"Call details"}</button> `:""}${a.type!=="stage"&&!a.emailId?`<button class="ghost sm" data-adel="${esc(a.id)}" aria-label="Delete entry">✕</button>`:""}</div>`).join("")||`<p class="empty">Nothing logged yet.</p>`;
  resolveNames([...A.map(a=>a.by),...T.map(t=>t.owner),l.owner]);
 }
 
@@ -904,6 +909,11 @@ document.addEventListener("click",async e=>{
  const t=e.target;
  if(t.closest("[data-close]")){const ov=t.closest(".ov");if(ov)closeOv(ov.id);return}
  const eo=t.closest("[data-emopen]");if(eo&&window.EmailUI){EmailUI.openEmail(+eo.dataset.emopen);return}
+ if(serverMode&&window.PhoneUI){const tl=t.closest('#drawer a[href^="tel:"],#drawer a[href^="sms:"],a.tel[href^="tel:"]');if(tl&&PhoneUI.ready()){e.preventDefault();const num=tl.getAttribute("href").slice(4);const row=tl.closest(".crow");const ci=row?+row.dataset.ci:-1;const c=cur&&ci>=0?contactsOf(leads.find(x=>x.id===cur.id)||cur)[ci]:null;
+  const o={to:num,leadId:cur?cur.id:"",leadName:cur?(leads.find(x=>x.id===cur.id)||cur).name:"",contact:c?c.name:""};if(tl.getAttribute("href").startsWith("sms:"))PhoneUI.text(o);else PhoneUI.call(o);return}}
+ if(t.closest("[data-bdial]")&&window.PhoneUI){PhoneUI.bulkDialer(filtered().filter(l=>sel.has(l.id)).map(l=>l.id));return}
+ if(t.closest("[data-bsms]")&&window.PhoneUI){PhoneUI.bulkText(filtered().filter(l=>sel.has(l.id)).map(l=>l.id));return}
+ const cop=t.closest("[data-callopen]");if(cop&&window.PhoneUI){PhoneUI.openCall(+cop.dataset.callopen);return}
  if(serverMode&&window.EmailUI){const ml=t.closest('#drawer a[href^="mailto:"]');if(ml){e.preventDefault();EmailUI.compose({to:[ml.getAttribute("href").slice(7)],leadId:cur?cur.id:""});return}}
  if(t.closest("[data-bemail]")&&window.EmailUI){EmailUI.bulk(filtered().filter(l=>sel.has(l.id)).map(l=>l.id));return}
  const lg=t.closest("[data-log]");if(lg){$("aType").value=lg.dataset.log;setTimeout(()=>$("aText").focus(),300);return}
@@ -983,6 +993,7 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.done){toggleTask(t.dataset.done,t.checked);return}
  if(t.dataset.colon){const c=curCols(),k=t.dataset.colon,m=colMeta();if(t.checked){if(!c.some(x=>x.k===k))c.push({k,w:m[k].w})}else{const i=c.findIndex(x=>x.k===k);if(i>=0&&k!=="name")c.splice(i,1)}saveCols(c);render();return}
  if(t.dataset.urole){try{await api("PATCH","/api/admin/users/"+t.dataset.urole,{role:t.value});toast("Role updated")}catch(err){toast(err.message)}loadUsersAdmin();return}
+ if(t.dataset.uperm){const box=t.closest("td");const perms=[...box.querySelectorAll("[data-uperm]:checked")].map(x=>x.value);try{await api("PATCH","/api/admin/users/"+t.dataset.uperm,{perms});toast("Admin access updated")}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(t.dataset.uact){try{await api("PATCH","/api/admin/users/"+t.dataset.uact,{active:t.checked});toast(t.checked?"User reactivated":"User deactivated")}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(t.dataset.rsu!==undefined){try{await api("PATCH","/api/admin/settings",{repsSeeUnassigned:t.checked});toast("Saved")}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(t.dataset.restore!==undefined&&t.files&&t.files[0]){try{const j=JSON.parse(await t.files[0].text());if(!j||!j.leads)throw 0;pending=j;location.hash="#leads";render();toast("File read. Click \"Load them now\" to add it.")}catch(err){toast("That isn't a CRM Ninja backup or Close import file")}t.value="";return}
@@ -1046,8 +1057,8 @@ function localDb(){
 }
 function applyRoleUI(){
  const canWrite=!meInfo||meInfo.canWrite,canDel=!serverMode||meInfo.isManager;
- document.body.classList.toggle("ro",!canWrite);document.body.classList.toggle("srv",serverMode);document.body.classList.toggle("nodel",!canDel);document.body.classList.toggle("noadmin",!isAdmin);
- if(serverMode&&meInfo){const top=document.querySelector(".top");top.insertAdjacentHTML("beforeend",`<div class="who"><span>${esc(meInfo.name)} <small>${esc({owner:"Owner",admin:"Admin",manager:"Manager",rep:"Sales rep",viewer:"View only"}[meInfo.role]||meInfo.role)}</small></span>${isAdmin?`<a href="/admin/" class="ebtn" title="Database admin: records, audit log, settings">Advanced admin</a>`:""}<form method="post" action="/logout/"><input type="hidden" name="csrfmiddlewaretoken" value="${esc(csrf())}"><button class="ghost sm">Sign out</button></form></div>`)}}
+ document.body.classList.toggle("ro",!canWrite);document.body.classList.toggle("srv",serverMode);document.body.classList.toggle("nodel",!canDel);document.body.classList.toggle("noadmin",!isAdmin);document.body.classList.toggle("noarea",!(meInfo&&(meInfo.areas||[]).length));
+ if(serverMode&&meInfo){const top=document.querySelector(".top");top.insertAdjacentHTML("beforeend",`<div class="who"><span>${esc(meInfo.name)} <small>${esc({owner:"Owner",admin:"Admin",manager:"Manager",rep:"Sales rep",viewer:"View only"}[meInfo.role]||meInfo.role)}</small></span><form method="post" action="/logout/"><input type="hidden" name="csrfmiddlewaretoken" value="${esc(csrf())}"><button class="ghost sm">Sign out</button></form></div>`)}}
 /* server mode: the Django API (docker compose version) */
 const csrf=()=>(document.cookie.match(/(?:^|; )csrftoken=([^;]+)/)||[])[1]||"";
 async function api(method,url,body){
@@ -1078,7 +1089,7 @@ async function start(){
  const lt=setTimeout(()=>{if(!ready.l)$("msg").textContent="Still waiting for your team's data. Check your connection, or make sure you're signed in to Claude."},10000);
  if(typeof claude==="undefined"){
   let m=null;try{const r=await fetch("/api/me",{credentials:"same-origin"});if(r.ok&&(r.headers.get("content-type")||"").includes("json"))m=await r.json();else if(r.status===401||r.status===403){location.href="/login/?next="+encodeURIComponent(location.pathname+location.hash);return}}catch(e){}
-  if(m){serverMode=true;meInfo=m;db=serverDb();user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render);const es=document.createElement("script");es.src="/app/email.js";es.onload=()=>{if(view==="email")render()};document.head.appendChild(es)}
+  if(m){serverMode=true;meInfo=m;db=serverDb();user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render);for(const f of ["email.js","admin.js","phone.js"]){const es=document.createElement("script");es.src="/app/"+f;es.onload=()=>{if(["email","admin","phone","dialer"].includes(view))render()};document.head.appendChild(es)}}
   else{db=localDb();me="local";names.local="Me"}}
  else{
   try{db=await claude.use("db")}catch(e){db=null}
@@ -1094,7 +1105,7 @@ async function start(){
  sub("leads",r=>leads=r,"l");sub("tasks",r=>tasks=r);sub("activities",r=>acts=r);sub("views",r=>views=r);
  db.doc("config/main").onSnapshot(s=>{cfg=s.exists?s.data():null;if(view!=="settings"){draftStages=null;draftFields=null;draftCF=null}render()},()=>{});
 }
-window.CRM={esc,toast,api,matches,contactsOf,leadHref,filtered,stages,stg,nm,render:()=>render(),get leads(){return leads},get views(){return views},get view(){return view},get me(){return me},get meInfo(){return meInfo},get isAdmin(){return isAdmin},get cur(){return cur}};
+window.CRM={esc,toast,api,matches,contactsOf,leadHref,filtered,stages,stg,nm,render:()=>render(),renderUsers:M=>renderUsers(M),orderedViews:()=>orderedViews(),blankF,logAct,fieldsCfg:()=>fields(),get users(){return people},get leads(){return leads},get views(){return views},get view(){return view},get me(){return me},get meInfo(){return meInfo},get isAdmin(){return isAdmin},get cur(){return cur}};
 start();
 }
 </script>

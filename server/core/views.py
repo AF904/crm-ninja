@@ -37,11 +37,34 @@ def email_js(request):
     return HttpResponse(js, content_type="text/javascript; charset=utf-8", headers={"Cache-Control": "no-store"})
 
 
+APP_FILES = {"admin.js": ("admin.js", "no-store"), "phone.js": ("phone.js", "no-store"),
+             "twilio-voice.min.js": ("vendor/twilio-voice.min.js", "max-age=86400")}
+
+
+@login_required
+def app_file(request, name):
+    """The Admin and Phone screens, and the Twilio browser phone library."""
+    f = APP_FILES.get(name)
+    if not f:
+        return HttpResponse(status=404)
+    js = (Path(settings.APP_DIR) / f[0]).read_text(encoding="utf-8")
+    return HttpResponse(js, content_type="text/javascript; charset=utf-8", headers={"Cache-Control": f[1]})
+
+
 @api_view(["GET"])
 def me(request):
     u = request.user
     return Response({**user_json(u), "isAdmin": u.is_admin_role, "isManager": u.is_manager_role,
-                     "canWrite": u.role != User.Role.VIEWER or u.is_superuser, "prefs": u.prefs or {}})
+                     "canWrite": u.role != User.Role.VIEWER or u.is_superuser, "prefs": u.prefs or {},
+                     "areas": u.areas, "phone": _phone_me(u)})
+
+
+def _phone_me(u):
+    try:
+        from phone.services import me_info
+        return me_info(u)
+    except Exception:
+        return {}
 
 
 @api_view(["PUT"])
@@ -71,7 +94,7 @@ def config(request):
     row = access.settings_row()
     if request.method == "GET":
         return Response({"exists": bool(row.data), "data": row.data})
-    if not request.user.is_admin_role:
+    if not request.user.has_area("settings"):
         return Response({"detail": "Only admins can change settings."}, status=403)
     before = row.data
     row.data = request.data.get("data") or {}
@@ -141,19 +164,19 @@ def record(request, collection, rid):
 # ---------- Users & teams (admins) ----------
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from .models import Team
+from .models import ADMIN_AREAS, Team
 
 ROLES = [r for r, _ in User.Role.choices]
 
 
-def admin_only(request):
-    return request.user.is_admin_role
+def admin_only(request, area="users"):
+    return request.user.has_area(area)
 
 
 def user_admin_json(u):
     return {**user_json(u), "username": u.username, "active": u.is_active,
             "lastLogin": u.last_login.isoformat() if u.last_login else None,
-            "teams": list(u.teams.values_list("id", flat=True))}
+            "teams": list(u.teams.values_list("id", flat=True)), "perms": list(u.perms or []), "areas": u.areas}
 
 
 def team_json(t):
@@ -180,7 +203,7 @@ def admin_users(request):
         return Response({"users": [user_admin_json(u) for u in User.objects.order_by("-is_active", "name", "username")],
                          "teams": [team_json(t) for t in Team.objects.order_by("name")],
                          "repsSeeUnassigned": access.settings_row().reps_see_unassigned, "me": str(request.user.id),
-                         "meRole": request.user.role})
+                         "meRole": request.user.role, "allAreas": [{"k": k, "n": n} for k, n in ADMIN_AREAS]})
     d = request.data
     username = (d.get("username") or "").strip()
     role = d.get("role") or User.Role.REP
@@ -233,9 +256,15 @@ def admin_user(request, uid):
         except ValidationError as e:
             return Response({"detail": " ".join(e.messages)}, status=400)
         u.set_password(d["password"])
+    if "perms" in d:
+        if not request.user.is_admin_role:
+            return Response({"detail": "Only Owners and Admins can change who sees Admin areas."}, status=403)
+        valid = {k for k, _ in ADMIN_AREAS}
+        before["perms"] = list(u.perms or [])
+        u.perms = [p for p in (d.get("perms") or []) if p in valid]
     u.is_staff = u.role in (User.Role.OWNER, User.Role.ADMIN)
     u.save()
-    audit(request, "update", "users", str(u.id), before, {"role": u.role, "active": u.is_active, "name": u.name, "email": u.email, "passwordChanged": bool(d.get("password"))})
+    audit(request, "update", "users", str(u.id), before, {"role": u.role, "active": u.is_active, "name": u.name, "email": u.email, "perms": list(u.perms or []), "passwordChanged": bool(d.get("password"))})
     return Response(user_admin_json(u))
 
 
@@ -277,7 +306,7 @@ def admin_team(request, tid):
 
 @api_view(["PATCH"])
 def admin_settings(request):
-    if not admin_only(request):
+    if not admin_only(request, "settings") and not admin_only(request):
         return Response({"detail": "Only admins can change this."}, status=403)
     row = access.settings_row()
     if "repsSeeUnassigned" in request.data:
@@ -289,7 +318,7 @@ def admin_settings(request):
 
 @api_view(["GET"])
 def admin_audit(request):
-    if not admin_only(request):
+    if not admin_only(request, "audit"):
         return Response({"detail": "Only admins can see the audit log."}, status=403)
     rows = AuditLog.objects.select_related("user")[:200]
     return Response([{"at": r.at.isoformat(), "user": r.user.display_name if r.user else "", "action": r.action,

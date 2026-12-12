@@ -1,0 +1,570 @@
+/* CRM Ninja Phone & Dialer: browser phone (Twilio), click-to-call, texts, call history with recordings,
+   the predictive dialer agent console, campaign setup, live monitor (listen / whisper / barge) and reports.
+   Loaded by index.html in the full (server) version. */
+(()=>{
+const C=window.CRM,esc=C.esc,toast=C.toast,api=C.api;
+const $q=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const S={me:null,dev:null,devState:"off",call:null,callRow:null,muted:false,incoming:null,wrap:null,poll:0,lastPoll:null,
+ calls:null,cq:{},threads:null,thread:null,tnum:"",tq:"",report:null,rq:{},
+ camps:null,camp:null,ctab:"general",queue:null,agent:null,agentT:0,mon:null,monT:0,monitoring:null,startT:0,timer:0};
+const DISP=[["Connected","Connected"],["Interested","Interested"],["Not interested","Not interested"],["Left voicemail","Left voicemail"],["No answer","No answer"],["Busy","Busy"],["Wrong number","Wrong number"],["Call back","Call back"]];
+const PAUSES=["Break","Lunch","Meeting","Training","Admin work","Other"];
+const pretty=n=>{n=String(n||"");const m=n.match(/^\+1(\d{3})(\d{3})(\d{4})$/);return m?`(${m[1]}) ${m[2]}-${m[3]}`:n};
+const dur=s=>{s=Math.max(0,Math.round(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(x).padStart(2,"0")}`:`${m}:${String(x).padStart(2,"0")}`};
+const since=d=>d?(Date.now()-new Date(d))/1000:0;
+const dt=d=>d?new Date(d).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
+const areas=()=>(C.meInfo&&C.meInfo.areas)||[];
+const can=a=>areas().includes(a);
+const leadLink=(id,name)=>id?`<a href="${C.leadHref(id)}" class="lnk">${esc(name||"Open lead")}</a>`:"";
+const first=n=>String(n||"").trim().split(/\s+/)[0]||"";
+
+document.head.insertAdjacentHTML("beforeend",`<style id="ph-css">
+body.v-phone .stats,body.v-dialer .stats{display:none}
+.ph-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+.ph-tabs a{color:var(--mute);text-decoration:none;font-weight:700;padding:8px 14px;border-radius:10px;min-height:40px;display:flex;align-items:center;gap:6px}
+.ph-tabs a[aria-current=page]{background:var(--panel2);color:var(--ink)}.ph-tabs h2{font-size:24px;margin-right:12px}
+.ph-n{font-size:12px;background:var(--yel);color:#0b1433;border-radius:99px;padding:0 7px;font-weight:800}
+nav a .ph-n{margin-left:6px}
+#ph-dock{position:fixed;right:18px;bottom:18px;z-index:30;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+#ph-fab{width:58px;height:58px;border-radius:50%;background:var(--teal);color:#0b1433;font-size:26px;padding:0;box-shadow:0 8px 24px #0008;position:relative}
+#ph-fab .ph-n{position:absolute;top:-4px;right:-4px}
+#ph-fab.live{background:#7ee08a;animation:phpulse 1.6s infinite}@keyframes phpulse{50%{box-shadow:0 0 0 10px #7ee08a33}}
+#ph-panel{width:340px;max-width:calc(100vw - 24px);background:var(--bg);border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 50px #000b;padding:14px;display:none}
+#ph-panel.open{display:block}
+.ph-st{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);margin-bottom:8px}.ph-dot{width:9px;height:9px;border-radius:50%;background:var(--mute)}.ph-dot.on{background:#7ee08a}.ph-dot.warn{background:var(--yel)}
+.ph-num{font:700 24px "Red Hat Display",system-ui,sans-serif;text-align:center;min-height:52px}
+.ph-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}.ph-pad button{min-height:50px;font-size:20px;background:var(--panel)}.ph-pad button small{display:block;font-size:9px;color:var(--mute);letter-spacing:.1em}
+.ph-big{width:100%;min-height:52px;font-size:18px}.ph-go{background:#2fa84f;color:#fff}.ph-end{background:var(--red);color:#fff}
+.ph-who{text-align:center;padding:6px 0 10px}.ph-who b{display:block;font:800 20px "Red Hat Display",system-ui,sans-serif}.ph-who .t{font:700 28px "Red Hat Display",system-ui,sans-serif;color:var(--teal)}
+.ph-row{display:flex;gap:8px;flex-wrap:wrap}.ph-row>*{flex:1}
+.ph-ring{position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:60;background:var(--panel);border:2px solid var(--teal);border-radius:16px;padding:14px 18px;box-shadow:0 18px 50px #000b;display:flex;gap:14px;align-items:center;min-width:320px}
+.ph-ring b{font-size:18px}
+.ph-list td{font-size:14px;vertical-align:middle}.ph-list audio{height:34px;max-width:240px}
+.ph-texts{display:grid;grid-template-columns:320px minmax(0,1fr);height:calc(100vh - 190px);min-height:460px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
+@media(max-width:800px){.ph-texts{grid-template-columns:minmax(0,1fr)}.ph-texts.sel .ph-tl{display:none}.ph-texts:not(.sel) .ph-conv{display:none}}
+.ph-tl{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}.ph-tl .h{padding:10px;border-bottom:1px solid var(--line);display:flex;gap:6px}
+.ph-tl .rows{overflow-y:auto;flex:1}.ph-th{padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px}
+.ph-th:hover{background:var(--panel)}.ph-th[aria-selected=true]{background:var(--panel2)}.ph-th b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ph-th small{color:var(--mute);font-size:12px}
+.ph-th .p{grid-column:1/3;color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ph-th.unread b,.ph-th.unread .p{color:var(--ink);font-weight:800}
+.ph-conv{display:flex;flex-direction:column;min-height:0}.ph-ch{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--bg)}
+.ph-msgs{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
+.ph-b{max-width:72%;padding:8px 12px;border-radius:14px;white-space:pre-wrap;word-break:break-word}.ph-b.in{background:var(--panel2);align-self:flex-start;border-bottom-left-radius:4px}
+.ph-b.out{background:var(--blue);color:#fff;align-self:flex-end;border-bottom-right-radius:4px}.ph-b small{display:block;font-size:11px;opacity:.75;margin-top:2px}.ph-b.failed{background:#e8452c55}
+.ph-comp{border-top:1px solid var(--line);padding:10px;display:flex;gap:8px;align-items:flex-end;background:var(--bg)}.ph-comp textarea{min-height:44px;max-height:160px;resize:vertical}
+.dl-wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px}@media(max-width:1000px){.dl-wrap{grid-template-columns:minmax(0,1fr)}}
+.dl-state{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:14px;background:var(--panel);margin-bottom:14px;flex-wrap:wrap}
+.dl-state .big{font:800 22px "Red Hat Display",system-ui,sans-serif}.dl-state .tm{font:700 20px "Red Hat Display",system-ui,sans-serif;color:var(--mute)}
+.dl-state.ready{border-left:6px solid #7ee08a}.dl-state.on_call{border-left:6px solid var(--teal);background:#4fc1c61a}.dl-state.wrap{border-left:6px solid var(--yel)}.dl-state.paused{border-left:6px solid var(--mute)}.dl-state.reserved,.dl-state.connecting{border-left:6px solid var(--blue)}
+.dl-lead h3{font-size:26px;margin-bottom:4px}.dl-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px 14px;margin:10px 0;font-size:14px}.dl-kv div small{display:block;color:var(--mute);font-size:12px}
+.dl-script{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:16px;line-height:1.55;max-height:46vh;overflow:auto}
+.dl-disp{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:10px 0}.dl-disp button{min-height:48px;text-align:left;border:1px solid var(--line);background:var(--bg)}
+.dl-disp button kbd{float:right;font-size:12px;color:var(--mute);font-family:inherit}.dl-disp button.sel{border-color:var(--teal);background:#4fc1c62a}
+.dl-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:12px}.dl-tiles .box{padding:10px 12px}.dl-tiles b{display:block;font:800 24px "Red Hat Display",system-ui,sans-serif}.dl-tiles small{color:var(--mute);font-size:12px}
+.dl-tiles .bad b{color:#ff8c78}.dl-tiles .ok b{color:#7ee08a}
+.st-pill{display:inline-block;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:800}.st-ready{background:#7ee08a33;color:#7ee08a}.st-on_call{background:#4fc1c633;color:var(--teal)}.st-wrap{background:#f7e46333;color:var(--yel)}.st-paused,.st-offline{background:var(--panel2);color:var(--mute)}.st-reserved,.st-connecting{background:#3b4fd855;color:#c9d0ff}
+.st-running{background:#7ee08a33;color:#7ee08a}.st-draft{background:var(--panel2);color:var(--mute)}.st-done{background:var(--panel2);color:var(--mute)}
+.ce-tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:12px}.ce-tabs button{background:transparent;border-radius:10px 10px 0 0;color:var(--mute)}.ce-tabs button[aria-pressed=true]{background:var(--panel2);color:var(--ink)}
+.ce-form{display:grid;gap:10px;max-width:760px}.ce-form label{display:grid;gap:4px;font-size:14px;color:var(--mute)}.ce-form label.cb{display:flex;gap:8px;align-items:center;color:var(--ink)}.ce-form label.cb input{width:18px;height:18px;min-height:18px}
+.ce-form .help{font-size:12px;color:var(--mute);margin-top:-4px}.ce-form .warn{background:#f7e46322;border-radius:10px;padding:8px 12px;font-size:14px;color:var(--ink)}
+.drow{display:grid;grid-template-columns:minmax(120px,1fr) 170px 170px 40px;gap:6px;align-items:center;margin-bottom:6px}.drow input,.drow select{min-height:38px;font-size:14px;padding:4px 8px}
+@media(max-width:700px){.drow{grid-template-columns:1fr 1fr}}
+.bars2{display:grid;gap:6px}.bars2 .bar{grid-template-columns:minmax(100px,200px) minmax(0,1fr) auto}
+</style>`);
+
+/* ================= the phone itself ================= */
+async function init(){
+ try{S.me=await api("GET","/api/phone/me")}catch(e){S.me={enabled:false}}
+ dock();
+ if(S.me.browser&&S.me.browserKind==="twilio")startDevice().then(()=>agentPoll());
+ else{if(S.me.browser&&S.me.browserKind==="practice")S.devState="practice";agentPoll()}
+ pollLoop();
+ if(["phone","dialer"].includes(C.view))C.render();
+}
+const ready=()=>!!(S.me&&S.me.enabled);
+function loadSdk(){return window.Twilio&&Twilio.Device?Promise.resolve():new Promise((res,rej)=>{const s=document.createElement("script");s.src="/app/twilio-voice.min.js";s.onload=res;s.onerror=rej;document.head.appendChild(s)})}
+async function startDevice(){
+ S.devState="connecting";paintDock();
+ try{await loadSdk();const t=await api("GET","/api/phone/token");
+  const d=new Twilio.Device(t.token,{codecPreferences:["opus","pcmu"],closeProtection:"A call is still connected. Leave anyway?"});
+  d.on("registered",()=>{S.devState="on";paintDock()});
+  d.on("unregistered",()=>{S.devState="off";paintDock()});
+  d.on("error",e=>{S.devState="error";S.devErr=e.message||String(e);paintDock();if(e.code===31201||e.code===31208)toast("Allow the microphone in your browser to make calls.")});
+  d.on("tokenWillExpire",async()=>{try{const x=await api("GET","/api/phone/token");d.updateToken(x.token)}catch(e){}});
+  d.on("incoming",c=>incoming(c));
+  S.dev=d;await d.register();
+ }catch(e){S.devState="error";S.devErr=e.message;paintDock()}
+}
+function dock(){
+ if($q("#ph-dock")||!ready())return;
+ document.body.insertAdjacentHTML("beforeend",`<div id="ph-dock"><div id="ph-panel" role="dialog" aria-label="Phone"></div><button id="ph-fab" aria-label="Phone" title="Phone">📞</button></div>`);
+ $q("#ph-fab").addEventListener("click",()=>{$q("#ph-panel").classList.toggle("open");paintDock();const i=$q("#ph-to");if(i)i.focus()});
+ const P=$q("#ph-panel");
+ P.addEventListener("click",dockClick);
+ P.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="ph-to"){e.preventDefault();call({to:e.target.value})}});
+ paintDock();
+}
+function stLine(){return `<span style="display:contents">${stLine0()}</span><span style="flex:1"></span><button class="ghost sm" data-phmin aria-label="Close phone" style="min-height:28px;padding:0 8px">✕</button>`}
+function stLine0(){
+ const k=S.me.browserKind;
+ if(!S.me.browser)return `<span class="ph-dot warn"></span>Calls open your own phone app (no browser calling set up)`;
+ if(k==="practice")return `<span class="ph-dot on"></span>Practice mode: calls are pretend`;
+ return {on:`<span class="ph-dot on"></span>Ready for calls`,connecting:`<span class="ph-dot warn"></span>Connecting…`,error:`<span class="ph-dot warn"></span>${esc(S.devErr||"Phone error")} <button class="ghost sm" data-phretry>Retry</button>`,off:`<span class="ph-dot"></span>Offline <button class="ghost sm" data-phretry>Connect</button>`}[S.devState]||"";
+}
+function paintDock(){
+ const P=$q("#ph-panel"),F=$q("#ph-fab");if(!P)return;
+ const live=S.call||S.callRow&&!S.callRow.endedAt&&S.callRow.status!=="logged";
+ F.classList.toggle("live",!!live);
+ const n=(S.me.unreadSms||0)+(S.me.missed||0);F.innerHTML=`📞${n?`<span class="ph-n">${n}</span>`:""}`;
+ navBadge();
+ if(!P.classList.contains("open"))return;
+ const nums=S.me.numbers||[];
+ if(S.wrap){const w=S.wrap;P.innerHTML=`<div class="ph-who"><b>${esc(w.contact||w.leadName||pretty(w.to||w.from))}</b><span class="mute">${esc(w.leadName&&w.contact?w.leadName:pretty(w.direction==="in"?w.from:w.to))} · ${dur(w.duration)}</span></div>
+  <form id="ph-wrap" class="ce-form" style="gap:8px"><label>How did it go?<select name="disposition">${DISP.map(([v,n])=>`<option ${w.disposition===v?"selected":""}>${n}</option>`).join("")}</select></label>
+  <label>Notes<textarea name="notes" rows="3">${esc(w.notes||"")}</textarea></label>${w.leadId?"":`<p class="mute" style="font-size:13px;margin:0">This number isn't on a lead, so the call is only kept in call history.</p>`}
+  <div class="ph-row"><button class="pri">${w.leadId?"Save to timeline":"Save"}</button><button type="button" class="ghost" data-phskip>Skip</button></div></form>`;return}
+ if(S.call||S.callRow&&S.callRow.status!=="logged"&&!S.callRow.endedAt){const r=S.callRow||{};const o=S.pending||{};
+  const t=S.startT?dur((Date.now()-S.startT)/1000):(r.status==="ringing"||!r.status?"Ringing…":"");
+  P.innerHTML=`<div class="ph-st">${stLine()}</div><div class="ph-who"><b>${esc(o.contact||r.contact||o.leadName||r.leadName||pretty(o.to||r.to))}</b><span class="mute">${esc(pretty(o.to||r.to||r.from))}${(o.leadName||r.leadName)&&(o.contact||r.contact)?" · "+esc(o.leadName||r.leadName):""}</span><div class="t" id="ph-t">${t}</div></div>
+  <div class="ph-row" style="margin-bottom:8px">${S.call?`<button class="ghost" data-phmute aria-pressed="${S.muted}">${S.muted?"🔇 Unmute":"🎙 Mute"}</button><button class="ghost" data-phkeys>⌨ Keypad</button>`:""}${(o.leadId||r.leadId)?`<a class="ebtn" href="${C.leadHref(o.leadId||r.leadId)}" style="justify-content:center">Open lead</a>`:""}</div>
+  <div id="ph-dtmf" style="display:none" class="ph-pad">${"123456789*0#".split("").map(k=>`<button data-dtmf="${k}">${k}</button>`).join("")}</div>
+  <textarea id="ph-notes" placeholder="Notes while you talk…" rows="2" style="margin-bottom:8px">${esc(S.notes||"")}</textarea>
+  <button class="ph-big ph-end" data-phhang>Hang up</button>`;return}
+ P.innerHTML=`<div class="ph-st">${stLine()}</div>
+ <input id="ph-to" class="ph-num" placeholder="Number" value="${esc(S.typed||"")}" autocomplete="off" inputmode="tel">
+ <div class="ph-pad">${[["1",""],["2","ABC"],["3","DEF"],["4","GHI"],["5","JKL"],["6","MNO"],["7","PQRS"],["8","TUV"],["9","WXYZ"],["*",""],["0","+"],["#",""]].map(([k,l])=>`<button data-key="${k}">${k}<small>${l}</small></button>`).join("")}</div>
+ ${nums.length>1?`<label class="mute" style="font-size:13px">Call from<select id="ph-from" style="min-height:38px;font-size:14px">${nums.map(n=>`<option value="${esc(n.number)}" ${n.number===S.from?"selected":""}>${esc(pretty(n.number))}${n.label?" · "+esc(n.label):""}${n.mine?" (mine)":""}</option>`).join("")}</select></label>`:""}
+ <div class="ph-row" style="margin-top:8px"><button class="ph-big ph-go" data-phcall>Call</button><button class="ghost" data-phtext title="Text this number" style="flex:0 0 60px">💬</button></div>
+ <div class="ph-row" style="margin-top:10px"><a class="ebtn" href="#phone/calls" style="justify-content:center">Calls${S.me.missed?` <span class="ph-n">${S.me.missed}</span>`:""}</a><a class="ebtn" href="#phone/texts" style="justify-content:center">Texts${S.me.unreadSms?` <span class="ph-n">${S.me.unreadSms}</span>`:""}</a><a class="ebtn" href="#dialer" style="justify-content:center">Dialer</a></div>`;
+}
+function navBadge(){const a=$q('nav a[data-v="phone"]');if(!a)return;const n=(S.me.unreadSms||0)+(S.me.missed||0);let b=a.querySelector(".ph-n");if(n){if(!b){b=document.createElement("span");b.className="ph-n";a.appendChild(b)}b.textContent=n}else if(b)b.remove()}
+async function dockClick(e){const t=e.target;
+ const k=t.closest("[data-key]");if(k){const i=$q("#ph-to");i.value+=k.dataset.key;S.typed=i.value;i.focus();return}
+ if(t.closest("[data-phcall]")){const i=$q("#ph-to");S.typed=i.value;const f=$q("#ph-from");if(f)S.from=f.value;call({to:i.value});return}
+ if(t.closest("[data-phtext]")){const v=$q("#ph-to").value;if(!v){toast("Type a number first");return}text({to:v});return}
+ if(t.closest("[data-phretry]")){startDevice();return}
+ if(t.closest("[data-phhang]")){hangup();return}
+ if(t.closest("[data-phmute]")){S.muted=!S.muted;if(S.call)S.call.mute(S.muted);paintDock();return}
+ if(t.closest("[data-phkeys]")){const p=$q("#ph-dtmf");p.style.display=p.style.display==="none"?"grid":"none";return}
+ const d=t.closest("[data-dtmf]");if(d&&S.call){S.call.sendDigits(d.dataset.dtmf);return}
+ if(t.closest("[data-phskip]")){S.wrap=null;paintDock();return}
+ if(t.closest("[data-phmin]")){$q("#ph-panel").classList.remove("open");return}
+}
+document.addEventListener("submit",async e=>{if(e.target.id!=="ph-wrap")return;e.preventDefault();const fd=Object.fromEntries(new FormData(e.target));
+ const w=S.wrap;if(w&&w.id){try{await api("PATCH","/api/phone/calls/"+w.id,{...fd,log:true,seen:true});toast(w.leadId?"Call saved to the lead's timeline":"Call saved")}catch(err){toast(err.message)}}
+ S.wrap=null;S.notes="";$q("#ph-panel").classList.remove("open");paintDock();if(C.view==="phone"){S.calls=null;C.render()}});
+document.addEventListener("input",e=>{if(e.target.id==="ph-notes")S.notes=e.target.value;if(e.target.id==="ph-to")S.typed=e.target.value});
+
+async function call(o){
+ if(!ready()){toast("No phone provider is set up yet. An admin can add Twilio under Admin > Phone setup.");return}
+ if(!o.to){toast("Type a number first");return}
+ if(S.call||(S.callRow&&!S.callRow.endedAt&&S.callRow.status!=="logged")){toast("You're already on a call");return}
+ if(S.agentOn()){toast("You're signed in to the dialer. Sign out of the dialer to make other calls.");return}
+ $q("#ph-panel").classList.add("open");S.pending=o;S.notes="";S.wrap=null;S.startT=0;S.callRow=null;
+ if(S.me.browserKind==="twilio"){
+  if(!S.dev||S.devState!=="on"){await startDevice();if(S.devState!=="on"){toast("The phone isn't connected: "+(S.devErr||"try again"));paintDock();return}}
+  const params={To:o.to,leadId:o.leadId||"",leadName:o.leadName||"",contact:o.contact||""};if(S.from)params.callerId=S.from;
+  try{const c=await S.dev.connect({params});wireCall(c,"out")}catch(e){toast(e.message);S.pending=null}
+  paintDock();return}
+ try{const r=await api("POST","/api/phone/calls",{to:o.to,leadId:o.leadId||"",leadName:o.leadName||"",contact:o.contact||""});
+  S.callRow=r;if(r.tel){location.href=r.tel;S.wrap={...r,contact:o.contact||r.contact};S.callRow=null;toast("Calling from your own phone. Log how it went here.")}
+  else watchRow()}catch(e){toast(e.message);S.pending=null}
+ paintDock();
+}
+function wireCall(c,dir){
+ S.call=c;S.muted=false;
+ c.on("accept",async()=>{S.startT=Date.now();tick();const sid=c.parameters&&c.parameters.CallSid;
+  for(let i=0;i<6&&!S.callRow;i++){try{S.callRow=await api("GET","/api/phone/calls/latest?sid="+encodeURIComponent(sid))}catch(e){}if(!S.callRow)await new Promise(r=>setTimeout(r,700))}paintDock()});
+ const done=async()=>{const row=S.callRow;S.call=null;stopTick();
+  if(row){try{S.wrap=await api("GET","/api/phone/calls/"+row.id)}catch(e){S.wrap=row}S.wrap.notes=S.notes||S.wrap.notes;if(!S.wrap.duration&&S.startT)S.wrap.duration=(Date.now()-S.startT)/1000}
+  S.callRow=null;S.pending=null;S.startT=0;$q("#ph-panel").classList.add("open");paintDock()};
+ c.on("disconnect",done);c.on("cancel",()=>{S.call=null;S.incoming=null;ringUI();paintDock()});c.on("reject",done);
+ c.on("error",e=>toast(e.message||"Call error"));
+ paintDock();
+}
+function watchRow(){clearInterval(S.rowT);S.rowT=setInterval(async()=>{if(!S.callRow){clearInterval(S.rowT);return}
+ try{const r=await api("GET","/api/phone/calls/"+S.callRow.id);S.callRow=r;if(r.answeredAt&&!S.startT){S.startT=Date.now();tick()}
+  if(r.endedAt){clearInterval(S.rowT);stopTick();S.wrap={...r,notes:S.notes};S.callRow=null;S.pending=null;S.startT=0}paintDock()}catch(e){}},1000)}
+async function hangup(){
+ if(S.call){S.call.disconnect();return}
+ if(S.callRow){try{const r=await api("POST",`/api/phone/calls/${S.callRow.id}/hangup`);clearInterval(S.rowT);stopTick();S.wrap={...r,notes:S.notes};S.callRow=null;S.pending=null;S.startT=0}catch(e){toast(e.message)}paintDock()}
+}
+function tick(){stopTick();S.timer=setInterval(()=>{const el=$q("#ph-t");if(el&&S.startT)el.textContent=dur((Date.now()-S.startT)/1000)},1000)}
+function stopTick(){clearInterval(S.timer)}
+function incoming(c){
+ if(S.call||S.agentOn()){c.reject();return}
+ S.incoming=c;const p={};(c.customParameters||new Map()).forEach((v,k)=>p[k]=v);
+ S.incomingInfo={from:c.parameters.From,leadId:p.leadId||"",leadName:p.leadName||""};ringUI();
+ c.on("cancel",()=>{S.incoming=null;ringUI();refreshMe()});c.on("disconnect",()=>{if(S.incoming===c){S.incoming=null;ringUI()}});
+}
+function ringUI(){let el=$q(".ph-ring");if(!S.incoming){if(el)el.remove();return}
+ const i=S.incomingInfo;if(!el){document.body.insertAdjacentHTML("beforeend",`<div class="ph-ring" role="alertdialog" aria-label="Incoming call"></div>`);el=$q(".ph-ring")}
+ el.innerHTML=`<span style="font-size:30px">📲</span><div style="flex:1"><b>${esc(i.leadName||pretty(i.from))}</b><div class="mute">${i.leadName?esc(pretty(i.from))+" · ":""}Incoming call</div></div><button class="ph-go" data-ans>Answer</button><button class="ph-end" data-dec>Decline</button>`;
+ el.onclick=e=>{if(e.target.closest("[data-ans]")){const c=S.incoming;S.incoming=null;ringUI();c.accept();S.pending={to:i.from,leadId:i.leadId,leadName:i.leadName};S.startT=Date.now();tick();wireCall(c,"in");$q("#ph-panel").classList.add("open");
+  (async()=>{for(let k=0;k<6&&!S.callRow;k++){await new Promise(r=>setTimeout(r,800));try{const x=await api("GET","/api/phone/calls?mine=1&kind=inbound");S.callRow=(x.rows||[]).find(r=>!r.endedAt)||null}catch(e){}}paintDock()})();paintDock()}
+  if(e.target.closest("[data-dec]")){S.incoming.reject();S.incoming=null;ringUI()}}}
+async function refreshMe(){try{Object.assign(S.me,await api("GET","/api/phone/me"))}catch(e){}paintDock()}
+async function refresh(){const was=S.me&&S.me.browserKind;await refreshMe();dock();
+ if(S.me.browser&&S.me.browserKind==="twilio"&&(!S.dev||was!=="twilio"))startDevice();else if(S.me.browserKind==="practice")S.devState="practice";paintDock()}
+function pollLoop(){clearInterval(S.poll);S.lastPoll=new Date().toISOString();
+ S.poll=setInterval(async()=>{if(document.hidden)return;try{const r=await api("GET","/api/phone/poll?since="+encodeURIComponent(S.lastPoll));S.lastPoll=r.now;
+  const changed=r.unreadSms!==S.me.unreadSms||r.missed!==S.me.missed;S.me.unreadSms=r.unreadSms;S.me.missed=r.missed;
+  (r.newSms||[]).forEach(m=>toast(`💬 ${m.leadName||pretty(m.from)}: ${m.body.slice(0,60)}`));
+  if((r.newSms||[]).length&&C.view==="phone"&&sub()==="texts"){loadThreads();if(S.tnum)openThread(S.tnum,true)}
+  if(changed)paintDock()}catch(e){}},8000)}
+
+/* ================= texts ================= */
+async function text(o){
+ openModal(`Text ${esc(o.contact||o.leadName||pretty(o.to))}`,`<div id="ph-mthread" style="max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:10px"><p class="mute">Loading…</p></div>
+ <form id="ph-msend" class="ph-comp" style="border:0;padding:0" data-to="${esc(o.to)}" data-lead="${esc(o.leadId||"")}"><textarea name="body" placeholder="Write a text…" required></textarea><button class="pri">Send</button></form>`);
+ try{const t=await api("GET","/api/phone/sms/thread?number="+encodeURIComponent(o.to));$q("#ph-mthread").innerHTML=bubbles(t.messages)||`<p class="mute">No texts yet.</p>`;if(t.dnc)$q("#ph-mthread").insertAdjacentHTML("afterbegin",`<p class="warnc">This number is on the Do Not Call list.</p>`);const b=$q("#ph-mthread");b.scrollTop=b.scrollHeight}catch(e){$q("#ph-mthread").textContent=e.message}
+}
+const bubbles=ms=>ms.map(m=>`<div class="ph-b ${m.direction} ${["failed","undelivered"].includes(m.status)?"failed":""}">${esc(m.body)}${(m.media||[]).map(u=>`<br><a href="${esc(u)}" target="_blank" rel="noopener" style="color:inherit">📎 picture</a>`).join("")}<small>${dt(m.at)}${m.direction==="out"?` · ${esc(m.status)}${m.user?" · "+esc(m.user):""}`:""}${m.error?" · "+esc(m.error):""}</small></div>`).join("");
+document.addEventListener("submit",async e=>{const f=e.target;if(f.id!=="ph-msend"&&f.id!=="ph-tsend")return;e.preventDefault();const body=f.querySelector("textarea").value.trim();if(!body)return;
+ const btn=f.querySelector("button");btn.disabled=true;
+ try{await api("POST","/api/phone/sms/send",{to:f.dataset.to,body,leadId:f.dataset.lead||""});f.querySelector("textarea").value="";
+  if(f.id==="ph-msend"){const t=await api("GET","/api/phone/sms/thread?number="+encodeURIComponent(f.dataset.to));$q("#ph-mthread").innerHTML=bubbles(t.messages);const b=$q("#ph-mthread");b.scrollTop=b.scrollHeight}
+  else{openThread(f.dataset.to,true);loadThreads()}}catch(err){toast(err.message)}btn.disabled=false});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&e.target.closest("#ph-msend,#ph-tsend")){e.preventDefault();e.target.closest("form").requestSubmit()}});
+
+/* ================= pages ================= */
+let root=null;
+const sub=()=>{const h=location.hash.slice(1).split("/");return h[1]||""};
+function mount(M,view){
+ document.body.classList.add("v-"+view);
+ if(!S.me){M.innerHTML=`<p class="mute">Loading…</p>`;return}
+ if(view==="phone")return pagePhone(M);
+ return pageDialer(M);
+}
+function noProvider(M){M.innerHTML=`<div class="welcome"><h2>Phone isn't set up yet</h2><p>Connect Twilio (calls in the browser, the dialer, texts) or voip.ms (texts and call history). You can also try everything in Practice mode first.</p>${can("phone")?`<div><a class="ebtn" href="#admin/phone">Set up the phone</a></div>`:`<p class="mute">Ask an Owner or Admin to set it up under Admin > Phone setup.</p>`}</div>`}
+
+function pagePhone(M){
+ if(!ready())return noProvider(M);
+ const tab=["calls","texts","report"].includes(sub())?sub():"calls";
+ const tabs=[["calls","Calls",S.me.missed],["texts","Texts",S.me.unreadSms]];if(can("calls")||can("dialer"))tabs.push(["report","Report",0]);
+ M.innerHTML=`<div id="ph-root"><div class="ph-tabs"><h2>Phone</h2>${tabs.map(([k,n,b])=>`<a href="#phone/${k}" ${tab===k?'aria-current="page"':""}>${n}${b?` <span class="ph-n">${b}</span>`:""}</a>`).join("")}<span style="flex:1"></span><button class="pri" data-newcall>📞 New call</button><button class="ghost" data-newtext>💬 New text</button></div><div id="ph-p"></div></div>`;
+ root=$q("#ph-root");bindPage(root);const P=$q("#ph-p");
+ if(tab==="texts")return pTexts(P);if(tab==="report")return pReport(P);pCalls(P);
+}
+async function loadCalls(off){const p=new URLSearchParams({offset:off||0,...S.cq});[...p.keys()].forEach(k=>{if(!p.get(k))p.delete(k)});try{S.calls=await api("GET","/api/phone/calls?"+p)}catch(e){S.calls={rows:[],total:0,error:e.message}}if(C.view==="phone")C.render()}
+function pCalls(P){
+ if(!S.calls){P.innerHTML=`<p class="mute">Loading…</p>`;loadCalls();return}
+ const q=S.cq,d=S.calls;
+ P.innerHTML=`<section class="box"><form class="adm-bar" id="cF" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><input type="search" name="q" placeholder="Search names, numbers, notes" value="${esc(q.q||"")}" style="flex:1 1 220px;width:auto">
+ <select name="mine" style="width:auto">${can("calls")?`<option value="">Everyone's calls</option>`:`<option value="">Calls I can see</option>`}<option value="1" ${q.mine?"selected":""}>My calls</option></select>
+ <select name="status" style="width:auto"><option value="">Any result</option><option value="voicemail" ${q.status==="voicemail"?"selected":""}>Voicemails</option><option value="no-answer,busy,canceled" ${q.status==="no-answer,busy,canceled"?"selected":""}>Missed / no answer</option><option value="completed" ${q.status==="completed"?"selected":""}>Connected</option><option value="abandoned" ${q.status==="abandoned"?"selected":""}>Abandoned</option></select>
+ <select name="kind" style="width:auto"><option value="">All kinds</option><option value="manual" ${q.kind==="manual"?"selected":""}>Phone</option><option value="inbound" ${q.kind==="inbound"?"selected":""}>Incoming</option><option value="dialer" ${q.kind==="dialer"?"selected":""}>Dialer</option></select><button class="ghost sm">Filter</button></form>
+ <div class="scroll"><table class="ph-list stack"><thead><tr><th></th><th>When</th><th>Who</th><th>Number</th><th>By</th><th>Result</th><th>Length</th><th>Recording</th><th></th></tr></thead><tbody>
+ ${d.rows.map(r=>{const other=r.direction==="in"?r.from:r.to;return `<tr ${!r.seen?'style="background:#f7e46314"':""}><td>${r.direction==="in"?"↙":"↗"}${r.kind==="dialer"?" 🤖":""}</td><td data-l="When">${dt(r.at)}</td><td data-l="Who">${r.leadId?leadLink(r.leadId,r.contact?r.contact+" · "+r.leadName:r.leadName):esc(r.contact||"Unknown")}</td>
+ <td data-l="Number">${esc(pretty(other))}</td><td data-l="By">${esc(r.user||"")}</td><td data-l="Result">${esc(r.disposition||r.statusLabel)}${r.campaign?`<br><small class="mute">${esc(r.campaign)}</small>`:""}</td><td data-l="Length">${r.duration?dur(r.duration):""}</td>
+ <td data-l="Recording">${r.recording?`<audio controls preload="none" src="/api/phone/recordings/${r.id}"></audio>`:""}</td>
+ <td><button class="ghost sm" data-callopen="${r.id}">Details</button> <button class="ghost sm" data-redial="${esc(other)}" data-lead="${esc(r.leadId)}" data-lname="${esc(r.leadName)}" data-contact="${esc(r.contact)}" title="Call back">📞</button></td></tr>`}).join("")||`<tr><td colspan="9" class="empty">No calls yet.</td></tr>`}</tbody></table></div>
+ ${d.total>50?`<div class="adm-pg" style="display:flex;gap:8px;justify-content:flex-end;color:var(--mute);margin-top:8px">${d.offset+1}–${Math.min(d.offset+50,d.total)} of ${d.total} <button class="ghost sm" data-cpg="${Math.max(0,d.offset-50)}" ${d.offset?"":"disabled"}>‹ Newer</button><button class="ghost sm" data-cpg="${d.offset+50}" ${d.offset+50<d.total?"":"disabled"}>Older ›</button></div>`:""}</section>`;
+}
+async function openCall(id){
+ openModal("Call","<p class='mute'>Loading…</p>");
+ let r;try{r=await api("GET","/api/phone/calls/"+id)}catch(e){$q("#phmBody").textContent=e.message;return}
+ if(!r.seen)api("PATCH","/api/phone/calls/"+id,{seen:true}).then(refreshMe).catch(()=>{});
+ const other=r.direction==="in"?r.from:r.to;
+ $q("#phmTitle").textContent=`${r.direction==="in"?"Call from":"Call to"} ${r.contact||r.leadName||pretty(other)}`;
+ $q("#phmBody").innerHTML=`<p class="mute">${dt(r.at)} · ${esc(pretty(r.from))} → ${esc(pretty(r.to))}${r.user?" · "+esc(r.user):""} · ${esc(r.statusLabel)}${r.duration?" · "+dur(r.duration):""}${r.campaign?" · Dialer: "+esc(r.campaign):""}${r.answeredBy&&r.answeredBy!=="human"?" · answered by "+esc(r.answeredBy.replace(/_/g," ")):""}</p>
+ ${r.recording?`<audio controls autoplay src="/api/phone/recordings/${r.id}" style="width:100%;margin:8px 0"></audio><p><a class="ebtn" href="/api/phone/recordings/${r.id}" download>Download recording</a></p>`:""}
+ ${r.error?`<p class="warnc">${esc(r.error)}</p>`:""}
+ <form class="ce-form" id="ph-callf" data-id="${r.id}"><label>Result<input name="disposition" value="${esc(r.disposition)}" list="ph-dl"></label><datalist id="ph-dl">${DISP.map(([v])=>`<option>${v}</option>`).join("")}</datalist>
+ <label>Notes<textarea name="notes" rows="4">${esc(r.notes)}</textarea></label>
+ <div class="btns"><button class="pri">Save${r.leadId&&!r.logged?" and add to timeline":""}</button>${r.leadId?`<a class="ebtn" href="${C.leadHref(r.leadId)}" data-phclose>Open lead</a>`:""}<button type="button" class="ghost" data-redial="${esc(other)}" data-lead="${esc(r.leadId)}" data-lname="${esc(r.leadName)}" data-contact="${esc(r.contact)}">📞 Call back</button><button type="button" class="ghost" data-textto="${esc(other)}" data-lead="${esc(r.leadId)}">💬 Text</button></div></form>`;
+}
+document.addEventListener("submit",async e=>{if(e.target.id!=="ph-callf")return;e.preventDefault();const f=e.target;const fd=Object.fromEntries(new FormData(f));
+ try{await api("PATCH","/api/phone/calls/"+f.dataset.id,{...fd,log:true});toast("Saved");closeModal();S.calls=null;if(C.view==="phone")C.render()}catch(err){toast(err.message)}});
+
+async function loadThreads(){try{const r=await api("GET","/api/phone/sms/threads?q="+encodeURIComponent(S.tq||""));S.threads=r.threads}catch(e){S.threads=[]}paintThreads()}
+async function openThread(n,keep){S.tnum=n;try{S.thread=await api("GET","/api/phone/sms/thread?number="+encodeURIComponent(n))}catch(e){S.thread=null}paintConv(keep);if(S.threads){const t=S.threads.find(x=>x.number===n);if(t&&t.unread){t.unread=0;paintThreads();refreshMe()}}}
+function pTexts(P){
+ P.innerHTML=`<div class="ph-texts ${S.tnum?"sel":""}"><div class="ph-tl"><div class="h"><input type="search" id="tq" placeholder="Search texts" value="${esc(S.tq)}" style="min-height:38px;font-size:14px"></div><div class="rows" id="ph-trows"><p class="mute" style="padding:12px">Loading…</p></div></div><div class="ph-conv" id="ph-conv"></div></div>`;
+ if(!S.threads)loadThreads();else paintThreads();
+ paintConv();
+}
+function paintThreads(){const el=$q("#ph-trows");if(!el)return;el.innerHTML=(S.threads||[]).map(t=>`<div class="ph-th ${t.unread?"unread":""}" data-thread="${esc(t.number)}" aria-selected="${S.tnum===t.number}" tabindex="0"><b>${esc(t.contact||t.leadName||t.pretty)}</b><small>${dt(t.at)}</small><span class="p">${t.unread?`<span class="ph-n">${t.unread}</span> `:""}${t.direction==="out"?"You: ":""}${esc(t.last)}</span></div>`).join("")||`<p class="mute" style="padding:12px">No texts yet. Use “New text”.</p>`}
+function paintConv(keep){const el=$q("#ph-conv");if(!el)return;const t=S.thread;
+ if(!S.tnum||!t){el.innerHTML=`<div class="em-empty" style="display:grid;place-items:center;height:100%;color:var(--mute)">Pick a conversation</div>`;return}
+ el.innerHTML=`<div class="ph-ch"><button class="ghost sm" data-phtback style="display:none">‹</button><b style="font-size:18px">${esc(t.contact||t.leadName||t.pretty)}</b><span class="mute">${esc(t.pretty)}</span>${t.leadId?leadLink(t.leadId,t.leadName):""}${t.dnc?`<span class="pill" style="color:#ff8c78">Do Not Call</span>`:""}<span style="flex:1"></span><button class="ghost sm" data-redial="${esc(t.number)}" data-lead="${esc(t.leadId)}" data-lname="${esc(t.leadName)}" data-contact="${esc(t.contact||"")}">📞 Call</button></div>
+ <div class="ph-msgs" id="ph-msgs">${bubbles(t.messages)||`<p class="mute">No texts yet.</p>`}</div>
+ <form class="ph-comp" id="ph-tsend" data-to="${esc(t.number)}" data-lead="${esc(t.leadId)}"><textarea placeholder="Write a text… (Ctrl+Enter sends)" required></textarea><button class="pri">Send</button></form>`;
+ const m=$q("#ph-msgs");m.scrollTop=m.scrollHeight;if(innerWidth<800)$q("[data-phtback]").style.display="";const wrap=$q(".ph-texts");if(wrap)wrap.classList.toggle("sel",!!S.tnum)}
+
+async function pReport(P){
+ const q=S.rq;if(!S.report){P.innerHTML=`<p class="mute">Loading…</p>`;try{S.report=await api("GET","/api/phone/report?"+new URLSearchParams(q))}catch(e){S.report={error:e.message}}if(C.view==="phone")C.render();return}
+ const r=S.report;if(r.error){P.innerHTML=esc(r.error);return}
+ const max=Math.max(1,...Object.values(r.days).map(x=>x.calls)),dmax=Math.max(1,...r.dispositions.map(x=>x.n));
+ P.innerHTML=`<form class="btns" id="rF" style="align-items:center;margin-bottom:12px"><label class="mute">From <input type="date" name="since" value="${esc(r.since)}" style="width:auto"></label><label class="mute">To <input type="date" name="until" value="${esc(r.until)}" style="width:auto"></label><button class="ghost sm">Show</button></form>
+ <div class="dl-tiles"><div class="box"><b>${r.total}</b><small>calls</small></div><div class="box"><b>${r.connected}</b><small>connected</small></div><div class="box"><b>${dur(r.talk)}</b><small>talk time</small></div><div class="box ${r.abandoned?"bad":""}"><b>${r.abandoned}</b><small>abandoned</small></div><div class="box"><b>${r.smsSent}</b><small>texts sent</small></div><div class="box"><b>${r.smsReceived}</b><small>texts received</small></div></div>
+ <div class="set"><section class="box"><h3>By person</h3><div class="scroll"><table class="stack"><thead><tr><th>Person</th><th>Calls</th><th>Connected</th><th>Talk time</th><th>Top results</th></tr></thead><tbody>${r.agents.map(a=>`<tr><td data-l="Person"><b>${esc(a.user)}</b></td><td data-l="Calls">${a.calls}</td><td data-l="Connected">${a.connected}</td><td data-l="Talk">${dur(a.talk)}</td><td data-l="Results">${Object.entries(a.dispositions).sort((x,y)=>y[1]-x[1]).slice(0,3).map(([k,v])=>`<span class="pill">${esc(k)} ${v}</span>`).join("")}</td></tr>`).join("")||`<tr><td colspan="5" class="empty">No calls in these dates.</td></tr>`}</tbody></table></div></section>
+ <section class="box"><h3>Calls per day</h3><div class="bars2">${Object.entries(r.days).map(([d,x])=>`<div class="bar"><span>${new Date(d+"T12:00").toLocaleDateString([],{weekday:"short",month:"short",day:"numeric"})}</span><i style="width:${100*x.calls/max}%"></i><span>${x.calls} (${x.connected} conn.)</span></div>`).join("")||`<p class="empty">Nothing yet.</p>`}</div>
+ <h3 style="margin-top:16px">Results</h3><div class="bars2">${r.dispositions.map(x=>`<div class="bar" style="--c:var(--teal)"><span>${esc(x.disposition)}</span><i style="width:${100*x.n/dmax}%"></i><span>${x.n}</span></div>`).join("")||`<p class="empty">No results logged yet.</p>`}</div></section></div>`;
+}
+
+/* ================= dialer ================= */
+S.agentOn=()=>S.agent&&S.agent.state&&S.agent.state!=="offline";
+function pageDialer(M){
+ const tab=["dial","campaigns","monitor"].includes(sub())?sub():"dial";
+ const mg=can("dialer");
+ const tabs=[["dial","Dial"]];if(mg)tabs.push(["campaigns","Campaigns"],["monitor","Live monitor"]);
+ M.innerHTML=`<div id="dl-root"><div class="ph-tabs"><h2>Dialer</h2>${tabs.map(([k,n])=>`<a href="#dialer/${k}" ${tab===k?'aria-current="page"':""}>${n}</a>`).join("")}</div><div id="dl-p"></div></div>`;
+ root=$q("#dl-root");bindPage(root);const P=$q("#dl-p");
+ if(!S.me.dialer&&!mg){noProvider(P);return}
+ stopMon();
+ if(tab==="campaigns"&&mg)return pCampaigns(P);
+ if(tab==="monitor"&&mg)return pMonitor(P);
+ pDial(P);
+}
+
+/* ---------- agent console ---------- */
+async function agentPoll(){try{const a=await api("GET","/api/dialer/agent");const was=S.agent&&S.agent.state;S.agent=a;
+ if(a.state!=="offline"&&!S.agentT)startAgentLoop();
+ if(a.state!=="offline"&&a.provider==="twilio"&&!S.agentCall&&S.devState==="on"&&!S.reconnecting){S.reconnecting=1;reconnectAgent().finally(()=>S.reconnecting=0)}
+ if(a.state==="offline"){stopAgentLoop();if(S.agentCall){try{S.agentCall.disconnect()}catch(e){}S.agentCall=null}}
+ if(was!==a.state&&a.state==="on_call")ding();
+ if(C.view==="dialer"&&sub()!=="campaigns"&&sub()!=="monitor"){if(was!==a.state||a.state!=="on_call"&&a.state!=="wrap")paintDial();else paintTimers()}
+ }catch(e){}}
+function startAgentLoop(){if(S.agentT)return;S.agentT=setInterval(agentPoll,1500);S.agentTick=setInterval(paintTimers,1000)}
+function stopAgentLoop(){clearInterval(S.agentT);clearInterval(S.agentTick);S.agentT=0}
+function ding(){try{const a=new (window.AudioContext||window.webkitAudioContext)(),o=a.createOscillator(),g=a.createGain();o.frequency.value=880;o.connect(g);g.connect(a.destination);g.gain.setValueAtTime(.15,a.currentTime);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+.4);o.start();o.stop(a.currentTime+.4)}catch(e){}}
+function paintTimers(){$$("[data-since]").forEach(el=>el.textContent=dur(since(el.dataset.since)));const w=$q("[data-wrapuntil]");if(w){const s=(new Date(w.dataset.wrapuntil)-Date.now())/1000;w.textContent=s>0?`Ready again in ${Math.ceil(s)}s`:""}}
+async function pDial(P){
+ P.innerHTML=`<div id="dl-dial"><p class="mute">Loading…</p></div>`;
+ if(!S.agent){await agentPoll()}
+ if(!S.agent||S.agent.state==="offline"){if(!S.camps)await loadCamps()}
+ paintDial();
+}
+function paintDial(){const el=$q("#dl-dial");if(!el)return;const a=S.agent||{state:"offline"};
+ if(a.state==="offline"){const run=(S.camps&&S.camps.campaigns||[]).filter(c=>c.status==="running");
+  el.innerHTML=`<section class="box"><h3>Start dialing</h3><p class="mute">Pick a campaign. ${S.me.browserKind==="twilio"?"Put on your headset: your browser will ask to use the microphone.":S.me.browserKind==="practice"?"This is Practice mode: calls are pretend.":""}</p>
+  ${run.length?run.map(c=>`<div class="pcard" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1"><h4 style="margin:0">${esc(c.name)}</h4><span class="mute" style="font-size:14px">${esc(c.modeLabel)} · ${c.agentsOn} agent${c.agentsOn===1?"":"s"} dialing${c.stats?` · ${c.stats.due} leads ready`:""}</span></div><button class="pri" data-join="${c.id}">Start dialing</button></div>`).join("")
+  :`<p class="empty">No campaign is running.${can("dialer")?` <a href="#dialer/campaigns">Set one up</a>.`:" Ask your manager to start one."}</p>`}</section>`;return}
+ const c=a.campaign,L=a.lead,call=a.call,st=a.stats||{};
+ const label={connecting:"Connecting your headset…",ready:c.mode==="preview"?(L?"Review the lead, then call":"Looking for the next lead…"):"Waiting for the next call…",reserved:"Dialing…",on_call:"On a call",wrap:"Wrap up the call",paused:"Paused"}[a.state]||a.stateLabel;
+ const disp=c.dispositions||[];
+ const leadCard=L?leadHtml(L,c,a):"";
+ el.innerHTML=`<div class="dl-state ${a.state}"><span class="big">${label}</span><span class="tm" data-since="${esc(a.since)}">${dur(since(a.since))}</span>${a.state==="paused"?`<span class="pill">${esc(a.pauseReason)}</span>`:""}${a.pauseAfter&&a.state!=="paused"?`<span class="pill">Pausing after this call</span>`:""}<span style="flex:1"></span>
+ ${a.state==="paused"?`<button class="pri" data-astate="ready">Resume</button>`:a.state!=="connecting"?`<select data-apause style="width:auto;min-height:40px"><option value="">${a.state==="ready"?"Pause…":"Pause after this call…"}</option>${PAUSES.map(p=>`<option>${p}</option>`).join("")}</select>`:""}
+ ${a.state==="on_call"?`<button class="ghost" data-amute aria-pressed="${!!S.agentMuted}">${S.agentMuted?"🔇 Unmute":"🎙 Mute"}</button><button class="ph-end" data-ahang>Hang up</button>`:""}<button class="ghost" data-aleave>Sign out</button></div>
+ <div class="dl-wrap"><div>
+ ${a.state==="ready"&&!L&&c.mode!=="preview"?`<section class="box" style="text-align:center;padding:40px 20px"><div style="font-size:44px">🎧</div><h3>Waiting for a live person</h3><p class="mute">The dialer is calling ${st.agents?"":""}for you. When someone answers you'll hear them and their lead opens here.</p></section>`:""}
+ ${a.state==="connecting"?`<section class="box" style="text-align:center;padding:40px 20px"><p class="mute">Connecting… If your browser asks to use the microphone, click Allow.</p><button class="ghost" data-areconnect>Try again</button></section>`:""}
+ ${leadCard}
+ ${a.state==="wrap"||a.state==="on_call"?`<section class="box" style="margin-top:14px"><h3>Disposition ${a.state==="on_call"?`<small class="mute" style="font-size:14px">(picking one hangs up)</small>`:""}</h3><div class="dl-disp">${disp.map((d,i)=>`<button data-disp="${esc(d.k)}" class="${S.pick===d.k?"sel":""}">${esc(d.n)}${i<9?`<kbd>${i+1}</kbd>`:""}</button>`).join("")}</div>
+  <form id="dl-dispf" class="ce-form" style="max-width:none"><label>Notes<textarea name="notes" rows="3">${esc(S.dnotes||"")}</textarea></label>
+  ${S.pick&&(disp.find(d=>d.k===S.pick)||{}).callback?`<label>Call back at<input type="datetime-local" name="callbackAt" required value="${esc(S.cbAt||defCb())}"></label>`:""}
+  <label class="cb"><input type="checkbox" name="pauseAfter" ${a.pauseAfter?"checked":""}> Pause after this call</label>
+  <div class="btns"><button class="pri" ${S.pick?"":"disabled"}>Save${a.state==="on_call"?" and hang up":""}</button>${a.wrapUntil?`<span class="mute" data-wrapuntil="${esc(a.wrapUntil)}"></span>`:""}</div></form></section>`:""}
+ </div><aside>
+ ${c.script?`<section class="box"><h3>Script</h3><div class="dl-script">${esc(merge(c.script,L,a))}</div></section>`:""}
+ <section class="box" style="margin-top:${c.script?14:0}px"><h3>${esc(c.name)}</h3><div class="dl-tiles" style="grid-template-columns:repeat(2,1fr)"><div class="box"><b>${a.me.calls}</b><small>my calls</small></div><div class="box"><b>${dur(a.me.talk)}</b><small>my talk time</small></div><div class="box"><b>${st.due||0}</b><small>leads ready</small></div><div class="box"><b>${(st.agents||{}).ready||0}/${Object.values(st.agents||{}).reduce((x,y)=>x+y,0)}</b><small>agents ready</small></div></div>
+ ${a.me.dispositions.length?`<div class="bars2">${a.me.dispositions.map(x=>`<div class="bar" style="--c:var(--teal)"><span>${esc(x.disposition)}</span><i style="width:${100*x.n/Math.max(...a.me.dispositions.map(y=>y.n))}%"></i><span>${x.n}</span></div>`).join("")}</div>`:""}
+ <p class="mute" style="font-size:13px;margin-top:10px">Keys: 1–9 pick a disposition, Enter saves.</p></section></aside></div>`;
+}
+const defCb=()=>{const d=new Date(Date.now()+864e5);d.setHours(10,0,0,0);return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,16)};
+function merge(t,L,a){const d=(L&&L.data)||{},c=((d.contacts||[]).find(x=>x.name===L.contact)||(d.contacts||[])[0]||{});const me=(C.meInfo||{}).name||"";
+ return String(t).replace(/\{\{\s*([\w.]+)(?:\|([^}]*))?\s*\}\}/g,(m,k,fb)=>{const v={"contact.first_name":first(L&&L.contact||c.name),"contact.name":L&&L.contact||c.name,"contact.title":c.title,"lead.name":L&&L.name,"agent.name":me,"agent.first_name":first(me),"lead.phone":L&&L.pretty}[k]??(k.startsWith("lead.")?(d.custom||{})[k.slice(5)]??d[k.slice(5)]:undefined);return v==null||v===""?(fb||""):v})}
+function leadHtml(L,c,a){const d=L.data||{};const cs=d.contacts||[];const stg=(C.stages()||[]).find(s=>s.k===d.stage);
+ const custom=Object.entries(d.custom||{}).filter(([k,v])=>v!==""&&v!=null).slice(0,12);
+ return `<section class="box dl-lead"><div class="btns" style="justify-content:space-between;align-items:flex-start"><div><h3>${esc(L.name)}</h3><span class="mute">${esc(L.contact||"")} · <b style="color:var(--ink)">${esc(L.pretty)}</b> · ${esc(L.region||"")}${L.tz?" · "+new Date().toLocaleTimeString([],{timeZone:L.tz,hour:"numeric",minute:"2-digit"})+" there":""}</span></div><a class="ebtn" href="${C.leadHref(L.id)}">Open full lead</a></div>
+ ${c.mode==="preview"&&a.state==="ready"?`<div class="btns" style="margin:12px 0"><select id="dl-pnum" style="width:auto">${(L.phones||[]).map(p=>`<option value="${esc(p.phone)}" ${p.phone===L.phone?"selected":""}>${esc(pretty(p.phone))}${p.name?" · "+esc(p.name):""}</option>`).join("")}</select><button class="ph-go" data-pdial style="min-width:160px">📞 Call</button><button class="ghost" data-pskip>Skip</button></div>`:""}
+ <div class="dl-kv"><div><small>Stage</small>${esc(stg?stg.n:d.stage||"")}</div><div><small>Attempts</small>${L.attempts}</div>${L.lastDisposition?`<div><small>Last result</small>${esc(L.lastDisposition)}</div>`:""}${d.address?`<div><small>Address</small>${esc(d.address)}</div>`:""}${d.url?`<div><small>Website</small>${esc(d.url)}</div>`:""}${d.source?`<div><small>Source</small>${esc(d.source)}</div>`:""}${(d.tags||[]).length?`<div><small>Tags</small>${d.tags.map(t=>`<span class="pill">${esc(t)}</span>`).join("")}</div>`:""}
+ ${custom.map(([k,v])=>`<div><small>${esc(fieldName(k))}</small>${esc(v)}</div>`).join("")}</div>
+ ${cs.length>1?`<details><summary class="mute">${cs.length} contacts</summary>${cs.map(x=>`<div style="font-size:14px;padding:3px 0"><b>${esc(x.name||"")}</b> ${esc(x.title||"")} ${esc(x.phone||"")} ${esc(x.email||"")}</div>`).join("")}</details>`:""}
+ ${d.desc?`<p class="mute" style="white-space:pre-wrap">${esc(d.desc)}</p>`:""}</section>`}
+const fieldName=k=>{try{const cfg=C.fieldsCfg&&C.fieldsCfg();const f=(cfg||[]).find(x=>x.k===k);return f?f.n:k.replace(/^close_/,"").replace(/_/g," ")}catch(e){return k}};
+async function join(cid){
+ try{S.agent=await api("POST","/api/dialer/agent/join",{campaign:cid})}catch(e){toast(e.message);return}
+ if(S.agent.provider==="twilio"){
+  if(!S.dev||S.devState!=="on")await startDevice();
+  if(S.devState!=="on"){toast("Couldn't connect the headset: "+(S.devErr||""));return}
+  try{const c=await S.dev.connect({params:{mode:"agent",session:String(S.agent.session)}});S.agentCall=c;S.agentMuted=false;
+   c.on("disconnect",()=>{if(S.agentCall===c)S.agentCall=null;if(S.agentOn()){toast("Your headset line dropped. Reconnecting…");setTimeout(reconnectAgent,1500)}})}catch(e){toast(e.message)}}
+ startAgentLoop();paintDial();
+}
+async function reconnectAgent(){if(!S.agentOn()||S.agentCall||!S.dev)return;try{const c=await S.dev.connect({params:{mode:"agent",session:String(S.agent.session)}});S.agentCall=c;c.on("disconnect",()=>{if(S.agentCall===c)S.agentCall=null})}catch(e){}}
+async function astate(body){try{S.agent=await api("POST","/api/dialer/agent/state",body)}catch(e){toast(e.message)}if(S.agent.state==="offline"){stopAgentLoop();if(S.agentCall){try{S.agentCall.disconnect()}catch(e){}S.agentCall=null};S.camps=null;if(C.view==="dialer")C.render();return}paintDial()}
+async function dispose(){const f=$q("#dl-dispf");const fd=f?Object.fromEntries(new FormData(f)):{};
+ const body={disposition:S.pick,notes:fd.notes||"",pauseAfter:!!fd.pauseAfter};if(fd.callbackAt)body.callbackAt=fd.callbackAt;
+ try{S.agent=await api("POST","/api/dialer/agent/dispose",body);S.pick="";S.dnotes="";S.cbAt="";toast("Saved")}catch(e){toast(e.message)}paintDial()}
+document.addEventListener("keydown",e=>{if(C.view!=="dialer"||!S.agent||!["wrap","on_call"].includes(S.agent.state))return;if(e.target.matches("input,textarea,select"))return;
+ const n=+e.key;if(n>=1&&n<=9){const d=(S.agent.campaign.dispositions||[])[n-1];if(d){S.pick=d.k;paintDial()}}if(e.key==="Enter"&&S.pick){e.preventDefault();dispose()}});
+
+/* ---------- campaigns ---------- */
+async function loadCamps(){try{S.camps=await api("GET","/api/dialer/campaigns")}catch(e){S.camps={campaigns:[],error:e.message}}}
+async function pCampaigns(P){
+ if(!S.camps){P.innerHTML=`<p class="mute">Loading…</p>`;await loadCamps()}
+ const id=+location.hash.split("/")[2];
+ if(id)return pCampaign(P,id);
+ const d=S.camps;
+ P.innerHTML=`<section class="box"><div class="btns" style="justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="margin:0">Dialer campaigns</h3><button class="pri" data-dlcnew>+ New campaign</button></div>
+ ${!d.providers.length?`<p class="warnc">No provider can dial yet. Connect Twilio (or Practice mode to try it) under <a href="#admin/phone">Admin > Phone setup</a>.</p>`:""}
+ <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Status</th><th>Mode</th><th>Leads</th><th>Today</th><th>Agents on</th><th></th></tr></thead><tbody>
+ ${d.campaigns.map(c=>`<tr><td data-l="Name"><a href="#dialer/campaigns/${c.id}" class="lnk"><b>${esc(c.name)}</b></a>${c.leadGroupName?`<br><small class="mute">${esc(c.leadGroupName)}</small>`:""}</td><td data-l="Status"><span class="st-pill st-${c.status}">${esc(c.status)}</span></td><td data-l="Mode">${esc(c.mode)}</td><td data-l="Leads">${c.queued}${c.stats?` <small class="mute">(${c.stats.due} ready)</small>`:""}</td>
+ <td data-l="Today">${c.stats?`${c.stats.dialed} dialed · ${c.stats.connected} connected · ${c.stats.abandonRate}% abandoned`:""}</td><td data-l="Agents">${c.agentsOn}</td>
+ <td>${c.status==="running"?`<button class="ghost sm" data-cact="pause" data-cid="${c.id}">Pause</button>`:`<button class="pri sm" data-cact="start" data-cid="${c.id}">Start</button>`} <a class="ebtn" href="#dialer/campaigns/${c.id}">Edit</a></td></tr>`).join("")||`<tr><td colspan="7" class="empty">No campaigns yet.</td></tr>`}</tbody></table></div></section>`;
+}
+async function pCampaign(P,id){
+ if(!S.camp||S.camp.id!==id){P.innerHTML=`<p class="mute">Loading…</p>`;try{S.camp=await api("GET","/api/dialer/campaigns/"+id);S.queue=null}catch(e){P.innerHTML=esc(e.message);return}}
+ const c=S.camp,st=c.stats,d=S.camps,tab=S.ctab;
+ const T=[["general","General"],["leads",`Leads (${c.queued})`],["pacing","Pacing & abandons"],["amd","Answering machines"],["callerid","Caller ID"],["hours","Hours & retries"],["script","Script"],["disp","Dispositions"]];
+ const numsOf=d.numbers.filter(n=>!c.provider||n.provider===c.provider);
+ const users=(C.users||[]);
+ const body={
+ general:`<label>Name<input name="name" value="${esc(c.name)}"></label>
+  <label>Dialing mode<select name="mode">${[["predictive","Predictive: dials several lines per agent, fastest"],["power","Power: one line per ready agent, never abandons"],["preview","Preview: agent sees the lead first, then clicks Call"]].map(([v,n])=>`<option value="${v}" ${c.mode===v?"selected":""}>${n}</option>`).join("")}</select></label>
+  <label>Phone provider<select name="provider">${d.providers.map(p=>`<option value="${p.id}" ${c.provider===p.id?"selected":""}>${esc(p.name)}</option>`).join("")}</select></label>
+  <label class="cb"><input type="checkbox" name="record" ${c.record?"checked":""}> Record calls</label>
+  <label>Agents<span class="help">Nobody ticked: anyone who can use the dialer.</span><div class="chk">${users.map(u=>`<label><input type="checkbox" data-agent value="${esc(u.id)}" ${c.agents.includes(String(u.id))?"checked":""}>${esc(u.name)}</label>`).join("")}</div></label>`,
+ leads:`<p class="mute">The queue is called in order. Leads already in it are skipped when you add again. ${c.leadGroupName?`Last added from <b>${esc(c.leadGroupName)}</b>.`:""}</p>
+  <div class="btns" style="align-items:flex-end"><label style="flex:1 1 240px">Lead Group<select id="cg"><option value="">All leads I can see</option>${C.orderedViews().map(v=>`<option value="${esc(v.id)}" ${c.leadGroup===v.id?"selected":""}>${esc(v.name)}</option>`).join("")}</select></label><label class="cb" style="flex:0 0 auto"><input type="checkbox" id="crep"> Replace the queue</label><button type="button" class="pri" data-dlcadd>Add leads</button></div>
+  <p class="mute" style="font-size:13px">Tip: on the Leads page, select leads and use <b>📞 Add to dialer</b>.</p>
+  <div class="btns" style="margin:10px 0"><button type="button" class="ghost sm" data-cact="recycle" data-cid="${c.id}">Call “out of attempts” again</button><button type="button" class="ghost sm" data-cact="reset" data-cid="${c.id}">Start the whole list over</button><button type="button" class="danger sm" data-cact="clear" data-cid="${c.id}">Empty the queue</button></div>
+  <div class="btns" style="align-items:center"><select id="qst" style="width:auto"><option value="">Every status</option>${[["pending","Waiting"],["callback","Call back"],["done","Done"],["failed","Out of attempts"],["dnc","Do Not Call"],["skipped","Skipped"],["dialing","Dialing"],["connected","On a call"]].map(([v,n])=>`<option value="${v}" ${S.qst===v?"selected":""}>${n} ${st.queue[v]?"("+st.queue[v]+")":""}</option>`).join("")}</select><input type="search" id="qq" placeholder="Search queue" style="width:auto;flex:1" value="${esc(S.qq||"")}"><button type="button" class="ghost sm" data-qload>Show</button></div><div id="qbox" style="margin-top:8px">${S.queue?queueHtml():""}</div>`,
+ pacing:`<label class="cb"><input type="checkbox" name="auto_ratio" ${c.auto_ratio?"checked":""}> Set lines per agent automatically from the answer rate</label>
+  <label>${c.auto_ratio?"Starting lines per agent":"Lines per agent"}<input type="number" name="dial_ratio" step="0.1" min="1" max="20" value="${c.dial_ratio}"></label><label>Most lines per agent<input type="number" name="max_ratio" step="0.1" min="1" max="20" value="${c.max_ratio}"></label>
+  <label>Abandon limit (%)<input type="number" name="max_abandon_pct" step="0.1" min="0" max="100" value="${c.max_abandon_pct??""}" placeholder="No limit"></label>
+  <p class="help">Suggested: 3%, the US FCC limit over 30 days. Leave it empty for no limit. With a limit the dialer slows down when it gets close.</p>
+  ${c.max_abandon_pct==null?`<p class="warn">No abandon limit is set. In the US the FCC limit is 3% of answered calls over 30 days, and calling cell phones with a dialer needs prior consent.</p>`:""}
+  <label>Seconds an answered call waits for a free agent<input type="number" name="abandon_wait_secs" min="0" max="15" value="${c.abandon_wait_secs}"></label>
+  <label>Abandon message (played when nobody is free)<textarea name="abandon_message" rows="3">${esc(c.abandon_message)}</textarea></label><p class="help">Suggested: say who is calling and give a number to call back or opt out.</p>
+  <label>Wrap-up seconds<input type="number" name="wrap_secs" min="0" max="600" value="${c.wrap_secs}"></label><p class="help">0: the agent stays in wrap-up until they pick a disposition.</p>`,
+ amd:`<label class="cb"><input type="checkbox" name="amd" ${c.amd?"checked":""}> Detect answering machines</label><p class="help">Adds about 2–4 seconds before a person is connected.</p>
+  <label>When a machine answers<select name="amd_action">${[["hangup","Hang up (try again later)"],["voicemail","Leave a voicemail message"],["connect","Connect to an agent anyway"]].map(([v,n])=>`<option value="${v}" ${c.amd_action===v?"selected":""}>${n}</option>`).join("")}</select></label>
+  <label>Voicemail message (read out)<textarea name="vm_drop_text" rows="4" placeholder="Hi, this is Adam from BillerBolt…">${esc(c.vm_drop_text)}</textarea></label><label>…or a recording link (mp3)<input name="vm_drop_url" value="${esc(c.vm_drop_url)}" placeholder="https://…/message.mp3"></label>`,
+ callerid:`<label class="cb"><input type="checkbox" name="local_presence" ${c.local_presence?"checked":""}> Local presence: call from the number closest to the lead (same area code, then same state)</label>
+  <label>Numbers to call from<span class="help">None ticked: every number marked for the dialer.</span><div class="chk" style="flex-direction:column">${numsOf.map(n=>`<label><input type="checkbox" data-cid-num value="${n.id}" ${c.caller_ids.includes(n.id)?"checked":""}>${esc(n.pretty)} ${esc(n.label)} <small class="mute">${esc(n.region)}${n.dialer?"":" · not marked for dialer"}</small></label>`).join("")||`<span class="mute">No numbers for this provider yet.</span>`}</div></label>`,
+ hours:`<label class="cb"><input type="checkbox" name="calling_hours" ${c.calling_hours?"checked":""}> Only call inside these hours, in each lead's own time zone (suggested)</label>
+  <div class="btns"><label>From<input type="time" name="hours_start" value="${esc(c.hours_start)}"></label><label>To<input type="time" name="hours_end" value="${esc(c.hours_end)}"></label></div>
+  <label>Days<div class="chk">${["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((n,i)=>`<label><input type="checkbox" data-day value="${i}" ${(c.days||[]).includes(i)?"checked":""}>${n}</label>`).join("")}</div></label><p class="help">None ticked: every day.</p>
+  <label>Ring for (seconds)<input type="number" name="ring_timeout" min="10" max="60" value="${c.ring_timeout}"></label>
+  <label>Most attempts per lead<input type="number" name="max_attempts" min="1" max="20" value="${c.max_attempts}"></label>
+  <label>Minutes before calling again<input type="number" name="retry_minutes" min="0" max="10080" value="${c.retry_minutes}"></label>
+  <label>Call again after<div class="chk">${[["no-answer","No answer"],["busy","Busy"],["machine","Answering machine"],["failed","Failed"],["abandoned","Abandoned"]].map(([v,n])=>`<label><input type="checkbox" data-retry value="${v}" ${(c.retry_on||[]).includes(v)?"checked":""}>${n}</label>`).join("")}</div></label>
+  <label class="cb"><input type="checkbox" name="all_numbers" ${c.all_numbers?"checked":""}> Try every contact's number on the lead</label>`,
+ script:`<label>What agents see while they talk<textarea name="script" rows="14" style="font-size:15px">${esc(c.script)}</textarea></label><p class="help">Fill-ins: {{contact.first_name}} {{contact.name}} {{lead.name}} {{agent.first_name}} {{lead.phone}} and any custom field as {{lead.field_key}}. Add a fallback with a bar: {{contact.first_name|there}}.</p>`,
+ disp:`<p class="mute">Shown as buttons after each call (keys 1–9). Pick what each one does to the lead.</p><div id="drows">${c.dispositions.map(dRow).join("")}</div><button type="button" class="ghost sm" data-dadd>+ Add disposition</button>`};
+ P.innerHTML=`<section class="box"><div class="btns" style="align-items:center;margin-bottom:10px"><a href="#dialer/campaigns" class="ebtn">‹ Campaigns</a><h3 style="margin:0;flex:1">${esc(c.name)} <span class="st-pill st-${c.status}">${esc(c.status)}</span></h3>
+ ${c.status==="running"?`<button class="ghost" data-cact="pause" data-cid="${c.id}">Pause</button>`:`<button class="pri" data-cact="start" data-cid="${c.id}">Start</button>`}${c.status!=="done"?`<button class="ghost" data-cact="finish" data-cid="${c.id}">Finish</button>`:""}<a class="ebtn" href="#dialer/monitor">Live monitor</a><button class="danger sm" data-dlcdel="${c.id}">Delete</button></div>
+ <div class="dl-tiles"><div class="box"><b>${c.queued}</b><small>in queue</small></div><div class="box"><b>${st.due}</b><small>ready to call now</small></div><div class="box"><b>${st.dialed}</b><small>dialed today</small></div><div class="box"><b>${st.connected}</b><small>connected today</small></div><div class="box ${c.max_abandon_pct!=null&&st.abandonRate30>c.max_abandon_pct?"bad":""}"><b>${st.abandonRate30}%</b><small>abandoned (30 days)</small></div></div>
+ <div class="ce-tabs">${T.map(([k,n])=>`<button type="button" data-ctab="${k}" aria-pressed="${tab===k}">${n}</button>`).join("")}</div>
+ <form id="ce" class="ce-form">${body[tab]}${tab!=="leads"?`<div class="btns"><button class="pri">Save</button></div>`:""}</form></section>`;
+}
+const ACTS=[["done","Lead is finished"],["retry","Call again later"],["callback","Schedule a call back"],["next_number","Try the next number"],["dnc","Add to Do Not Call"]];
+function dRow(d){const act=d.dnc?"dnc":d.callback?"callback":d.next_number?"next_number":d.retry?"retry":"done";
+ return `<div class="drow"><input data-dn value="${esc(d.n)}" aria-label="Name"><select data-da aria-label="Then">${ACTS.map(([v,n])=>`<option value="${v}" ${act===v?"selected":""}>${n}</option>`).join("")}</select><select data-ds aria-label="Move lead to stage"><option value="">Stage: no change</option>${(C.stages()||[]).map(s=>`<option value="${esc(s.k)}" ${d.stage===s.k?"selected":""}>Stage: ${esc(s.n)}</option>`).join("")}</select><button type="button" class="ghost sm" data-ddel aria-label="Remove">✕</button></div>`}
+function queueHtml(){const q=S.queue;return `<div class="scroll" style="max-height:420px;overflow:auto"><table class="stack"><thead><tr><th>Lead</th><th>Number</th><th>Status</th><th>Tries</th><th>Next</th><th>Last result</th><th></th></tr></thead><tbody>${q.rows.map(x=>`<tr><td data-l="Lead">${leadLink(x.leadId,x.leadName)}<br><small class="mute">${esc(x.contact)}</small></td><td data-l="Number">${esc(x.pretty)}</td><td data-l="Status">${esc(x.statusLabel)}</td><td data-l="Tries">${x.attempts}</td><td data-l="Next">${x.nextAt?dt(x.nextAt):""}</td><td data-l="Last">${esc(x.lastDisposition||x.lastResult)}</td><td><button type="button" class="ghost sm" data-qnow="${x.id}" title="Call next">⇧</button> <button type="button" class="ghost sm" data-qdel="${x.id}" aria-label="Remove">✕</button></td></tr>`).join("")||`<tr><td colspan="7" class="empty">Nothing here.</td></tr>`}</tbody></table></div>${q.total>q.rows.length?`<p class="mute" style="font-size:13px">Showing ${q.rows.length} of ${q.total}.</p>`:""}`}
+async function loadQueue(){const p=new URLSearchParams();if(S.qst)p.set("status",S.qst);if(S.qq)p.set("q",S.qq);try{S.queue=await api("GET",`/api/dialer/campaigns/${S.camp.id}/queue?`+p)}catch(e){S.queue={rows:[],total:0}}const b=$q("#qbox");if(b)b.innerHTML=queueHtml()}
+function readCampaign(f){const fd=new FormData(f),o={};const tab=S.ctab;
+ const bools={general:["record"],pacing:["auto_ratio"],amd:["amd"],callerid:["local_presence"],hours:["calling_hours","all_numbers"]}[tab]||[];
+ for(const [k,v] of fd.entries())o[k]=v;bools.forEach(k=>o[k]=!!fd.get(k));
+ if(tab==="general"){o.agents=$$("[data-agent]:checked",f).map(x=>x.value);o.provider=+o.provider||null}
+ if(tab==="callerid")o.caller_ids=$$("[data-cid-num]:checked",f).map(x=>+x.value);
+ if(tab==="hours"){o.days=$$("[data-day]:checked",f).map(x=>+x.value);o.retry_on=$$("[data-retry]:checked",f).map(x=>x.value)}
+ if(tab==="pacing"&&o.max_abandon_pct==="")o.max_abandon_pct=null;
+ if(tab==="disp"){o.dispositions=$$(".drow",f).map((r,i)=>{const n=$q("[data-dn]",r).value.trim(),a=$q("[data-da]",r).value,st=$q("[data-ds]",r).value;if(!n)return null;const d={k:(n.toLowerCase().replace(/[^a-z0-9]+/g,"_")||"d"+i).slice(0,40),n};d[a]=true;if(a!=="done"&&a!=="retry"&&a!=="callback"&&a!=="next_number"&&a!=="dnc")d.done=true;if(a==="dnc")d.done=true;if(st)d.stage=st;return d}).filter(Boolean)}
+ return o}
+
+/* ---------- live monitor ---------- */
+function stopMon(){clearInterval(S.monT);S.monT=0}
+async function pMonitor(P){P.innerHTML=`<div id="dl-mon"><p class="mute">Loading…</p></div>`;const go=async()=>{if(C.view!=="dialer"||sub()!=="monitor"){stopMon();return}try{S.mon=await api("GET","/api/dialer/monitor")}catch(e){S.mon={error:e.message}}paintMon()};await go();S.monT=setInterval(go,2000)}
+function paintMon(){const el=$q("#dl-mon");if(!el)return;const m=S.mon;if(m.error){el.textContent=m.error;return}
+ el.innerHTML=(m.campaigns.length?m.campaigns.map(x=>{const c=x.campaign,s=x.stats,lim=null;return `<section class="box" style="margin-bottom:14px"><div class="btns" style="align-items:center;margin-bottom:10px"><h3 style="margin:0;flex:1">${esc(c.name)} <span class="st-pill st-${c.status}">${esc(c.status)}</span></h3><a class="ebtn" href="#dialer/campaigns/${c.id}">Settings</a></div>
+ <div class="dl-tiles"><div class="box"><b>${s.dialed}</b><small>dialed today</small></div><div class="box ok"><b>${s.connected}</b><small>connected</small></div><div class="box"><b>${s.answerRate}%</b><small>answer rate</small></div><div class="box ${s.abandonRate>3?"bad":""}"><b>${s.abandonRate}%</b><small>abandoned today</small></div><div class="box ${s.abandonRate30>3?"bad":""}"><b>${s.abandonRate30}%</b><small>abandoned 30 days</small></div><div class="box"><b>${s.ratio||"–"}</b><small>lines per agent now</small></div><div class="box"><b>${s.inFlight}</b><small>ringing now</small></div><div class="box"><b>${dur(s.avgTalk)}</b><small>average talk</small></div><div class="box"><b>${s.due}</b><small>leads ready</small></div><div class="box"><b>${s.machines}</b><small>machines</small></div></div>
+ <div class="scroll"><table class="stack"><thead><tr><th>Agent</th><th>State</th><th>Time</th><th>Lead</th><th>Calls</th><th>Talk</th><th></th></tr></thead><tbody>${x.agents.map(a=>`<tr><td data-l="Agent"><b>${esc(a.user)}</b></td><td data-l="State"><span class="st-pill st-${a.state}">${esc(a.stateLabel)}</span>${a.pauseReason?` <small class="mute">${esc(a.pauseReason)}</small>`:""}</td><td data-l="Time" data-since="${esc(a.since)}">${dur(since(a.since))}</td><td data-l="Lead">${esc(a.lead)} <small class="mute">${esc(a.phone)}</small></td><td data-l="Calls">${a.calls}</td><td data-l="Talk">${dur(a.talk)}</td>
+ <td>${a.canListen&&S.me.browserKind==="twilio"?(S.monitoring&&S.monitoring.session===a.id?`<span class="pill">${esc(S.monitoring.how)}ing</span> <button class="ph-end sm" data-mstop>Stop</button>`:`<button class="ghost sm" data-mon="listen" data-s="${a.id}" title="Listen without being heard">🎧 Listen</button><button class="ghost sm" data-mon="whisper" data-s="${a.id}" title="Only the agent hears you">🗣 Whisper</button><button class="ghost sm" data-mon="barge" data-s="${a.id}" title="Join the call">📢 Barge</button>`):""}
+ <button class="ghost sm" data-force="pause" data-s="${a.id}">Pause</button><button class="ghost sm" data-force="logout" data-s="${a.id}">Sign out</button></td></tr>`).join("")||`<tr><td colspan="7" class="empty">No agents dialing.</td></tr>`}</tbody></table></div>
+ ${x.live.length?`<h3 style="margin-top:12px">Calls right now</h3><div class="scroll"><table><tbody>${x.live.map(l=>`<tr><td>${esc(l.statusLabel)}</td><td>${esc(l.leadName)}</td><td>${esc(l.toPretty)}</td><td>${esc(l.user||"")}</td><td data-since="${esc(l.answeredAt||l.at)}">${dur(since(l.answeredAt||l.at))}</td></tr>`).join("")}</tbody></table></div>`:""}</section>`}).join(""):`<section class="box"><p class="empty">No campaign is running or paused.</p></section>`)
+ +(m.recent.length?`<section class="box"><h3>Latest dialer calls</h3><div class="scroll"><table class="ph-list stack"><tbody>${m.recent.map(r=>`<tr><td data-l="When">${dt(r.endedAt||r.at)}</td><td data-l="Lead">${leadLink(r.leadId,r.leadName)}</td><td data-l="Number">${esc(r.toPretty)}</td><td data-l="Agent">${esc(r.user)}</td><td data-l="Result">${esc(r.disposition||r.statusLabel)}</td><td data-l="Length">${r.duration?dur(r.duration):""}</td><td>${r.recording?`<audio controls preload="none" src="/api/phone/recordings/${r.id}"></audio>`:""}</td></tr>`).join("")}</tbody></table></div></section>`:"");
+}
+async function monitorStart(sid,how){
+ if(S.monitoring)monitorStop();
+ if(!S.dev||S.devState!=="on")await startDevice();
+ if(S.devState!=="on"){toast("Your browser phone isn't connected");return}
+ try{const c=await S.dev.connect({params:{mode:"monitor",session:String(sid),how}});S.monitoring={session:sid,how,call:c};c.on("disconnect",()=>{S.monitoring=null;paintMon()});paintMon()}catch(e){toast(e.message)}}
+function monitorStop(){if(S.monitoring){try{S.monitoring.call.disconnect()}catch(e){}S.monitoring=null}paintMon()}
+
+/* ---------- bulk from the Leads page ---------- */
+async function bulkDialer(ids){
+ if(!can("dialer")){toast("Ask a manager to give you dialer access to add leads.");return}
+ await loadCamps();const cs=S.camps.campaigns.filter(c=>c.status!=="done");
+ openModal(`Add ${ids.length} lead${ids.length===1?"":"s"} to the dialer`,`<form id="bd" class="ce-form" style="max-width:none"><label>Campaign<select name="cid">${cs.map(c=>`<option value="${c.id}">${esc(c.name)} (${esc(c.status)})</option>`).join("")}<option value="new">+ New campaign…</option></select></label><label>New campaign name (if new)<input name="name" placeholder="e.g. Fuel stations — December"></label><label class="cb"><input type="checkbox" name="replace"> Replace what's in the queue</label><div class="btns"><button class="pri">Add leads</button></div></form>`);
+ $q("#bd").onsubmit=async e=>{e.preventDefault();const fd=Object.fromEntries(new FormData(e.target));let cid=fd.cid;
+  try{if(cid==="new"){const c=await api("POST","/api/dialer/campaigns",{name:fd.name||"New dialer campaign"});cid=c.id}
+   const r=await api("POST",`/api/dialer/campaigns/${cid}/leads`,{leadIds:ids,replace:!!fd.replace});
+   toast(`Added ${r.added} lead${r.added===1?"":"s"}${r.noPhone?`, ${r.noPhone} had no phone number`:""}${r.already?`, ${r.already} already there`:""}`);closeModal();S.camps=null;S.camp=null;location.hash="#dialer/campaigns/"+cid}catch(err){toast(err.message)}}}
+async function bulkText(ids){
+ if(!S.me.sms){toast("No phone number can send texts yet.");return}
+ openModal(`Text ${ids.length} lead${ids.length===1?"":"s"}`,`<form id="bt" class="ce-form" style="max-width:none"><p class="mute">One text per lead, to the first contact with a phone number. Leads on the Do Not Call list are skipped. Texts go out at the rate set under Admin > Phone setup.</p>
+ ${(S.me.numbers||[]).filter(n=>n.sms).length>1?`<label>Send from<select name="from"><option value="">My number (or the last one used)</option>${S.me.numbers.filter(n=>n.sms).map(n=>`<option value="${esc(n.number)}">${esc(pretty(n.number))} ${esc(n.label)}</option>`).join("")}</select></label>`:""}
+ <label>Message<textarea name="body" rows="5" required placeholder="Hi {{first_name}}, this is Adam with BillerBolt…"></textarea></label><p class="help">Fill-ins: {{first_name}} {{name}} {{company}}. The first text to a number gets the opt-out line added.</p><p class="mute" id="btc"></p>
+ <div class="btns"><button class="pri">Send ${ids.length} text${ids.length===1?"":"s"}</button></div></form>`);
+ const ta=$q("#bt textarea");ta.oninput=()=>{const n=ta.value.length;$q("#btc").textContent=`${n} characters · ${Math.max(1,Math.ceil(n/153))} text segment${n>160?"s":""} each`};
+ $q("#bt").onsubmit=async e=>{e.preventDefault();const fd=Object.fromEntries(new FormData(e.target));if(!confirm(`Send this text to ${ids.length} leads?`))return;
+  try{const r=await api("POST","/api/phone/sms/bulk",{leadIds:ids,body:fd.body,from:fd.from||""});toast(`${r.queued} text${r.queued===1?"":"s"} on the way${r.skipped.length?`, ${r.skipped.length} skipped`:""}`);closeModal()}catch(err){toast(err.message)}}}
+
+/* ---------- modal ---------- */
+document.body.insertAdjacentHTML("beforeend",`<div class="ov" id="ph-ov" aria-hidden="true"><div class="shade" data-phclose></div><div class="modal" role="dialog" aria-modal="true" aria-labelledby="phmTitle" style="width:min(640px,96vw)"><div class="dhead"><h2 id="phmTitle"></h2><button class="ghost" data-phclose>Close</button></div><div id="phmBody"></div></div></div>`);
+const mov=$q("#ph-ov");
+function openModal(t,h){$q("#phmTitle").innerHTML=t;$q("#phmBody").innerHTML=h;mov.classList.add("open");mov.setAttribute("aria-hidden","false");setTimeout(()=>{const f=$q("#phmBody textarea,#phmBody input,#phmBody select");if(f)f.focus()},30)}
+function closeModal(){mov.classList.remove("open");mov.setAttribute("aria-hidden","true");$$("#phmBody audio").forEach(a=>a.pause())}
+mov.addEventListener("click",e=>{if(e.target.closest("[data-phclose]"))closeModal();redialClick(e)});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&mov.classList.contains("open"))closeModal()});
+function redialClick(e){const r=e.target.closest("[data-redial]");if(r){closeModal();call({to:r.dataset.redial,leadId:r.dataset.lead||"",leadName:r.dataset.lname||"",contact:r.dataset.contact||""});return true}
+ const tt=e.target.closest("[data-textto]");if(tt){closeModal();text({to:tt.dataset.textto,leadId:tt.dataset.lead||""});return true}return false}
+
+/* ---------- page events ---------- */
+function bindPage(r){if(r._b)return;r._b=1;
+ r.addEventListener("click",async e=>{const t=e.target;
+  if(redialClick(e))return;
+  if(t.closest("[data-newcall]")){$q("#ph-panel").classList.add("open");paintDock();$q("#ph-to")&&$q("#ph-to").focus();return}
+  if(t.closest("[data-newtext]")){const n=prompt("Text which number?");if(n)text({to:n});return}
+  const cp=t.closest("[data-cpg]");if(cp){loadCalls(+cp.dataset.cpg);return}
+  const th=t.closest("[data-thread]");if(th){openThread(th.dataset.thread);$$(".ph-th").forEach(x=>x.setAttribute("aria-selected",x===th));return}
+  if(t.closest("[data-phtback]")){S.tnum="";S.thread=null;paintConv();return}
+  const jn=t.closest("[data-join]");if(jn){jn.disabled=true;await join(+jn.dataset.join);return}
+  const as=t.closest("[data-astate]");if(as){astate({action:as.dataset.astate});return}
+  if(t.closest("[data-aleave]")){if(S.agent&&S.agent.state==="on_call"&&!confirm("You're on a call. Sign out anyway?"))return;astate({action:"leave"});return}
+  if(t.closest("[data-ahang]")){try{S.agent=await api("POST","/api/dialer/agent/hangup")}catch(err){toast(err.message)}paintDial();return}
+  if(t.closest("[data-amute]")){S.agentMuted=!S.agentMuted;if(S.agentCall)S.agentCall.mute(S.agentMuted);paintDial();return}
+  if(t.closest("[data-areconnect]")){reconnectAgent();return}
+  const dp=t.closest("[data-disp]");if(dp){const f=$q("#dl-dispf");if(f){S.dnotes=f.notes.value;if(f.callbackAt)S.cbAt=f.callbackAt.value}S.pick=dp.dataset.disp;paintDial();return}
+  if(t.closest("[data-pdial]")){const n=$q("#dl-pnum");try{S.agent=await api("POST","/api/dialer/agent/preview",{phone:n?n.value:""})}catch(err){toast(err.message)}paintDial();return}
+  if(t.closest("[data-pskip]")){try{S.agent=await api("POST","/api/dialer/agent/preview",{action:"skip"})}catch(err){toast(err.message)}paintDial();return}
+  if(t.closest("[data-dlcnew]")){const n=prompt("Name the campaign","Fuel stations — "+new Date().toLocaleDateString([],{month:"long"}));if(!n)return;try{const c=await api("POST","/api/dialer/campaigns",{name:n});S.camps=null;S.camp=null;S.ctab="leads";location.hash="#dialer/campaigns/"+c.id}catch(err){toast(err.message)}return}
+  const ca=t.closest("[data-cact]");if(ca){const a=ca.dataset.cact;if(a==="clear"&&!confirm("Remove every lead from this campaign's queue?"))return;if(a==="reset"&&!confirm("Put every lead back to the start (attempts reset)?"))return;
+   try{const r=await api("POST",`/api/dialer/campaigns/${ca.dataset.cid}/action`,{action:a});toast({start:"Campaign running. Agents can start dialing.",pause:"Paused",finish:"Finished",recycle:`${r.recycled} leads back in the queue`,reset:`${r.reset} leads reset`,clear:`${r.cleared} leads removed`}[a]||"Done")}catch(err){toast(err.message)}
+   S.camps=null;if(S.camp&&S.camp.id===+ca.dataset.cid){S.camp=null;S.queue=null}C.render();return}
+  const cd=t.closest("[data-dlcdel]");if(cd){if(!confirm("Delete this campaign and its queue? Call history is kept."))return;try{await api("DELETE","/api/dialer/campaigns/"+cd.dataset.cdel);toast("Deleted");S.camps=null;S.camp=null;location.hash="#dialer/campaigns"}catch(err){toast(err.message)}return}
+  const ct=t.closest("[data-ctab]");if(ct){S.ctab=ct.dataset.ctab;C.render();if(S.ctab==="leads"&&!S.queue)loadQueue();return}
+  if(t.closest("[data-dlcadd]")){const g=$q("#cg").value;const v=C.views.find(x=>x.id===g);const ids=C.leads.filter(l=>!v||C.matches(l,{...C.blankF(),...v.filter})).map(l=>l.id);
+   if(!ids.length){toast("That Lead Group has no leads");return}if(!confirm(`Add ${ids.length} lead${ids.length===1?"":"s"}${$q("#crep").checked?" and replace the queue":""}?`))return;
+   try{const r=await api("POST",`/api/dialer/campaigns/${S.camp.id}/leads`,{leadIds:ids,replace:$q("#crep").checked,groupId:g,groupName:v?v.name:"All leads"});toast(`Added ${r.added}${r.noPhone?`, ${r.noPhone} without a phone number`:""}${r.already?`, ${r.already} already there`:""}`);S.camp=null;S.queue=null;C.render();setTimeout(loadQueue,400)}catch(err){toast(err.message)}return}
+  if(t.closest("[data-qload]")){S.qst=$q("#qst").value;S.qq=$q("#qq").value;loadQueue();return}
+  const qn=t.closest("[data-qnow]");if(qn){await api("PATCH","/api/dialer/queue/"+qn.dataset.qnow,{status:"pending",nextAt:"",priority:100});toast("Moved to the front");loadQueue();return}
+  const qd=t.closest("[data-qdel]");if(qd){await api("DELETE","/api/dialer/queue/"+qd.dataset.qdel);loadQueue();return}
+  if(t.closest("[data-dadd]")){$q("#drows").insertAdjacentHTML("beforeend",dRow({k:"",n:""}));return}
+  const dd=t.closest("[data-ddel]");if(dd){dd.closest(".drow").remove();return}
+  const mo=t.closest("[data-mon]");if(mo){monitorStart(+mo.dataset.s,mo.dataset.mon);return}
+  if(t.closest("[data-mstop]")){monitorStop();return}
+  const fo=t.closest("[data-force]");if(fo){if(fo.dataset.force==="logout"&&!confirm("Sign this agent out of the dialer?"))return;try{await api("POST","/api/dialer/monitor/"+fo.dataset.s,{action:fo.dataset.force});toast("Done")}catch(err){toast(err.message)}return}
+ });
+ r.addEventListener("change",e=>{const t=e.target;
+  if(t.matches("[data-apause]")&&t.value){astate({action:"pause",reason:t.value});return}
+  if(t.id==="tq"){S.tq=t.value;loadThreads();return}
+ });
+ r.addEventListener("input",e=>{if(e.target.name==="notes"&&e.target.closest("#dl-dispf"))S.dnotes=e.target.value;if(e.target.name==="callbackAt")S.cbAt=e.target.value});
+ r.addEventListener("submit",async e=>{const f=e.target;e.preventDefault();
+  if(f.id==="cF"){S.cq=Object.fromEntries(new FormData(f));loadCalls();return}
+  if(f.id==="rF"){S.rq=Object.fromEntries(new FormData(f));S.report=null;C.render();return}
+  if(f.id==="dl-dispf"){if(S.pick)dispose();return}
+  if(f.id==="ce"){try{S.camp=await api("PATCH","/api/dialer/campaigns/"+S.camp.id,readCampaign(f));toast("Saved");S.camps=null}catch(err){toast(err.message)}C.render();return}
+ });
+}
+
+window.PhoneUI={mount,ready,call,text,openCall,bulkDialer,bulkText,refresh,get agentOn(){return S.agentOn()}};
+window.addEventListener("hashchange",()=>{if(!location.hash.startsWith("#dialer"))stopMon()});
+window.addEventListener("beforeunload",e=>{if(S.agentOn()&&S.agent.state==="on_call"){e.preventDefault();e.returnValue=""}});
+init();
+})();

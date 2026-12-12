@@ -3,6 +3,9 @@ from django.contrib.auth import views as auth_views
 from django.urls import path, re_path
 from core import views
 from mail import views as mv
+from core import adminapi as aa
+from phone import views as pv
+from phone import webhooks as wh
 
 admin.site.site_header = "CRM Ninja admin"
 admin.site.site_title = "CRM Ninja"
@@ -22,6 +25,65 @@ urlpatterns = [
     path("api/admin/settings", views.admin_settings),
     path("api/admin/audit", views.admin_audit),
     path("app/email.js", views.email_js),
+    path("app/<str:name>", views.app_file),
+    # Admin screen
+    path("api/admin/overview", aa.overview),
+    path("api/admin/tables", aa.tables),
+    path("api/admin/tables/<str:key>", aa.table_rows),
+    path("api/admin/tables/<str:key>/<int:pk>", aa.table_row),
+    path("api/admin/audit/list", aa.audit_list),
+    path("api/admin/audit/<int:aid>", aa.audit_item),
+    path("api/admin/audit/<int:aid>/restore", aa.audit_restore),
+    path("api/admin/records", aa.raw_records),
+    path("api/admin/records/<str:collection>/<str:rid>", aa.raw_record),
+    # Phone
+    path("api/phone/me", pv.me),
+    path("api/phone/token", pv.token),
+    path("api/phone/poll", pv.poll),
+    path("api/phone/calls", pv.calls),
+    path("api/phone/calls/latest", pv.latest_call),
+    path("api/phone/calls/<int:cid>", pv.call),
+    path("api/phone/calls/<int:cid>/hangup", pv.call_hangup),
+    path("api/phone/recordings/<int:cid>", pv.recording),
+    path("api/phone/sms/threads", pv.sms_threads),
+    path("api/phone/sms/thread", pv.sms_thread),
+    path("api/phone/sms/send", pv.sms_send),
+    path("api/phone/sms/bulk", pv.sms_bulk),
+    path("api/phone/admin", pv.admin_overview),
+    path("api/phone/providers", pv.providers),
+    path("api/phone/providers/<int:pid>", pv.provider),
+    path("api/phone/providers/<int:pid>/<str:action>", pv.provider_action),
+    path("api/phone/numbers/<int:nid>", pv.number),
+    path("api/phone/settings", pv.phone_settings),
+    path("api/phone/dnc", pv.dnc),
+    path("api/phone/report", pv.report),
+    # Dialer
+    path("api/dialer/campaigns", pv.campaigns),
+    path("api/dialer/campaigns/<int:cid>", pv.campaign),
+    path("api/dialer/campaigns/<int:cid>/leads", pv.campaign_leads),
+    path("api/dialer/campaigns/<int:cid>/action", pv.campaign_action),
+    path("api/dialer/campaigns/<int:cid>/queue", pv.campaign_queue),
+    path("api/dialer/queue/<int:qid>", pv.queue_item),
+    path("api/dialer/agent", pv.agent),
+    path("api/dialer/agent/join", pv.agent_join),
+    path("api/dialer/agent/state", pv.agent_state),
+    path("api/dialer/agent/dispose", pv.agent_dispose),
+    path("api/dialer/agent/hangup", pv.agent_hangup),
+    path("api/dialer/agent/preview", pv.agent_preview),
+    path("api/dialer/monitor", pv.monitor),
+    path("api/dialer/monitor/<int:sid>", pv.monitor_force),
+    # Twilio and voip.ms webhooks
+    path("tw/<int:pid>/client", wh.client),
+    path("tw/<int:pid>/inbound", wh.inbound),
+    path("tw/<int:pid>/inbound-done", wh.inbound_done),
+    path("tw/<int:pid>/client-status", wh.client_status),
+    path("tw/<int:pid>/vm-done", wh.vm_done),
+    path("tw/<int:pid>/dialer", wh.dialer_answer),
+    path("tw/<int:pid>/status", wh.status),
+    path("tw/<int:pid>/recording", wh.recording),
+    path("tw/<int:pid>/sms", wh.sms),
+    path("tw/<int:pid>/sms-status", wh.sms_status),
+    path("vms/<int:pid>/sms", pv.vms_sms),
     path("api/mail/meta", mv.meta),
     path("api/mail/accounts", mv.accounts),
     path("api/mail/accounts/<int:aid>", mv.account),

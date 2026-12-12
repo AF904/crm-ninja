@@ -13,6 +13,9 @@ services:
   worker:
     environment:
       PUBLIC_URL: "https://${CRM_DOMAIN}"
+  phone:
+    environment:
+      PUBLIC_URL: "https://${CRM_DOMAIN}"
   caddy:
     # Gets and renews the free HTTPS certificate automatically (Let's Encrypt).
     image: caddy:2-alpine

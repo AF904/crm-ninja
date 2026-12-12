@@ -356,6 +356,8 @@ def unsnooze():
 
 
 def tick(sync_every=120):
+    from .models import MailSettings
+    MailSettings.objects.filter(pk=MailSettings.get().pk).update(worker_seen=timezone.now())
     process_campaigns()
     sent = process_outbox()
     unsnooze()

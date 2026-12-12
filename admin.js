@@ -1,0 +1,304 @@
+/* CRM Ninja Admin: overview, users & access, phone setup (Twilio, voip.ms), audit log with restore,
+   a data browser for every table, and raw settings. Loaded by index.html in the full (server) version. */
+(()=>{
+const C=window.CRM,esc=C.esc,toast=C.toast,api=C.api;
+const $q=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const S={tab:"overview",ov:null,ph:null,tables:null,table:null,tkey:"",tq:"",toff:0,tf:{},audit:null,af:{},dnc:null,search:null,buyP:null,cfg:null,busy:{}};
+const TABS=[["overview","Overview",null],["users","Users & access","users"],["phone","Phone setup","phone"],["audit","Audit log","audit"],["data","Data","*"],["settings","Settings","settings"]];
+const areas=()=>(C.meInfo&&C.meInfo.areas)||[];
+const has=a=>a==="*"?areas().some(x=>["records","email","phone","calls","dialer","users","audit","settings"].includes(x)):!a||areas().includes(a);
+const sub=()=>{const h=location.hash.slice(1).split("/");return TABS.some(t=>t[0]===h[1])?h[1]:"overview"};
+const dt=d=>d?new Date(d).toLocaleString([],{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"}):"";
+const ago=d=>{if(!d)return"never";const s=(Date.now()-new Date(d))/1000;return s<90?"just now":s<5400?Math.round(s/60)+" min ago":s<129600?Math.round(s/3600)+" h ago":Math.round(s/86400)+" days ago"};
+const bytes=n=>n>1e9?(n/1e9).toFixed(1)+" GB":n>1e6?(n/1e6).toFixed(1)+" MB":Math.round(n/1e3)+" KB";
+const AREA_INFO={users:"Users & teams",audit:"Audit log",records:"Raw records",settings:"CRM settings",email:"Email admin",phone:"Phone setup",calls:"All calls & texts",dialer:"Dialer & monitor"};
+
+document.head.insertAdjacentHTML("beforeend",`<style id="adm-css">
+body.v-admin .stats{display:none}
+.adm-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+.adm-tabs a{color:var(--mute);text-decoration:none;font-weight:700;padding:8px 14px;border-radius:10px;min-height:40px;display:flex;align-items:center}
+.adm-tabs a[aria-current=page]{background:var(--panel2);color:var(--ink)}
+.adm-tabs h2{font-size:24px;margin-right:12px}
+.adm-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px}
+.adm-cards .box b{display:block;font:800 30px/1.1 "Red Hat Display",system-ui,sans-serif}.adm-cards .box small{color:var(--mute)}
+.adm-cards .box.warn b{color:var(--yel)}
+.adm-h{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:10px;background:var(--panel2);margin-bottom:8px}
+.adm-h i{font-style:normal;font-size:18px;line-height:1.3}.adm-h.bad{background:#e8452c22}.adm-h.warn{background:#f7e46322}.adm-h.ok{background:#7ee08a1c}
+.adm-h a{margin-left:auto;white-space:nowrap}
+.adm-data{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px}@media(max-width:900px){.adm-data{grid-template-columns:minmax(0,1fr)}}
+.adm-tl{background:var(--panel);border-radius:14px;padding:10px;align-self:start}
+.adm-tl h4{margin:10px 6px 4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+.adm-tl button{display:flex;justify-content:space-between;width:100%;background:transparent;min-height:36px;padding:0 10px;font-weight:600;color:var(--mute);font-size:15px}
+.adm-tl button[aria-current=true]{background:var(--blue);color:#fff}.adm-tl small{font-weight:500;opacity:.8}
+.adm-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.adm-bar input,.adm-bar select{width:auto;min-height:38px;font-size:14px;padding:4px 10px}
+.adm-bar .sp{flex:1}
+table.adm tr.r{cursor:pointer}table.adm tr.r:hover td{background:var(--panel2)}
+table.adm td{font-size:14px;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-pg{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px;color:var(--mute);font-size:14px}
+#adm-ov .modal{width:min(820px,96vw)}
+.adm-form{display:grid;gap:10px}.adm-form label{display:grid;gap:4px;color:var(--mute);font-size:14px}
+.adm-form label.cb{display:flex;align-items:center;gap:8px;color:var(--ink)}.adm-form .help{font-size:12px;color:var(--mute)}
+.adm-form textarea{min-height:90px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.adm-diff td{white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;vertical-align:top}
+.adm-diff td.b{background:#e8452c18}.adm-diff td.a{background:#7ee08a18}
+.adm-json{width:100%;min-height:52vh;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.pcard{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;background:var(--bg)}
+.pcard h4{margin:0;font-size:18px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pcard .err{color:#ff8c78;font-size:14px;margin:6px 0}
+.okc{color:#7ee08a}.warnc{color:var(--yel)}
+.ntab td input,.ntab td select{min-height:34px;font-size:14px;padding:2px 8px}.ntab td input[type=checkbox]{width:18px;height:18px;min-height:18px}
+.kind-pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
+.kind-pick button{display:block;text-align:left;padding:12px 14px;min-height:96px;border:2px solid var(--line);background:var(--bg)}
+.kind-pick button[aria-pressed=true]{border-color:var(--teal)}.kind-pick b{display:block;font-size:17px}.kind-pick small{color:var(--mute);font-weight:500}
+.permc{display:flex;flex-wrap:wrap;gap:4px 10px}.permc label{display:flex;gap:5px;align-items:center;font-size:13px;color:var(--ink)}.permc input{width:16px;height:16px;min-height:16px}
+</style>`);
+document.body.insertAdjacentHTML("beforeend",`<div class="ov" id="adm-ov" aria-hidden="true"><div class="shade" data-admclose></div><div class="modal" role="dialog" aria-modal="true" aria-labelledby="admTitle"><div class="dhead"><h2 id="admTitle"></h2><button class="ghost" data-admclose>Close</button></div><div id="admBody"></div></div></div>`);
+const ov=$q("#adm-ov");
+function openM(title,html){$q("#admTitle").textContent=title;$q("#admBody").innerHTML=html;ov.classList.add("open");ov.setAttribute("aria-hidden","false");setTimeout(()=>{const f=$q("#admBody input:not([type=hidden]),#admBody textarea,#admBody select");if(f)f.focus()},30)}
+function closeM(){ov.classList.remove("open");ov.setAttribute("aria-hidden","true")}
+ov.addEventListener("click",e=>{if(e.target.closest("[data-admclose]"))closeM()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&ov.classList.contains("open"))closeM()});
+
+let root=null;
+function mount(M){
+ document.body.classList.add("v-admin");
+ S.tab=sub();
+ const tabs=TABS.filter(t=>has(t[2]));
+ if(!tabs.some(t=>t[0]===S.tab))S.tab="overview";
+ if(!areas().length){M.innerHTML=`<div class="welcome"><h2>Admin</h2><p>You don't have access to any part of Admin. An Owner or Admin can give you access on the Users page.</p></div>`;return}
+ M.innerHTML=`<div id="adm-root"><div class="adm-tabs"><h2>Admin</h2>${tabs.map(([k,n])=>`<a href="#admin/${k}" ${S.tab===k?'aria-current="page"':""}>${n}</a>`).join("")}<span style="flex:1"></span><a href="#dialer" class="ebtn">Dialer</a><a href="#phone" class="ebtn">Phone</a></div><div id="adm-p"></div></div>`;
+ root=$q("#adm-root");bind(root);
+ const P=$q("#adm-p");
+ if(S.tab==="users")return C.renderUsers(P);
+ ({overview:rOverview,phone:rPhone,audit:rAudit,data:rData,settings:rSettings}[S.tab]||rOverview)(P);
+}
+function rerender(){if(C.view==="admin")C.render()}
+
+/* ---------- overview ---------- */
+function rOverview(P){
+ if(!S.ov){P.innerHTML=`<p class="mute">Loading…</p>`;load("ov",async()=>{S.ov=await api("GET","/api/admin/overview")});return}
+ if(S.ov.error){P.innerHTML=`<p class="mute">${esc(S.ov.error)}</p>`;return}
+ const o=S.ov;
+ const icon={ok:"✅",warn:"⚠️",bad:"⛔",info:"ℹ️"};
+ P.innerHTML=`<div class="adm-cards">${o.cards.map(c=>`<div class="box ${c.warn&&c.v?"warn":""}"><b>${(+c.v).toLocaleString()}</b><small>${esc(c.n)}</small></div>`).join("")}${o.dbSize?`<div class="box"><b>${bytes(o.dbSize)}</b><small>Database size</small></div>`:""}</div>
+ <div class="set"><section class="box"><h3>System health</h3>${o.health.length?o.health.map(h=>`<div class="adm-h ${h.level}"><i>${icon[h.level]||"•"}</i><span>${esc(h.text)}</span>${h.go?`<a class="ebtn" href="#${esc(h.go)}">Open</a>`:""}</div>`).join(""):`<p class="mute">All good.</p>`}<button class="ghost sm" data-ovr>Refresh</button></section>
+ <section class="box"><h3>Your access</h3><p class="mute">${C.isAdmin?"As an "+(C.meInfo.role==="owner"?"Owner":"Admin")+" you can open every part of Admin.":"You can open these parts of Admin. An Owner or Admin can change this on the Users page."}</p><div class="permc">${areas().map(a=>`<span class="pill">${esc(AREA_INFO[a]||a)}</span>`).join("")}</div>
+ ${C.meInfo.role==="owner"?`<p class="mute" style="margin-top:14px;font-size:14px">The old database screen is still there for rare jobs: <a href="/admin/" target="_blank" rel="noopener" style="color:var(--teal)">advanced database admin</a>.</p>`:""}</section></div>`;
+}
+
+/* ---------- phone setup ---------- */
+const KIND_INFO={twilio:["Twilio","Calls in the browser, the predictive dialer, texts, recordings, voicemail. Buy numbers here."],voipms:["voip.ms","Texts in and out, call history, and calling from your own SIP or desk phone. (voip.ms can't run the dialer.)"],practice:["Practice mode","Pretend calls and texts to train agents and try dialer settings. Nothing is really dialed."]};
+function rPhone(P){
+ if(!S.ph){P.innerHTML=`<p class="mute">Loading…</p>`;load("ph",async()=>{S.ph=await api("GET","/api/phone/admin")});return}
+ if(S.ph.error){P.innerHTML=`<p class="mute">${esc(S.ph.error)}</p>`;return}
+ const d=S.ph,st=d.settings,userOpts=(sel,blank)=>(blank?`<option value="">${blank}</option>`:"")+d.users.map(u=>`<option value="${esc(u.id)}" ${String(sel)===u.id?"selected":""}>${esc(u.name)}</option>`).join("");
+ P.innerHTML=`<section class="box"><div class="btns" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Phone providers</h3><button class="pri" data-padd>+ Add a provider</button></div>
+ <p class="mute">Connect Twilio for browser calling and the predictive dialer. voip.ms works for texts and call history. Webhooks are set up for you.</p>
+ ${d.providers.map(p=>`<div class="pcard"><h4>${esc(p.name)} <span class="pill">${esc(p.kindLabel)}</span>${p.isDefault?`<span class="pill" style="border-color:var(--teal);color:var(--teal)">Default</span>`:""}${p.enabled?"":`<span class="pill">Turned off</span>`}</h4>
+  <p class="mute" style="font-size:14px;margin:6px 0">${p.kind==="twilio"?`Account ${esc(p.account)} · Browser calling: ${p.browserReady?`<span class="okc">ready</span>`:`<span class="warnc">not set up</span>`} · Calls per second: ${p.cps}`:p.kind==="voipms"?`API user ${esc(p.account)}`:"No real calls."} · ${p.numbers} number${p.numbers===1?"":"s"}${p.lastCheck?" · checked "+ago(p.lastCheck):""}</p>
+  ${p.lastError?`<p class="err">⚠ ${esc(p.lastError)}</p>`:""}
+  ${p.kind==="voipms"?`<details style="font-size:14px;margin:6px 0"><summary>Incoming texts link (paste into voip.ms)</summary><p class="mute">In voip.ms go to DID Numbers > Manage DIDs > Edit, tick <b>SMS URL Callback</b> and paste this link. (We also check voip.ms every 2 minutes as a backup.)</p><input readonly value="${esc(p.smsHook)}" onclick="this.select()"></details>`:""}
+  <div class="btns"><button class="ghost sm" data-pact="test" data-pid="${p.id}">Test connection</button>${p.kind==="twilio"?`<button class="ghost sm" data-pact="setup" data-pid="${p.id}">${p.browserReady?"Redo":"Set up"} browser calling</button>`:""}<button class="ghost sm" data-pact="sync" data-pid="${p.id}">Get my numbers</button>${p.kind!=="voipms"?`<button class="ghost sm" data-pbuy="${p.id}">Buy a number</button>`:""}<button class="ghost sm" data-pedit="${p.id}">Edit</button>${p.isDefault?"":`<button class="ghost sm" data-pdef="${p.id}">Make default</button>`}<button class="danger sm" data-pdel="${p.id}">Remove</button></div></div>`).join("")||`<p class="empty">No providers yet. Add Twilio to start calling, or Practice mode to try the dialer for free.</p>`}</section>
+ <section class="box" style="margin-top:16px"><h3>Phone numbers</h3><p class="mute">Owner: that person's caller ID. Ring: who rings for incoming calls (empty: everyone signed in). Dialer: may be used as dialer caller ID.</p>
+ ${d.numbers.length?`<div class="scroll"><table class="stack ntab"><thead><tr><th>Number</th><th>Label</th><th>Owner</th><th>Calls</th><th>Texts</th><th>Dialer</th><th>Incoming</th><th>Ring</th><th>If no answer</th><th></th></tr></thead><tbody>
+ ${d.numbers.map(n=>`<tr data-num="${n.id}"><td data-l="Number"><b>${esc(n.pretty)}</b><br><small class="mute">${esc(n.region||"")} · ${esc(n.providerName)}</small></td>
+ <td data-l="Label"><input data-nf="label" value="${esc(n.label)}" style="width:130px"></td>
+ <td data-l="Owner"><select data-nf="owner">${userOpts(n.owner,"Shared")}</select></td>
+ <td data-l="Calls"><input type="checkbox" data-nf="voice" ${n.voice?"checked":""} aria-label="Calls"></td><td data-l="Texts"><input type="checkbox" data-nf="sms" ${n.sms?"checked":""} aria-label="Texts"></td><td data-l="Dialer"><input type="checkbox" data-nf="dialer" ${n.dialer?"checked":""} aria-label="Dialer caller ID"></td>
+ <td data-l="Incoming">${n.routed?`<span class="okc">To CRM</span>`:`<button class="ghost sm" data-nroute="${n.id}">Send to CRM</button>`}</td>
+ <td data-l="Ring"><details><summary>${n.ringUsers.length?n.ringUsers.length+" people":"Everyone"}</summary><div class="permc" style="padding:6px 0;min-width:180px">${d.users.map(u=>`<label><input type="checkbox" data-nring value="${esc(u.id)}" ${n.ringUsers.includes(u.id)?"checked":""}>${esc(u.name)}</label>`).join("")}</div></details></td>
+ <td data-l="If no answer"><select data-nf="voicemail"><option value="1" ${n.voicemail?"selected":""}>Voicemail</option><option value="0" ${!n.voicemail?"selected":""}>Hang up</option></select><input data-nf="forwardTo" value="${esc(n.forwardTo)}" placeholder="or forward to…" style="width:130px;margin-top:4px"></td>
+ <td><button class="pri sm" data-nsave="${n.id}">Save</button> <button class="ghost sm" data-ndel="${n.id}" title="Remove from CRM (doesn't release it at the provider)">✕</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="empty">No numbers yet. Click "Get my numbers" on a provider.</p>`}</section>
+ <div class="set" style="margin-top:16px"><section class="box"><h3>Calling settings</h3><form class="adm-form" id="phSet">
+  <label class="cb"><input type="checkbox" name="record_calls" ${st.record_calls?"checked":""}> Record calls</label>
+  <label>Recording notice (played to incoming callers)<input name="recording_notice" value="${esc(st.recording_notice)}"></label>
+  <label>Voicemail greeting<textarea name="voicemail_greeting" style="min-height:60px;font-family:inherit">${esc(st.voicemail_greeting)}</textarea></label>
+  <label>Ring for how many seconds before voicemail<input type="number" name="ring_secs" min="5" max="90" value="${st.ring_secs}"></label>
+  <label>Default country (for numbers typed without +)<input name="default_country" value="${esc(st.default_country)}" maxlength="2" style="width:80px"></label>
+  <label class="cb"><input type="checkbox" name="calling_hours" ${st.calling_hours?"checked":""}> Suggested calling hours in the lead's time zone (dialer default)</label>
+  <div class="btns"><label>From<input type="time" name="hours_start" value="${esc(st.hours_start)}"></label><label>To<input type="time" name="hours_end" value="${esc(st.hours_end)}"></label></div>
+  <p class="help mute" style="margin:0">US rules allow calls from 8 AM to 9 PM in the person's own time zone. These are suggestions you can change.</p>
+  <label class="cb"><input type="checkbox" name="dnc_check" ${st.dnc_check?"checked":""}> Never call or text numbers on the Do Not Call list</label>
+  <label>Opt-out line on the first bulk text<input name="sms_opt_out_text" value="${esc(st.sms_opt_out_text)}"></label>
+  <label>Bulk texts per minute<input type="number" name="sms_per_minute" min="1" max="600" value="${st.sms_per_minute}"></label>
+  <div><button class="pri">Save calling settings</button> <span class="mute" style="font-size:13px">Phone worker: ${st.workerSeen?(Date.now()-new Date(st.workerSeen)<120000?`<span class="okc">running</span>`:`<span class="warnc">last seen ${ago(st.workerSeen)}</span>`):`<span class="warnc">not started</span>`}</span></div></form></section>
+ <section class="box"><h3>Do Not Call list <small class="mute" style="font-size:15px">${d.dncCount.toLocaleString()} numbers</small></h3>
+  <form class="btns" id="dncAdd"><input name="number" placeholder="Phone number" style="flex:1 1 160px;width:auto" required><input name="reason" placeholder="Reason (optional)" style="flex:1 1 160px;width:auto"><button class="ghost">Add</button></form>
+  <details style="margin-top:10px"><summary>Import a list (CSV or one number per line)</summary><form id="dncImp" class="adm-form" style="margin-top:8px"><textarea name="csv" placeholder="+15551234567&#10;(555) 222-3333"></textarea><input type="file" accept=".csv,.txt" data-dncfile><button class="ghost">Import</button></form></details>
+  <div class="adm-bar" style="margin-top:12px"><input type="search" id="dncQ" placeholder="Search numbers" value="${esc(S.dncQ||"")}"><button class="ghost sm" data-dncload>Show list</button></div>
+  <div id="dncList">${S.dnc?dncTable():""}</div></section></div>`;
+}
+function dncTable(){const r=S.dnc.rows;return r.length?`<div class="scroll" style="max-height:340px;overflow:auto"><table class="adm"><thead><tr><th>Number</th><th>Reason</th><th>From</th><th>Added</th><th></th></tr></thead><tbody>${r.map(x=>`<tr><td>${esc(x.pretty)}</td><td>${esc(x.reason)}</td><td>${esc(x.source)}${x.by?" · "+esc(x.by):""}</td><td>${dt(x.at)}</td><td><button class="ghost sm" data-dncdel="${x.id}" aria-label="Remove">✕</button></td></tr>`).join("")}</tbody></table></div>${S.dnc.total>r.length?`<p class="mute" style="font-size:13px">Showing ${r.length} of ${S.dnc.total}. Search to narrow.</p>`:""}`:`<p class="empty">No numbers found.</p>`}
+function providerForm(p){
+ const kind=p?p.kind:(S.newKind||"twilio");
+ const pick=p?"":`<div class="kind-pick">${Object.entries(KIND_INFO).map(([k,[n,t]])=>`<button type="button" data-kind="${k}" aria-pressed="${kind===k}"><b>${n}</b><small>${t}</small></button>`).join("")}</div>`;
+ const f=kind==="twilio"?`<label>Account SID<input name="account" value="${esc(p?p.account:"")}" placeholder="AC…" required autocomplete="off"></label><label>Auth Token<input name="secret" type="password" placeholder="${p&&p.hasSecret?"Saved. Type to replace.":""}" ${p?"":"required"} autocomplete="new-password"></label><p class="help">Both are on the front page of your Twilio Console. We create the API key and the browser-calling app for you, and send your numbers' calls and texts to the CRM.</p>`
+ :kind==="voipms"?`<label>API username (your voip.ms login email)<input name="account" value="${esc(p?p.account:"")}" required autocomplete="off"></label><label>API password<input name="secret" type="password" placeholder="${p&&p.hasSecret?"Saved. Type to replace.":""}" ${p?"":"required"} autocomplete="new-password"></label><p class="help">In voip.ms: Main Menu > SOAP and REST/JSON API. Set an API password, turn the API on, and add this server's IP address (ask your admin, or use the Lightsail static IP).</p>`
+ :`<p class="mute">Practice mode adds three pretend numbers. Calls ring, get answered by pretend people or machines, and you can run the dialer end to end.</p>`;
+ return `<form class="adm-form" id="provForm" data-pid="${p?p.id:""}" data-pkind="${kind}">${pick}<label>Name<input name="name" value="${esc(p?p.name:(KIND_INFO[kind]||[""])[0])}"></label>${f}
+ ${p?`<label>Calls started per second (dialer)<input type="number" name="cps" step="0.5" min="0.2" max="50" value="${p.cps}"></label><label class="cb"><input type="checkbox" name="enabled" ${p.enabled?"checked":""}> Turned on</label>`:`<label class="cb"><input type="checkbox" name="route" checked> Send incoming calls and texts on my numbers to the CRM</label>`}
+ <div class="btns"><button class="pri">${p?"Save":"Connect"}</button><button type="button" class="ghost" data-admclose>Cancel</button></div><p class="mute" id="provMsg"></p></form>`;
+}
+
+/* ---------- audit ---------- */
+function rAudit(P){
+ if(!S.audit){P.innerHTML=`<p class="mute">Loading…</p>`;loadAudit();return}
+ if(S.audit.error){P.innerHTML=`<p class="mute">${esc(S.audit.error)}</p>`;return}
+ const a=S.audit,f=S.af;
+ P.innerHTML=`<section class="box"><form class="adm-bar" id="audF"><input type="search" name="q" placeholder="Search names, values, ids" value="${esc(f.q||"")}" style="flex:1 1 200px">
+ <select name="user"><option value="">Anyone</option>${a.users.map(u=>`<option value="${u.id}" ${String(f.user)===String(u.id)?"selected":""}>${esc(u.name)}</option>`).join("")}</select>
+ <select name="collection"><option value="">Anything</option>${a.collections.map(c=>`<option ${f.collection===c?"selected":""}>${esc(c)}</option>`).join("")}</select>
+ <select name="action"><option value="">Any change</option>${["create","update","delete","restore"].map(x=>`<option ${f.action===x?"selected":""}>${x}</option>`).join("")}</select>
+ <label class="mute" style="font-size:13px">From <input type="date" name="since" value="${esc(f.since||"")}"></label><label class="mute" style="font-size:13px">To <input type="date" name="until" value="${esc(f.until||"")}"></label><button class="ghost sm">Filter</button></form>
+ <div class="scroll"><table class="adm"><thead><tr><th>When</th><th>Who</th><th>Change</th><th>What</th><th>Name</th><th>Fields</th></tr></thead><tbody>
+ ${a.rows.map(r=>`<tr class="r" data-aud="${r.id}"><td>${dt(r.at)}</td><td>${esc(r.user||"System")}</td><td>${esc(r.action)}</td><td>${esc(r.collection)}</td><td>${esc(r.name||r.rid)}</td><td class="mute">${esc(r.fields.join(", "))}</td></tr>`).join("")||`<tr><td colspan="6" class="empty">No changes match.</td></tr>`}</tbody></table></div>${pager(a,"aud")}</section>`;
+}
+async function loadAudit(off){const f={...S.af,offset:off||0};const qs=new URLSearchParams(Object.entries(f).filter(([,v])=>v!==""&&v!=null)).toString();
+ try{S.audit=await api("GET","/api/admin/audit/list?"+qs)}catch(e){S.audit={error:e.message}}rerender()}
+const pager=(d,k)=>d.total>d.page?`<div class="adm-pg">${d.offset+1}–${Math.min(d.offset+d.page,d.total)} of ${d.total.toLocaleString()} <button class="ghost sm" data-pg="${k}" data-off="${Math.max(0,d.offset-d.page)}" ${d.offset?"":"disabled"}>‹ Newer</button><button class="ghost sm" data-pg="${k}" data-off="${d.offset+d.page}" ${d.offset+d.page<d.total?"":"disabled"}>Older ›</button></div>`:`<div class="adm-pg">${d.total.toLocaleString()} total</div>`;
+const show=v=>v===undefined?"":typeof v==="string"?v:JSON.stringify(v,null,1);
+async function openAudit(id){
+ openM("Change","<p class='mute'>Loading…</p>");
+ let r;try{r=await api("GET","/api/admin/audit/"+id)}catch(e){$q("#admBody").innerHTML=esc(e.message);return}
+ $q("#admTitle").textContent=`${r.action} · ${r.collection} · ${dt(r.at)}`;
+ const keys=r.changed.length?r.changed:[...new Set([...Object.keys(r.before||{}),...Object.keys(r.after||{})])];
+ $q("#admBody").innerHTML=`<p class="mute">By <b>${esc(r.user||"System")}</b> · id ${esc(r.rid)}</p>
+ ${r.before&&r.after&&typeof r.before==="object"?`<div class="scroll"><table class="adm-diff"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>${keys.map(k=>`<tr><td><b>${esc(k)}</b></td><td class="b">${esc(show((r.before||{})[k]))}</td><td class="a">${esc(show((r.after||{})[k]))}</td></tr>`).join("")}</tbody></table></div>`
+ :`<pre class="adm-json" style="white-space:pre-wrap;min-height:0;max-height:50vh;overflow:auto;background:var(--panel);padding:10px;border-radius:10px">${esc(JSON.stringify(r.after??r.before,null,2))}</pre>`}
+ <div class="btns" style="margin-top:12px">${r.restorable?`<button class="pri" data-admrestore="${r.id}">Restore the "before" version</button>`:""}${["leads","tasks","activities","views"].includes(r.collection)&&has("records")?`<button class="ghost" data-raw="${esc(r.collection)}|${esc(r.rid)}">Open record</button>`:""}${r.collection==="leads"?`<a class="ebtn" href="${C.leadHref(r.rid)}" data-admclose>Open lead</a>`:""}</div>`;
+}
+
+/* ---------- data browser ---------- */
+function rData(P){
+ if(!S.tables){P.innerHTML=`<p class="mute">Loading…</p>`;load("tables",async()=>{S.tables=await api("GET","/api/admin/tables")});return}
+ if(S.tables.error){P.innerHTML=esc(S.tables.error);return}
+ if(!S.tkey&&S.tables.length){S.tkey=S.tables[0].key;loadTable()}
+ const groups=[...new Set(S.tables.map(t=>t.group))];
+ const t=S.table;
+ P.innerHTML=`<div class="adm-data"><nav class="adm-tl" aria-label="Tables">${groups.map(g=>`<h4>${esc(g)}</h4>${S.tables.filter(x=>x.group===g).map(x=>`<button data-tbl="${x.key}" aria-current="${S.tkey===x.key}"><span>${esc(x.label)}</span><small>${x.count.toLocaleString()}</small></button>`).join("")}`).join("")}</nav>
+ <section class="box">${!t?`<p class="mute">Loading…</p>`:t.error?esc(t.error):`<div class="adm-bar"><h3 style="margin:0">${esc(t.label)}</h3><span class="sp"></span>
+ <input type="search" id="tblQ" placeholder="Search" value="${esc(S.tq)}">${t.filters.map(f=>`<select data-tfil="${esc(f.k)}"><option value="">${esc(f.n)}: any</option>${f.choices.map(([v,n])=>`<option value="${esc(v)}" ${S.tf[f.k]===v?"selected":""}>${esc(n)}</option>`).join("")}</select>`).join("")}<button class="ghost sm" data-tcsv>Export CSV</button></div>
+ <div class="scroll"><table class="adm"><thead><tr><th>#</th>${t.cols.map(c=>`<th>${esc(c.n)}</th>`).join("")}</tr></thead><tbody>${t.rows.map(r=>`<tr class="r" data-row="${r.id}"><td class="mute">${r.id}</td>${t.cols.map(c=>`<td>${cell(r.cells[c.k])}</td>`).join("")}</tr>`).join("")||`<tr><td colspan="${t.cols.length+1}" class="empty">Nothing here.</td></tr>`}</tbody></table></div>${pager(t,"tbl")}`}</section></div>`;
+}
+const cell=v=>v===null||v===undefined?"":typeof v==="boolean"?(v?"✓":"–"):typeof v==="object"&&v.label!==undefined?esc(v.label):typeof v==="object"?esc(JSON.stringify(v).slice(0,80)):/^\d{4}-\d\d-\d\dT/.test(String(v))?dt(v):esc(String(v).slice(0,120));
+async function loadTable(off){
+ const p=new URLSearchParams({offset:off||0});if(S.tq)p.set("q",S.tq);Object.entries(S.tf).forEach(([k,v])=>{if(v)p.set("f."+k,v)});
+ try{S.table=await api("GET",`/api/admin/tables/${S.tkey}?`+p)}catch(e){S.table={error:e.message}}rerender()}
+async function openRow(id){
+ if(S.tkey==="records"){const r=S.table.rows.find(x=>x.id===+id);const m=String(r&&r.label||"").match(/^(\w+)\/(\S+)/);if(m)return openRaw(m[1],m[2])}
+ openM("Loading…","<p class='mute'>Loading…</p>");
+ let r;try{r=await api("GET",`/api/admin/tables/${S.tkey}/${id}`)}catch(e){$q("#admBody").innerHTML=esc(e.message);return}
+ $q("#admTitle").textContent=r.label||("#"+r.id);
+ const inp=f=>{const v=r.values[f.k],dis=f.edit?"":" disabled";
+  if(f.kind==="bool")return `<label class="cb"><input type="checkbox" data-fk="${f.k}" ${v?"checked":""}${dis}> ${esc(f.n)}</label>`;
+  if(f.choices)return `<label>${esc(f.n)}<select data-fk="${f.k}"${dis}>${f.choices.map(([a,b])=>`<option value="${esc(a)}" ${String(v)===a?"selected":""}>${esc(b)}</option>`).join("")}</select></label>`;
+  if(f.kind==="json")return `<label>${esc(f.n)}<textarea data-fk="${f.k}" data-json${dis}>${esc(JSON.stringify(v,null,2))}</textarea></label>`;
+  if(f.kind==="fk")return `<label>${esc(f.n)}<input value="${esc(v?v.label+" (#"+v.id+")":"")}" disabled></label>`;
+  if(f.kind==="datetime")return `<label>${esc(f.n)}<input type="datetime-local" data-fk="${f.k}" value="${v?esc(new Date(new Date(v)-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,16)):""}"${dis}></label>`;
+  if(f.kind==="text")return `<label>${esc(f.n)}<textarea data-fk="${f.k}" style="font-family:inherit"${dis}>${esc(v??"")}</textarea></label>`;
+  return `<label>${esc(f.n)}<input ${f.kind==="number"?'type="number" step="any"':""} data-fk="${f.k}" value="${esc(v??"")}"${dis}></label>`};
+ const any=r.fields.some(f=>f.edit);
+ $q("#admBody").innerHTML=`<form class="adm-form" id="rowForm" data-id="${r.id}">${r.fields.map(f=>inp(f)+(f.help&&f.edit?`<span class="help">${esc(f.help)}</span>`:"")).join("")}
+ <div class="btns">${any?`<button class="pri">Save</button>`:`<span class="mute">Read only here.</span>`}${r.canDelete?`<button type="button" class="danger" data-rowdel="${r.id}">Delete</button>`:""}</div></form>`;
+}
+async function openRaw(col,rid){
+ openM(`${col} / ${rid}`,"<p class='mute'>Loading…</p>");
+ let r;try{r=await api("GET",`/api/admin/records/${encodeURIComponent(col)}/${encodeURIComponent(rid)}`)}catch(e){$q("#admBody").innerHTML=esc(e.message);return}
+ $q("#admBody").innerHTML=`<p class="mute">Created ${dt(r.created_at)}${r.created_by?" by "+esc(r.created_by):""} · Changed ${dt(r.updated_at)}</p>
+ <form id="rawForm" data-rcol="${esc(col)}" data-rid="${esc(rid)}"><textarea class="adm-json" spellcheck="false">${esc(JSON.stringify(r.data,null,2))}</textarea>
+ <div class="btns" style="margin-top:8px"><button class="pri">Save record</button><button type="button" class="danger" data-rawdel>Delete record</button>${col==="leads"?`<a class="ebtn" href="${C.leadHref(rid)}" data-admclose>Open lead</a>`:""}</div></form>
+ ${r.history.length?`<h3 style="margin-top:16px">History</h3><table class="adm">${r.history.map(h=>`<tr class="r" data-aud="${h.id}"><td>${dt(h.at)}</td><td>${esc(h.user||"System")}</td><td>${esc(h.action)}</td></tr>`).join("")}</table>`:""}`;
+}
+
+/* ---------- settings ---------- */
+function rSettings(P){
+ if(!S.cfg){P.innerHTML=`<p class="mute">Loading…</p>`;load("cfg",async()=>{S.cfg=await api("GET","/api/config/main")});return}
+ P.innerHTML=`<div class="set"><section class="box"><h3>Pipeline, fields and access</h3><p class="mute">Stages, custom fields, who can see and edit each field: use the Settings page.</p><a class="ebtn" href="#settings">Open Settings</a>
+ <h3 style="margin-top:18px">Email</h3><p class="mute">Company name, mailing address and footer for bulk email, mailboxes and campaigns.</p><a class="ebtn" href="#email/accounts">Email accounts & settings</a>
+ <h3 style="margin-top:18px">Phone & dialer</h3><p class="mute">Providers, numbers, calling hours and the Do Not Call list.</p><a class="ebtn" href="#admin/phone">Phone setup</a> <a class="ebtn" href="#dialer/campaigns">Dialer campaigns</a></section>
+ <section class="box"><h3>Raw settings (advanced)</h3><p class="mute">Everything the Settings page saves, as JSON. Mistakes here can hide fields or stages; every save is in the audit log and can be restored.</p>
+ <form id="cfgForm"><textarea class="adm-json" spellcheck="false" style="min-height:40vh">${esc(JSON.stringify(S.cfg.data||{},null,2))}</textarea><div class="btns" style="margin-top:8px"><button class="pri">Save raw settings</button></div></form></section></div>`;
+}
+
+/* ---------- shared ---------- */
+async function load(k,fn){if(S.busy[k])return;S.busy[k]=1;try{await fn()}catch(e){({ov:()=>S.ov={error:e.message},ph:()=>S.ph={error:e.message},tables:()=>S.tables={error:e.message},cfg:()=>S.cfg={data:{},error:e.message}}[k]||(()=>{}))()}S.busy[k]=0;rerender()}
+const reloadPh=async()=>{try{S.ph=await api("GET","/api/phone/admin")}catch(e){}rerender();if(window.PhoneUI&&PhoneUI.refresh)PhoneUI.refresh()};
+
+function bind(r){
+ if(r._b)return;r._b=1;
+ r.addEventListener("click",async e=>{const t=e.target;
+  if(t.closest("[data-ovr]")){S.ov=null;rerender();return}
+  const tb=t.closest("[data-tbl]");if(tb){S.tkey=tb.dataset.tbl;S.tq="";S.tf={};S.table=null;loadTable();rerender();return}
+  const rw=t.closest("tr[data-row]");if(rw){openRow(rw.dataset.row);return}
+  const au=t.closest("tr[data-aud]");if(au){openAudit(au.dataset.aud);return}
+  const pg=t.closest("[data-pg]");if(pg){const o=+pg.dataset.off;if(pg.dataset.pg==="aud")loadAudit(o);else loadTable(o);return}
+  if(t.closest("[data-tcsv]")){exportCsv();return}
+  if(t.closest("[data-padd]")){S.newKind="twilio";openM("Add a phone provider",providerForm(null));return}
+  const pe=t.closest("[data-pedit]");if(pe){openM("Edit provider",providerForm(S.ph.providers.find(p=>p.id===+pe.dataset.pedit)));return}
+  const pa=t.closest("[data-pact]");if(pa){pa.disabled=true;const old=pa.textContent;pa.textContent="Working…";
+   try{const x=await api("POST",`/api/phone/providers/${pa.dataset.pid}/${pa.dataset.pact}`,{route:true});toast(x.message||"Done")}catch(err){toast(err.message)}pa.disabled=false;pa.textContent=old;reloadPh();return}
+  const pd=t.closest("[data-pdef]");if(pd){try{await api("PATCH","/api/phone/providers/"+pd.dataset.pdef,{isDefault:true});toast("Default provider changed")}catch(err){toast(err.message)}reloadPh();return}
+  const pdel=t.closest("[data-pdel]");if(pdel){const p=S.ph.providers.find(x=>x.id===+pdel.dataset.pdel);if(!confirm(`Remove ${p.name}? Its numbers are removed from the CRM too (nothing changes at ${p.kindLabel}).`))return;try{await api("DELETE","/api/phone/providers/"+p.id);toast("Removed")}catch(err){toast(err.message)}reloadPh();return}
+  const pb=t.closest("[data-pbuy]");if(pb){S.buyP=+pb.dataset.pbuy;S.search=null;openM("Buy a phone number",buyHtml());return}
+  const nr=t.closest("[data-nroute]");if(nr){try{await api("PATCH","/api/phone/numbers/"+nr.dataset.nroute,{route:true});toast("Calls and texts now come to the CRM")}catch(err){toast(err.message)}reloadPh();return}
+  const ns=t.closest("[data-nsave]");if(ns){const tr=ns.closest("tr");const v=k=>tr.querySelector(`[data-nf="${k}"]`);
+   const body={label:v("label").value,owner:v("owner").value,voice:v("voice").checked,sms:v("sms").checked,dialer:v("dialer").checked,voicemail:v("voicemail").value==="1",forwardTo:v("forwardTo").value,ringUsers:$$("[data-nring]:checked",tr).map(x=>x.value)};
+   try{await api("PATCH","/api/phone/numbers/"+ns.dataset.nsave,body);toast("Number saved")}catch(err){toast(err.message)}reloadPh();return}
+  const nd=t.closest("[data-ndel]");if(nd){if(!confirm("Remove this number from the CRM? It stays in your provider account."))return;try{await api("DELETE","/api/phone/numbers/"+nd.dataset.ndel);toast("Removed")}catch(err){toast(err.message)}reloadPh();return}
+  if(t.closest("[data-dncload]")){loadDnc();return}
+  const dd=t.closest("[data-dncdel]");if(dd){if(!confirm("Take this number off the Do Not Call list?"))return;try{await api("DELETE","/api/phone/dnc",{ids:[+dd.dataset.dncdel]});toast("Removed")}catch(err){toast(err.message)}loadDnc();return}
+ });
+ r.addEventListener("change",e=>{const t=e.target;
+  if(t.id==="tblQ"){S.tq=t.value.trim();loadTable();return}
+  if(t.dataset.tfil){S.tf[t.dataset.tfil]=t.value;loadTable();return}
+  if(t.dataset.dncfile!==undefined&&t.files[0]){t.files[0].text().then(x=>{$q("#dncImp textarea").value=x})}
+ });
+ r.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="dncQ"){e.preventDefault();loadDnc()}});
+ r.addEventListener("submit",async e=>{const f=e.target;
+  if(f.id==="audF"){e.preventDefault();S.af=Object.fromEntries(new FormData(f));loadAudit();return}
+  if(f.id==="phSet"){e.preventDefault();const fd=new FormData(f),body={};
+   ["recording_notice","voicemail_greeting","default_country","hours_start","hours_end","sms_opt_out_text"].forEach(k=>body[k]=fd.get(k));["ring_secs","sms_per_minute"].forEach(k=>body[k]=+fd.get(k));
+   ["record_calls","calling_hours","dnc_check"].forEach(k=>body[k]=!!fd.get(k));body.default_country=String(body.default_country||"US").toUpperCase();
+   try{await api("PATCH","/api/phone/settings",body);toast("Calling settings saved")}catch(err){toast(err.message)}reloadPh();return}
+  if(f.id==="dncAdd"){e.preventDefault();const fd=Object.fromEntries(new FormData(f));try{await api("POST","/api/phone/dnc",fd);toast("Added to Do Not Call");f.reset()}catch(err){toast(err.message)}reloadPh();if(S.dnc)loadDnc();return}
+  if(f.id==="dncImp"){e.preventDefault();try{const x=await api("POST","/api/phone/dnc",{csv:f.querySelector("textarea").value});toast(`Added ${x.added} number${x.added===1?"":"s"}`);f.reset()}catch(err){toast(err.message)}reloadPh();return}
+  if(f.id==="cfgForm"){e.preventDefault();let data;try{data=JSON.parse(f.querySelector("textarea").value)}catch(err){toast("That isn't valid JSON: "+err.message);return}
+   if(!confirm("Save these raw settings for everyone?"))return;try{await api("PUT","/api/config/main",{data});toast("Settings saved");S.cfg=null}catch(err){toast(err.message)}rerender();return}
+ });
+}
+async function loadDnc(){const q=($q("#dncQ")||{}).value||"";S.dncQ=q;try{S.dnc=await api("GET","/api/phone/dnc?q="+encodeURIComponent(q))}catch(e){S.dnc={rows:[],total:0}}const el=$q("#dncList");if(el)el.innerHTML=dncTable()}
+function buyHtml(){const s=S.search;return `<form class="adm-bar" id="buyF"><input name="area" placeholder="Area code, e.g. 415" inputmode="numeric" maxlength="3" style="width:150px"><input name="contains" placeholder="Contains digits (optional)" style="width:200px"><select name="country"><option>US</option><option>CA</option></select><button class="pri">Search</button></form>
+ <div id="buyR">${!s?`<p class="mute">Numbers usually cost about $1.15 a month at Twilio, plus calls and texts.</p>`:s.length?`<table class="adm"><tbody>${s.map(n=>`<tr><td><b>${esc(n.number)}</b></td><td>${esc([n.locality,n.region].filter(Boolean).join(", "))}</td><td style="text-align:right"><button class="pri sm" data-buy="${esc(n.number)}">Buy</button></td></tr>`).join("")}</tbody></table>`:`<p class="empty">No numbers found. Try another area code.</p>`}</div>`}
+ov.addEventListener("click",async e=>{const t=e.target;
+ const k=t.closest("button[data-kind]");if(k){S.newKind=k.dataset.kind;$q("#admBody").innerHTML=providerForm(null);return}
+ const b=t.closest("[data-buy]");if(b){if(!confirm(`Buy ${b.dataset.buy}? Your provider will charge you for it every month.`))return;b.disabled=true;b.textContent="Buying…";
+  try{await api("POST",`/api/phone/providers/${S.buyP}/buy`,{number:b.dataset.buy});toast(`Bought ${b.dataset.buy}`);closeM();reloadPh()}catch(err){toast(err.message);b.disabled=false;b.textContent="Buy"}return}
+ if(t.closest("[data-admrestore]")){if(!confirm("Put this back the way it was before this change? The current version is kept in the audit log."))return;
+  try{await api("POST",`/api/admin/audit/${t.closest("[data-admrestore]").dataset.admrestore}/restore`);toast("Restored");closeM();S.audit=null;rerender()}catch(err){toast(err.message)}return}
+ const raw=t.closest("[data-raw]");if(raw){const [c,i]=raw.dataset.raw.split("|");openRaw(c,i);return}
+ const au=t.closest("tr[data-aud]");if(au){openAudit(au.dataset.aud);return}
+ const rd=t.closest("[data-rowdel]");if(rd){if(!confirm("Delete this for good? This can't be undone."))return;try{await api("DELETE",`/api/admin/tables/${S.tkey}/${rd.dataset.rowdel}`);toast("Deleted");closeM();loadTable(S.table&&S.table.offset)}catch(err){toast(err.message)}return}
+ if(t.closest("[data-rawdel]")){const f=$q("#rawForm");if(!confirm("Delete this record for good? It stays in the audit log and can be restored from there."))return;
+  try{await api("DELETE",`/api/admin/records/${encodeURIComponent(f.dataset.rcol)}/${encodeURIComponent(f.dataset.rid)}`);toast("Deleted");closeM();loadTable()}catch(err){toast(err.message)}return}
+});
+ov.addEventListener("submit",async e=>{const f=e.target;e.preventDefault();
+ if(f.id==="provForm"){const fd=new FormData(f),body={name:fd.get("name")};if(fd.get("account")!==null)body.account=fd.get("account");if(fd.get("secret"))body.secret=fd.get("secret");
+  const btn=f.querySelector("button.pri");btn.disabled=true;btn.textContent="Connecting…";
+  try{if(f.dataset.pid){body.cps=+fd.get("cps");body.enabled=!!fd.get("enabled");await api("PATCH","/api/phone/providers/"+f.dataset.pid,body);toast("Saved");closeM()}
+   else{body.kind=f.dataset.pkind;body.route=!!fd.get("route");const x=await api("POST","/api/phone/providers",body);if(x.provider.lastError){$q("#provMsg").innerHTML=`<span style="color:#ff8c78">⚠ ${esc(x.provider.lastError)}</span> It was saved; fix the details with Edit, then Test connection.`;btn.disabled=false;btn.textContent="Connect";reloadPh();return}toast(x.message||"Connected");closeM()}}
+  catch(err){$q("#provMsg").textContent=err.message;btn.disabled=false;btn.textContent=f.dataset.pid?"Save":"Connect";return}reloadPh();return}
+ if(f.id==="buyF"){const fd=Object.fromEntries(new FormData(f));$q("#buyR").innerHTML=`<p class="mute">Searching…</p>`;try{S.search=(await api("POST",`/api/phone/providers/${S.buyP}/search`,fd)).numbers}catch(err){S.search=[];toast(err.message)}$q("#buyR").outerHTML=buyHtml().match(/<div id="buyR">[\s\S]*$/)[0];return}
+ if(f.id==="rowForm"){const body={};$$("[data-fk]:not([disabled])",f).forEach(i=>{body[i.dataset.fk]=i.type==="checkbox"?i.checked:i.value});
+  try{await api("PATCH",`/api/admin/tables/${S.tkey}/${f.dataset.id}`,body);toast("Saved");closeM();loadTable(S.table&&S.table.offset)}catch(err){toast(err.message)}return}
+ if(f.id==="rawForm"){let data;try{data=JSON.parse(f.querySelector("textarea").value)}catch(err){toast("That isn't valid JSON: "+err.message);return}
+  try{await api("PUT",`/api/admin/records/${encodeURIComponent(f.dataset.rcol)}/${encodeURIComponent(f.dataset.rid)}`,{data});toast("Record saved");closeM()}catch(err){toast(err.message)}return}
+});
+async function exportCsv(){const t=S.table;if(!t)return;const all=[];let off=0;
+ do{const p=new URLSearchParams({offset:off});if(S.tq)p.set("q",S.tq);Object.entries(S.tf).forEach(([k,v])=>{if(v)p.set("f."+k,v)});const d=await api("GET",`/api/admin/tables/${S.tkey}?`+p);all.push(...d.rows);off+=d.page;if(off>=d.total||off>=20000)break}while(true);
+ const q=v=>{v=v&&typeof v==="object"&&v.label!==undefined?v.label:v&&typeof v==="object"?JSON.stringify(v):v??"";return `"${String(v).replace(/"/g,'""')}"`};
+ const csv=[["id",...t.cols.map(c=>c.n)].map(q).join(","),...all.map(r=>[r.id,...t.cols.map(c=>r.cells[c.k])].map(q).join(","))].join("\n");
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`${S.tkey}.csv`;a.click()}
+
+window.AdminUI={mount,refresh(){S.ov=S.ph=S.tables=S.audit=S.cfg=null}};
+if(C.view==="admin")C.render();
+})();

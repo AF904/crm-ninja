@@ -14,7 +14,7 @@ CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=["http://
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
-    "rest_framework", "core", "mail",
+    "rest_framework", "core", "mail", "phone",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -60,6 +60,8 @@ REST_FRAMEWORK = {
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 14
 PUBLIC_URL = env("PUBLIC_URL", default="http://localhost:8090")
 EMAIL_JS = env("EMAIL_JS", default=str(BASE_DIR.parent / "email.js"))
+APP_DIR = env("APP_DIR", default=str(BASE_DIR.parent))  # where index.html, email.js, admin.js, phone.js and vendor/ live
+PHONE_SKIP_SIGNATURE = env.bool("PHONE_SKIP_SIGNATURE", default=False)
 FRONTEND_INDEX = env("FRONTEND_INDEX", default=str(BASE_DIR.parent / "index.html"))
 
 # Behind HTTPS on a real server (set CRM_HTTPS=true, done by docker-compose.prod.yml)

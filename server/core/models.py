@@ -15,6 +15,7 @@ class User(AbstractUser):
     name = models.CharField(max_length=150, blank=True)
     role = models.CharField(max_length=10, choices=Role.choices, default=Role.REP)
     prefs = models.JSONField(default=dict, blank=True, help_text="Personal screen settings, e.g. Leads table columns.")
+    perms = models.JSONField(default=list, blank=True, help_text="Admin areas this person may open (Owners and Admins have all).")
 
     def __str__(self):
         return self.name or self.get_username()
@@ -30,6 +31,28 @@ class User(AbstractUser):
     @property
     def is_manager_role(self):
         return self.is_admin_role or self.role == self.Role.MANAGER
+
+    def has_area(self, area):
+        """May this person open an Admin area (see ADMIN_AREAS)?"""
+        return self.is_admin_role or area in (self.perms or [])
+
+    @property
+    def areas(self):
+        return [a for a, _ in ADMIN_AREAS if self.has_area(a)]
+
+
+# Parts of the Admin screen. Owners and Admins see all of them; anyone else
+# can be given some of them on the Users page.
+ADMIN_AREAS = [
+    ("users", "Users & teams"),
+    ("audit", "Audit log"),
+    ("records", "Raw records"),
+    ("settings", "CRM settings"),
+    ("email", "Email (all mailboxes, campaigns, messages, suppressions)"),
+    ("phone", "Phone setup (providers, numbers, phone settings, Do Not Call)"),
+    ("calls", "All calls, texts and recordings"),
+    ("dialer", "Dialer campaigns and live monitor"),
+]
 
 
 class Team(models.Model):

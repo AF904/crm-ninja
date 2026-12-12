@@ -201,6 +201,7 @@ class MailSettings(models.Model):
     company = models.CharField(max_length=150, blank=True)
     mailing_address = models.TextField(blank=True, help_text="Required by CAN-SPAM and CASL on bulk email.")
     footer_html = models.TextField(blank=True)
+    worker_seen = models.DateTimeField(null=True, blank=True, help_text="Last time the email worker checked in.")
 
     @classmethod
     def get(cls):
