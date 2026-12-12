@@ -98,7 +98,10 @@ th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-a
 th{color:var(--mute);font-weight:600;font-size:14px;white-space:nowrap}
 th button{background:none;min-height:32px;padding:0;color:inherit;font-weight:600}
 td select{min-height:34px;padding:2px 6px;font-size:14px;width:auto;max-width:150px}
-tr.row:hover{background:var(--panel)}
+tr.row{cursor:pointer}tr.row:hover{background:var(--panel)}
+.lnk{color:var(--ink);font-weight:700;text-decoration:none;border-bottom:1px dashed var(--mute)}.lnk:hover,.lnk:focus-visible{color:var(--teal);border-bottom-color:var(--teal)}
+a.ebtn{display:inline-flex;align-items:center;min-height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-weight:600;font-size:14px}a.ebtn:hover{border-color:var(--teal);color:var(--teal)}
+.savebar{position:sticky;bottom:-18px;background:var(--bg);padding:12px 0;border-top:1px solid var(--line);z-index:2}
 td[data-l=Phone]{white-space:nowrap}td.nm{cursor:pointer}td.nm b{color:var(--ink)}
 .pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;font-weight:600;background:var(--panel2);border:1px solid var(--line);margin:1px 3px 1px 0}
 .tgroup h2{font-size:20px;margin:22px 0 8px}
@@ -172,7 +175,7 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
    <h3 style="font-size:18px;margin:16px 0 8px">Contacts</h3>
    <div id="fContacts"></div>
    <button type="button" class="ghost sm" id="addContact">+ Add contact</button>
-   <div class="btns" style="margin-top:14px"><button class="pri" type="submit" id="fSave">Save lead</button><button type="button" class="danger" id="fDel">Delete lead</button></div>
+   <div class="btns savebar" style="margin-top:14px"><button class="pri" type="submit" id="fSave">Save lead</button><button type="button" class="danger" id="fDel">Delete lead</button></div>
   </form>
   <div id="dMore">
    <div class="box" style="margin-top:14px">
@@ -244,6 +247,10 @@ const when=t=>new Date(t).toLocaleString([], {month:"short",day:"numeric",hour:"
 const ago=t=>{if(!t)return"Never";const d=Math.floor((Date.now()-t)/864e5);return d<1?"Today":d===1?"Yesterday":d+" days ago"};
 const fmtDue=d=>{if(!d)return"";const [y,m,dd]=d.split("-").map(Number);return new Date(y,m-1,dd).toLocaleDateString([], {month:"short",day:"numeric"})};
 const strip=o=>{const d={...o};delete d.id;return d};
+const hid=id=>String(id).replace(/[^A-Za-z0-9-]/g,"-");
+const leadHref=id=>"#lead-"+hid(id);
+let wantOpen=null;
+function tryOpen(){if(!wantOpen||!ready.l)return;const l=leads.find(x=>hid(x.id)===wantOpen);wantOpen=null;if(l)openLead(l.id);else{toast("That lead wasn't found");location.hash="#"+view}}
 const LS={get(k,d){try{const v=localStorage.getItem("crmninja."+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem("crmninja."+k,JSON.stringify(v))}catch(e){}}};
 
 let db=null,user=null,dl=null,me=null,names={},people=[],pending=null,loadingImp=false;
@@ -310,7 +317,7 @@ function stats(){
 }
 
 /* routing + render */
-function setView(){const h=location.hash.slice(1);view=["pipeline","leads","tasks","settings"].includes(h)?h:"pipeline";
+function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(view==="settings")view="leads";wantOpen=h.slice(5);tryOpen();return}if($("drawer").classList.contains("open")&&cur)closeOv("drawer",true);view=["pipeline","leads","tasks","settings"].includes(h)?h:"pipeline";
  document.querySelectorAll("nav a").forEach(a=>{if(a.dataset.v===view)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});render()}
 window.addEventListener("hashchange",setView);
 
@@ -359,7 +366,7 @@ function renderBoard(M){
  const L=filtered(),t=today();
  M.innerHTML=filterBar()+`<div class="board">${stages().map(s=>{const cs=L.filter(l=>(stg(l.stage).k)===s.k).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
   return `<section class="col" data-stage="${esc(s.k)}" style="--c:${esc(s.c)}"><h2>${esc(s.n)}<small>${cs.length} · ${money(cs.reduce((a,l)=>a+(+l.value||0),0))}</small></h2>
-  ${cs.map(l=>{const nt=openTasksFor(l.id)[0],p=primary(l);return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><div class="meta"><span>${esc(p.name||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span><span>${(l.tags||[]).slice(0,2).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}</section>`}).join("")}</div>`;
+  ${cs.map(l=>{const nt=openTasksFor(l.id)[0],p=primary(l);return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a><div class="meta"><span>${esc(p.name||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span><span>${(l.tags||[]).slice(0,2).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}</section>`}).join("")}</div>`;
 }
 
 const COLS=[["name","Lead"],["contact","Contact"],["phone","Phone"],["email","Email"],["stage","Stage"],["value","Value"],["owner","Owner"],["tags","Tags"],["lastContact","Last contact"],["next","Next task"]];
@@ -379,13 +386,13 @@ function renderList(M){
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
   <input id="bTag" list="tagList" placeholder="Tag" style="width:130px;min-height:36px;font-size:14px" aria-label="Tag"><button class="sm" data-btag="add">Add tag</button><button class="sm ghost" data-btag="rm">Remove tag</button>
   <button class="sm danger" data-bdel>Delete</button><button class="sm ghost" data-bnone>Clear selection</button></div>`:""}
- <div class="scroll"><table class="stack"><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${COLS.map(([k,n])=>`<th><button data-sort="${k}">${n}${sortK===k?(sortD>0?" ▲":" ▼"):""}</button></th>`).join("")}</tr></thead>
+ <div class="scroll"><table class="stack"><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${COLS.map(([k,n])=>`<th><button data-sort="${k}">${n}${sortK===k?(sortD>0?" ▲":" ▼"):""}</button></th>`).join("")}<th></th></tr></thead>
  <tbody>${L.map(l=>{const p=primary(l),nt=openTasksFor(l.id)[0];
  return `<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>
- <td class="nm" data-l="Lead" data-open="${esc(l.id)}" tabindex="0"><b>${esc(l.name)}</b>${contactsOf(l).length>1?` <span class="mute" style="font-size:13px">+${contactsOf(l).length-1}</span>`:""}</td><td data-l="Contact">${esc(p.name||"")}</td><td data-l="Phone">${esc(p.phone||"")}</td><td data-l="Email">${esc(p.email||"")}</td>
+ <td class="nm" data-l="Lead"><a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a>${contactsOf(l).length>1?` <span class="mute" style="font-size:13px">+${contactsOf(l).length-1}</span>`:""}</td><td data-l="Contact">${esc(p.name||"")}</td><td data-l="Phone">${esc(p.phone||"")}</td><td data-l="Email">${esc(p.email||"")}</td>
  <td data-l="Stage"><select data-istage="${esc(l.id)}" aria-label="Stage">${stageOpts(stg(l.stage).k)}</select></td><td data-l="Value">${l.value?money(l.value):""}</td>
  <td data-l="Owner"><select data-iowner="${esc(l.id)}" aria-label="Owner">${ownerOpts(l.owner||"")}</select></td>
- <td data-l="Tags">${(l.tags||[]).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</td><td data-l="Last contact">${ago(l.lastContact)}</td><td data-l="Next task">${nt?esc(nt.text)+(nt.due?" · "+fmtDue(nt.due):""):""}</td></tr>`}).join("")}</tbody></table></div>
+ <td data-l="Tags">${(l.tags||[]).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</td><td data-l="Last contact">${ago(l.lastContact)}</td><td data-l="Next task">${nt?esc(nt.text)+(nt.due?" · "+fmtDue(nt.due):""):""}</td><td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`}).join("")}</tbody></table></div>
  ${L.length?"":`<p class="empty">No leads match these filters.</p>`}</div></div>`;
 }
 const blankF=()=>({q:"",stage:"",owner:"",tag:"",source:"",contacted:"",task:"",vmin:"",vmax:""});
@@ -399,7 +406,7 @@ function renderTasks(M){
  g.Done=g.Done.sort((a,b)=>(b.doneAt||0)-(a.doneAt||0)).slice(0,20);
  for(const k of ["Overdue","Today","Upcoming"])g[k].sort((a,b)=>a.due.localeCompare(b.due));
  M.innerHTML=`<div class="seg"><button data-tf="mine" aria-pressed="${taskFilter==="mine"}">My tasks</button><button data-tf="all" aria-pressed="${taskFilter==="all"}">Everyone's</button></div>
- ${Object.entries(g).filter(([,v])=>v.length).map(([k,v])=>`<div class="tgroup"><h2>${k} <small class="mute" style="font-size:15px">${v.length}</small></h2>${v.map(x=>{const l=lead(x.leadId);return `<div class="task ${x.done?"done":""} ${k==="Overdue"?"late":""}"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${l?`<a href="#tasks" data-open="${esc(l.id)}" style="color:var(--teal)">${esc(l.name)}</a> · `:""}<b>${x.due?fmtDue(x.due):""}</b> · ${esc(nm(x.owner))}</small></div></div>`}).join("")}</div>`).join("")||`<p class="empty">No tasks yet. Open a lead to add a follow-up.</p>`}`;
+ ${Object.entries(g).filter(([,v])=>v.length).map(([k,v])=>`<div class="tgroup"><h2>${k} <small class="mute" style="font-size:15px">${v.length}</small></h2>${v.map(x=>{const l=lead(x.leadId);return `<div class="task ${x.done?"done":""} ${k==="Overdue"?"late":""}"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${l?`<a href="${leadHref(l.id)}" style="color:var(--teal)">${esc(l.name)}</a> · `:""}<b>${x.due?fmtDue(x.due):""}</b> · ${esc(nm(x.owner))}</small></div></div>`}).join("")}</div>`).join("")||`<p class="empty">No tasks yet. Open a lead to add a follow-up.</p>`}`;
 }
 
 /* settings */
@@ -452,7 +459,7 @@ async function openLead(id){
  await loadPeople();$("fOwner").innerHTML=ownerOpts($("fOwner").value||l.owner||"");
 }
 function openOv(id){$(id).classList.add("open");$(id).setAttribute("aria-hidden","false")}
-function closeOv(id){$(id).classList.remove("open");$(id).setAttribute("aria-hidden","true");if(id==="drawer")cur=null}
+function closeOv(id,fromRoute){$(id).classList.remove("open");$(id).setAttribute("aria-hidden","true");if(id==="drawer"){cur=null;if(!fromRoute&&location.hash.startsWith("#lead-"))location.hash="#"+view}}
 function drawDetail(){
  if(!cur)return;const l=leads.find(x=>x.id===cur.id)||cur;
  const T=tasks.filter(t=>t.leadId===l.id).sort((a,b)=>(a.done-b.done)||(a.due||"9").localeCompare(b.due||"9"));
@@ -478,7 +485,7 @@ async function saveLead(e){
  if(!d.name){$("fName").focus();return}
  try{await putLead(id,d);
   if(cur&&old.stage!==d.stage)logAct(id,"stage","",`${stg(old.stage).n} → ${stg(d.stage).n}`);
-  if(!cur){cur={id,...d};$("dName").textContent=d.name;$("fDel").style.display="";$("dMore").style.display="";$("fSave").textContent="Save changes";drawDetail();toast("Lead created")}else{$("dName").textContent=d.name;toast("Saved")}}
+  if(!cur){cur={id,...d};try{history.replaceState(null,"",leadHref(id))}catch(e){}$("dName").textContent=d.name;$("fDel").style.display="";$("dMore").style.display="";$("fSave").textContent="Save changes";drawDetail();toast("Lead created")}else{$("dName").textContent=d.name;toast("Saved")}}
  catch(err){toast("Couldn't save. You may only have view access.")}
 }
 async function patchLead(id,patch,silent){
@@ -586,7 +593,7 @@ $("addContact").onclick=()=>{const n=document.querySelectorAll("#fContacts .crow
 $("q").value=F.q||"";
 let qt=0;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{setF({q:e.target.value.trim()},true);if(view==="tasks"||view==="settings")location.hash="#leads"},150)});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")["saveList","imp","drawer"].forEach(id=>$(id).classList.contains("open")&&closeOv(id));
- if(e.key==="Enter"){const c=e.target.closest&&e.target.closest(".card,[data-open]");if(c&&!e.target.matches("input,select,textarea"))openLead(c.dataset.id||c.dataset.open)}});
+ if(e.key==="Enter"){const c=e.target.closest&&e.target.closest(".card,[data-open]");if(c&&!e.target.matches("input,select,textarea,a"))location.hash=leadHref(c.dataset.id||c.dataset.open)}});
 $("tf").addEventListener("submit",async e=>{e.preventDefault();const text=$("tText").value.trim();if(!text||!cur)return;
  try{await db.doc("tasks/"+uid()).set({leadId:cur.id,text,due:$("tDue").value||"",owner:me||"",done:false,doneAt:0,createdAt:Date.now()});$("tText").value="";$("tDue").value=""}catch(err){toast("Couldn't add task")}});
 $("aSave").onclick=async()=>{if(!cur)return;const text=$("aText").value.trim(),type=$("aType").value,out=$("aOut").value;if(!text&&!out)return;await logAct(cur.id,type,text,out);$("aText").value="";$("aOut").value="";
@@ -600,8 +607,10 @@ document.addEventListener("click",async e=>{
  const lg=t.closest("[data-log]");if(lg){$("aType").value=lg.dataset.log;setTimeout(()=>$("aText").focus(),300);return}
  const crm=t.closest("[data-crm]");if(crm){crm.closest(".crow").remove();return}
  if(t.closest("input,select,textarea,label")&&!t.closest("[data-open]"))return;
- const o=t.closest("[data-open]");if(o){e.preventDefault();openLead(o.dataset.open);return}
- const c=t.closest(".card");if(c){openLead(c.dataset.id);return}
+ if(t.closest("a[href^='#lead-']"))return;
+ const o=t.closest("[data-open]");if(o){e.preventDefault();location.hash=leadHref(o.dataset.open);return}
+ const c=t.closest(".card");if(c){location.hash=leadHref(c.dataset.id);return}
+ const rw=t.closest("tr.row");if(rw&&!t.closest("button,a")){location.hash=leadHref(rw.dataset.id);return}
  if(t.closest("[data-new]")){openLead(null);return}
  if(t.closest("[data-import]")){openImport();return}
  if(t.closest("[data-loadimp]")){loadPending();return}
@@ -686,7 +695,7 @@ async function start(){
   if(user){try{me=await user.id()}catch(e){}loadPeople().then(render)}
  }
  fetch("close-import.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j&&j.leads){pending=j;render()}}).catch(()=>{});
- const after=()=>{buildIndex();resolveNames([...leads.map(l=>l.owner),...tasks.map(t=>t.owner)]);render();if(cur)drawDetail()};
+ const after=()=>{tryOpen();buildIndex();resolveNames([...leads.map(l=>l.owner),...tasks.map(t=>t.owner)]);render();if(cur)drawDetail()};
  const sub=(col,set,key)=>db.collection(col).onSnapshot(s=>{set(snapRows(s));if(key){ready[key]=1;clearTimeout(lt);$("msg").textContent=user?"":"Local mode: data is saved in this browser only."}after()},
   err=>{clearTimeout(lt);$("msg").textContent="Couldn't load "+col+". You may not have access to this CRM."});
  sub("leads",r=>leads=r,"l");sub("tasks",r=>tasks=r);sub("activities",r=>acts=r);sub("views",r=>views=r);
