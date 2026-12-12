@@ -132,6 +132,13 @@ td[data-l=Phone]{white-space:nowrap}td.nm{cursor:pointer}td.nm b{color:var(--ink
 .sheet{position:absolute;right:0;top:0;bottom:0;width:min(620px,100%);background:var(--bg);border-left:1px solid var(--line);overflow-y:auto;padding:18px}
 .modal{position:absolute;left:50%;top:4vh;transform:translateX(-50%);width:min(900px,96vw);max-height:92vh;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:18px}
 .dhead{display:flex;justify-content:space-between;gap:10px;align-items:start;margin-bottom:12px}
+#drawer .dhead{position:sticky;top:-18px;margin:-18px -18px 12px;padding:12px 18px;background:var(--panel);border-bottom:1px solid var(--line);z-index:3;cursor:move;user-select:none;touch-action:none;align-items:center}
+#drawer .dhead h2{font-size:22px;flex:1}
+.wbtns{display:flex;gap:6px;flex:none}.wbtns button{min-height:36px;padding:0 12px;font-size:14px}
+#drawer.win{pointer-events:none}#drawer.win .shade{display:none}
+#drawer.win .sheet{pointer-events:auto;border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 60px #000a;resize:both;min-width:360px;min-height:260px;max-width:100vw;max-height:100vh}
+#drawer.max .sheet{inset:0!important;width:auto!important;height:auto!important;border-radius:0;resize:none}
+@media(max-width:700px){#drawer .wbtns .wopt{display:none}}
 .dhead h2{font-size:26px;font-weight:800}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 label{font-size:14px;color:var(--mute);display:grid;gap:4px}
@@ -158,7 +165,7 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
 <div class="ov" id="drawer" aria-hidden="true">
  <div class="shade" data-close></div>
  <aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="dName">
-  <div class="dhead"><h2 id="dName">New lead</h2><button class="ghost" data-close>Close</button></div>
+  <div class="dhead" id="dHead" title="Drag to move · double-click to maximize"><h2 id="dName">New lead</h2><div class="wbtns"><button type="button" class="ghost wopt" id="wDock">Pop out</button><button type="button" class="ghost wopt" id="wMax">Maximize</button><button type="button" class="ghost" data-close>Close</button></div></div>
   <form id="f">
    <div class="grid2">
     <label class="full">Company or lead name<input id="fName" required></label>
@@ -464,7 +471,30 @@ async function openLead(id){
  $("fOwner").innerHTML=ownerOpts(l.owner||"");drawDetail();openOv("drawer");setTimeout(()=>$("fName").focus(),30);
  await loadPeople();$("fOwner").innerHTML=ownerOpts($("fOwner").value||l.owner||"");
 }
-function openOv(id){$(id).classList.add("open");$(id).setAttribute("aria-hidden","false")}
+/* lead window: dock / floating / maximized */
+let WIN=LS.get("win",{mode:"dock",x:null,y:null,w:640,h:null});
+const winSheet=()=>$("drawer").querySelector(".sheet");
+function applyWin(){const d=$("drawer"),sh=winSheet(),mode=innerWidth<700?"dock":WIN.mode;
+ d.classList.toggle("win",mode!=="dock");d.classList.toggle("max",mode==="max");
+ if(mode==="win"){const vw=innerWidth,vh=innerHeight,w=Math.min(Math.max(WIN.w||640,360),vw),h=Math.min(Math.max(WIN.h||vh*.8,260),vh);
+  const x=Math.max(-w+120,Math.min(WIN.x??(vw-w)/2,vw-120)),y=Math.max(0,Math.min(WIN.y??40,vh-50));
+  Object.assign(sh.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px",right:"auto",bottom:"auto"})}
+ else sh.removeAttribute("style");
+ $("wDock").textContent=mode==="dock"?"Pop out":"Dock";$("wMax").textContent=mode==="max"?"Restore":"Maximize"}
+function setWin(m){if(m==="win"&&WIN.mode==="dock"&&WIN.x==null){const r=winSheet().getBoundingClientRect();WIN.w=Math.min(r.width,innerWidth-40);WIN.h=innerHeight*.8;WIN.x=innerWidth-WIN.w-40;WIN.y=40}WIN.mode=m;LS.set("win",WIN);applyWin()}
+$("wDock").onclick=()=>setWin(WIN.mode==="dock"?"win":"dock");
+$("wMax").onclick=()=>setWin(WIN.mode==="max"?(WIN.prev||"win"):(WIN.prev=WIN.mode==="dock"?"win":WIN.mode,"max"));
+$("dHead").addEventListener("dblclick",e=>{if(!e.target.closest("button"))$("wMax").click()});
+$("dHead").addEventListener("pointerdown",e=>{
+ if(e.target.closest("button")||e.button!==0||innerWidth<700)return;
+ const r=winSheet().getBoundingClientRect();
+ if(WIN.mode!=="win"){WIN.w=WIN.mode==="max"?(WIN.w||640):r.width;WIN.h=WIN.mode==="max"?(WIN.h||innerHeight*.8):Math.min(r.height,innerHeight*.85);WIN.x=WIN.mode==="max"?e.clientX-WIN.w/2:r.left;WIN.y=WIN.mode==="max"?0:r.top;WIN.mode="win";applyWin()}
+ const ox=e.clientX-WIN.x,oy=e.clientY-WIN.y,h=$("dHead");h.setPointerCapture(e.pointerId);
+ const mv=ev=>{WIN.x=ev.clientX-ox;WIN.y=ev.clientY-oy;applyWin()},up=()=>{h.removeEventListener("pointermove",mv);h.removeEventListener("pointerup",up);h.removeEventListener("pointercancel",up);LS.set("win",WIN)};
+ h.addEventListener("pointermove",mv);h.addEventListener("pointerup",up);h.addEventListener("pointercancel",up)});
+const winRO=new ResizeObserver(()=>{if(WIN.mode==="win"&&$("drawer").classList.contains("open")&&innerWidth>=700){const r=winSheet().getBoundingClientRect();if(Math.abs(r.width-WIN.w)>2||Math.abs(r.height-(WIN.h||0))>2){WIN.w=r.width;WIN.h=r.height;LS.set("win",WIN)}}});winRO.observe(winSheet());
+window.addEventListener("resize",()=>{if($("drawer").classList.contains("open"))applyWin()});
+function openOv(id){if(id==="drawer")applyWin();$(id).classList.add("open");$(id).setAttribute("aria-hidden","false")}
 function closeOv(id,fromRoute){$(id).classList.remove("open");$(id).setAttribute("aria-hidden","true");if(id==="drawer"){cur=null;if(!fromRoute&&location.hash.startsWith("#lead-"))location.hash="#"+view}}
 function drawDetail(){
  if(!cur)return;const l=leads.find(x=>x.id===cur.id)||cur;
