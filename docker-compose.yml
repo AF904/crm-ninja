@@ -1,5 +1,6 @@
 # CRM Ninja full version: Django server + Postgres.
-# Start:  docker compose up -d --build     then open http://localhost:8000
+# Start:  docker compose up -d --build     then open http://localhost:8090
+# (change the port with CRM_PORT=xxxx in .env if 8090 is taken)
 services:
   db:
     image: postgres:16-alpine
@@ -24,10 +25,10 @@ services:
       DATABASE_URL: postgres://crmninja:crmninja-local@db:5432/crmninja
       DJANGO_DEBUG: "false"
       DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
-      DJANGO_CSRF_TRUSTED_ORIGINS: "http://localhost:8000,http://127.0.0.1:8000"
+      DJANGO_CSRF_TRUSTED_ORIGINS: "http://localhost:${CRM_PORT:-8090},http://127.0.0.1:${CRM_PORT:-8090}"
       FRONTEND_INDEX: /app/index.html
     ports:
-      - "8000:8000"
+      - "${CRM_PORT:-8090}:8000"
     depends_on:
       db:
         condition: service_healthy

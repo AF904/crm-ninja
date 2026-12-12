@@ -44,7 +44,7 @@ cp .env.example .env        # then edit: secret key, owner username/password
 docker compose up -d --build
 ```
 
-Open http://localhost:8000 and sign in. Manage users, roles and teams at http://localhost:8000/admin/
+Open http://localhost:8090 and sign in. Manage users, roles and teams at http://localhost:8090/admin/
 (the "Users & teams" button in the CRM).
 
 | Role | Sees | Can |

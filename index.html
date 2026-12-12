@@ -511,7 +511,7 @@ function renderReports(M){
 let uData=null,uBusy=false,pwFor="";
 async function loadUsersAdmin(){try{uData=await api("GET","/api/admin/users")}catch(e){uData={error:e.message}}render()}
 function renderUsers(M){
- if(!serverMode){M.innerHTML=`<div class="welcome"><h2>Users & permissions</h2><p>Sign-in, roles, teams and the audit log are part of the full version. Run <b>run-crm-ninja-server.bat</b> and open <b>http://localhost:8000</b>.</p></div>`;return}
+ if(!serverMode){M.innerHTML=`<div class="welcome"><h2>Users & permissions</h2><p>Sign-in, roles, teams and the audit log are part of the full version. Run <b>run-crm-ninja-server.bat</b> and open <b>http://localhost:8090</b>.</p></div>`;return}
  if(!uData){M.innerHTML=`<p class="mute">Loading users…</p>`;if(!uBusy){uBusy=true;loadUsersAdmin().finally(()=>uBusy=false)}return}
  if(uData.error){M.innerHTML=`<p class="mute">${esc(uData.error)}</p>`;return}
  const R=[["owner","Owner"],["admin","Admin"],["manager","Manager"],["rep","Sales rep"],["viewer","View only"]],U=uData.users,act=U.filter(u=>u.active);
