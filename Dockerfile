@@ -1,3 +1,4 @@
 FROM nginx:1.27-alpine
-COPY index.html /usr/share/nginx/html/index.html
+# close-import.json is optional (kept out of git); the [n] glob lets the build succeed without it
+COPY index.html close-import.jso[n] /usr/share/nginx/html/
 EXPOSE 80
