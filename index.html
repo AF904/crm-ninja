@@ -40,7 +40,15 @@ nav a[aria-current=page]{background:var(--blue);color:#fff}
 .who{display:flex;gap:8px;align-items:center;font-size:14px}.who small{color:var(--mute);margin-left:4px}.who form{margin:0}
 body.ro #addLead,body.ro #importBtn,body.ro [data-import],body.ro #fSave,body.ro #addContact,body.ro #tf,body.ro #aSave{display:none!important}
 body.nodel #fDel,body.nodel [data-bdel]{display:none!important}
-body.noadmin nav a[data-v=settings]{display:none}
+body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.srv) nav a.srvadmin{display:none}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px}.kpis .box b{display:block;font:800 30px/1.1 "Red Hat Display",system-ui,sans-serif}.kpis .box small{color:var(--mute)}
+.bars{display:grid;gap:8px}.bar{display:grid;grid-template-columns:minmax(90px,180px) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px}.bar i{display:block;height:18px;border-radius:6px;background:var(--c,var(--blue));min-width:2px}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:16px}
+.afil{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px}.afil button{min-height:32px;padding:0 10px;font-size:13px;border-radius:99px}.afil button[aria-pressed=true]{background:var(--blue);color:#fff}
+.dupg{border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}.dupg label{display:flex;gap:10px;align-items:flex-start;color:var(--ink);font-size:14px;padding:6px 4px;border-radius:8px}.dupg label:hover{background:var(--panel)}.dupg input[type=radio]{width:18px;height:18px;min-height:18px;margin-top:2px}
+.utable select{min-height:34px;font-size:14px;padding:2px 6px;width:auto}.utable input[type=checkbox]{width:18px;height:18px;min-height:18px}
+.chk{display:flex;flex-wrap:wrap;gap:6px 14px}.chk label{display:flex;gap:6px;align-items:center;color:var(--ink);font-size:14px}.chk input{width:16px;height:16px;min-height:16px}
+.lock{font-size:12px;color:var(--mute);margin-left:4px}
 .stats{max-width:1500px;margin:auto;padding:16px 16px 4px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .stat b{display:block;font:800 32px/1 "Red Hat Display",system-ui,sans-serif}
 .stat small{color:var(--mute);font-size:14px}
@@ -55,7 +63,9 @@ body.noadmin nav a[data-v=settings]{display:none}
    <a href="#pipeline" data-v="pipeline">Pipeline</a>
    <a href="#leads" data-v="leads">Leads</a>
    <a href="#tasks" data-v="tasks">Tasks</a>
+   <a href="#reports" data-v="reports">Reports</a>
    <a href="#settings" data-v="settings">Settings</a>
+   <a href="#users" data-v="users" class="srvadmin">Users</a>
   </nav>
   <button class="ghost" id="importBtn">Import</button>
   <button class="pri" id="addLead">+ New lead</button>
@@ -265,7 +275,7 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="slTitle" style="width:min(480px,94vw)">
   <div class="dhead"><h2 id="slTitle">Save as Lead Group</h2><button class="ghost" data-close>Close</button></div>
   <p class="mute" id="slDesc"></p>
-  <form id="slForm" class="btns"><input id="slName" placeholder="e.g. Gas stations, interested, not called in 7 days" required style="flex:1 1 220px;width:auto"><button class="pri">Save Lead Group</button></form>
+  <form id="slForm" class="btns"><input id="slName" placeholder="e.g. Gas stations, interested, not called in 7 days" required style="flex:1 1 220px;width:auto"><select id="slVis" aria-label="Who can see it" style="width:auto"><option value="team">Everyone on the team</option><option value="private">Only me</option></select><button class="pri">Save Lead Group</button></form>
  </div>
 </div>
 
@@ -277,6 +287,13 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
   <p class="mute" style="font-size:14px">This can't be undone. To keep the data but stop showing the field, tick <b>Hidden</b> instead.</p>
   <form id="fdForm" class="btns"><input id="fdName" autocomplete="off" style="flex:1 1 220px;width:auto" aria-label="Type the field name to confirm"><button class="danger" id="fdGo" disabled>Delete field and data</button></form>
   <p class="mute" id="fdProg" style="font-size:14px"></p>
+ </div>
+</div>
+<div class="ov" id="dupOv" aria-hidden="true">
+ <div class="shade" data-close></div>
+ <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dupTitle">
+  <div class="dhead"><h2 id="dupTitle">Possible duplicates</h2><button class="ghost" data-close>Close</button></div>
+  <div id="dupBody"></div>
  </div>
 </div>
 <datalist id="tagList"></datalist><datalist id="srcList"></datalist>
@@ -372,7 +389,7 @@ function stats(){
 }
 
 /* routing + render */
-function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(view==="settings")view="leads";wantOpen=h.slice(5);tryOpen();return}if($("drawer").classList.contains("open")&&cur)closeOv("drawer",true);view=["pipeline","leads","tasks","settings"].includes(h)?h:"pipeline";
+function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(view==="settings")view="leads";wantOpen=h.slice(5);tryOpen();return}if($("drawer").classList.contains("open")&&cur)closeOv("drawer",true);view=["pipeline","leads","tasks","reports","settings","users"].includes(h)?h:"pipeline";
  document.querySelectorAll("nav a").forEach(a=>{if(a.dataset.v===view)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});render()}
 window.addEventListener("hashchange",setView);
 
@@ -382,6 +399,8 @@ function render(){
  const M=$("main");
  if(!db||!ready.l){M.innerHTML="";return}
  if(view==="settings")return renderSettings(M);
+ if(view==="reports")return renderReports(M);
+ if(view==="users")return renderUsers(M);
  if(view==="tasks")return renderTasks(M);
  if(!leads.length){M.innerHTML=`${impBanner()}<div class="welcome"><h2>Start your pipeline</h2><p>Add a lead by hand, or import a list from Close or a spreadsheet. Everyone you share this with sees the same leads.</p><div><button class="pri" data-new>+ Add a lead</button><button class="ghost" data-import>Import CSV</button></div></div>`;return}
  if(view==="pipeline")renderBoard(M);else renderList(M);
@@ -437,11 +456,11 @@ function renderList(M){
  M.innerHTML=`<div class="lwrap"><aside class="lists"><div class="ghead"><h3>Lead Groups</h3>${list.length>1?`<select data-gsort aria-label="Sort Lead Groups"><option value="">Sort…</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="owner">Owner</option></select>`:""}</div>
   ${list.length?`<label class="gshow"><input type="checkbox" data-gshow ${gShowOwner?"checked":""}> Show owner</label>`:""}
   <button class="li" data-list="" aria-pressed="${!activeList&&!filterOn()}"><span>All leads</span><span>${leads.length}</span></button>
-  ${list.map(v=>editingG===v.id?`<form class="gedrow" data-gform="${esc(v.id)}"><input id="gName" value="${esc(v.name)}" aria-label="Lead Group name" required><button class="pri">Save</button><button type="button" class="danger" data-gdel="${esc(v.id)}">Delete</button><button type="button" class="ghost" data-gcancel>Cancel</button></form>`
-   :`<div class="gi" draggable="true" data-gid="${esc(v.id)}"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span>${leads.filter(l=>matches(l,{...blankF(),...v.filter})).length}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`).join("")}
+  ${list.map(v=>editingG===v.id?`<form class="gedrow" data-gform="${esc(v.id)}"><input id="gName" value="${esc(v.name)}" aria-label="Lead Group name" required><select id="gVis" aria-label="Who can see it" style="min-height:36px;font-size:13px;width:auto"><option value="team" ${v.visibility!=="private"?"selected":""}>Team</option><option value="private" ${v.visibility==="private"?"selected":""}>Only me</option></select><button class="pri">Save</button><button type="button" class="danger" data-gdel="${esc(v.id)}">Delete</button><button type="button" class="ghost" data-gcancel>Cancel</button></form>`
+   :`<div class="gi" draggable="true" data-gid="${esc(v.id)}"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${v.visibility==="private"?`<span title="Only you can see this">🔒 </span>`:""}${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span>${leads.filter(l=>matches(l,{...blankF(),...v.filter})).length}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`).join("")}
   ${list.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
  </aside><div>${filterBar()}
- <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}<button class="ghost sm" data-import>Import</button></div>
+ <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button></div>
  ${visSel.length?`<div class="bulk"><b>${visSel.length} selected</b>
   <select id="bStage" aria-label="Move to stage">${stageOpts("","Move to stage…")}</select>
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
@@ -470,12 +489,61 @@ function renderTasks(M){
  ${Object.entries(g).filter(([,v])=>v.length).map(([k,v])=>`<div class="tgroup"><h2>${k} <small class="mute" style="font-size:15px">${v.length}</small></h2>${v.map(x=>{const l=lead(x.leadId);return `<div class="task ${x.done?"done":""} ${k==="Overdue"?"late":""}"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${l?`<a href="${leadHref(l.id)}" style="color:var(--teal)">${esc(l.name)}</a> · `:""}<b>${x.due?fmtDue(x.due):""}</b> · ${esc(nm(x.owner))}</small></div></div>`}).join("")}</div>`).join("")||`<p class="empty">No tasks yet. Open a lead to add a follow-up.</p>`}`;
 }
 
+/* reports */
+let repDays=LS.get("repDays",30);
+function renderReports(M){
+ const since=Date.now()-repDays*864e5,inP=t=>(t||0)>=since,owners=[...new Set([...leads.map(l=>l.owner||""),...acts.map(a=>a.by||"")])];
+ const pa=acts.filter(a=>inP(a.at)),won=leads.filter(l=>stg(l.stage).t==="won"&&inP(l.wonAt)),newL=leads.filter(l=>inP(l.createdAt)),doneT=tasks.filter(t=>t.done&&inP(t.doneAt));
+ const byType=k=>pa.filter(a=>a.type===k).length,maxSt=Math.max(1,...stages().map(s=>leads.filter(l=>stg(l.stage).k===s.k).length));
+ const rows=owners.map(o=>{const L=leads.filter(l=>(l.owner||"")===o),A=pa.filter(a=>(a.by||"")===o);return{o,open:L.filter(isOpen).length,val:L.filter(isOpen).reduce((s,l)=>s+(+l.value||0),0),calls:A.filter(a=>a.type==="call").length,msgs:A.filter(a=>a.type==="email"||a.type==="sms").length,notes:A.filter(a=>a.type==="note"||a.type==="meeting").length,tasks:doneT.filter(t=>(t.owner||"")===o).length,won:won.filter(l=>(l.owner||"")===o).reduce((s,l)=>s+(+l.value||0),0)}}).filter(r=>r.open||r.calls||r.msgs||r.notes||r.tasks||r.won).sort((a,b)=>b.calls+b.msgs-a.calls-a.msgs||b.open-a.open);
+ const days=Math.min(repDays,30),perDay=[...Array(days)].map((_,i)=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-(days-1-i));const e=d.getTime()+864e5;return{d,n:acts.filter(a=>a.at>=d.getTime()&&a.at<e&&a.type!=="stage").length}}),maxD=Math.max(1,...perDay.map(x=>x.n));
+ const outs={};pa.filter(a=>a.type==="call").forEach(a=>{const k=a.outcome||"No outcome";outs[k]=(outs[k]||0)+1});const maxO=Math.max(1,...Object.values(outs));
+ M.innerHTML=`<div class="seg">${[7,30,90,365].map(d=>`<button data-rdays="${d}" aria-pressed="${repDays===d}">Last ${d===365?"12 months":d+" days"}</button>`).join("")}</div>
+ <div class="kpis"><div class="box"><b>${newL.length}</b><small>new leads</small></div><div class="box"><b>${byType("call")}</b><small>calls logged</small></div><div class="box"><b>${byType("email")+byType("sms")}</b><small>emails and texts</small></div><div class="box"><b>${doneT.length}</b><small>tasks completed</small></div><div class="box"><b>${money(won.reduce((s,l)=>s+(+l.value||0),0))}</b><small>won (${won.length} deal${won.length===1?"":"s"})</small></div></div>
+ <div class="rgrid"><section class="box"><h3>Pipeline by stage</h3><p class="mute" style="font-size:14px">All leads today</p><div class="bars">${stages().map(st=>{const L=leads.filter(l=>stg(l.stage).k===st.k);return `<div class="bar"><span>${esc(st.n)}</span><i style="--c:${esc(st.c)};width:${L.length/maxSt*100}%"></i><span>${L.length} · ${money(L.reduce((s2,l)=>s2+(+l.value||0),0))}</span></div>`}).join("")}</div></section>
+ <section class="box"><h3>Activity per day</h3><p class="mute" style="font-size:14px">Calls, emails, texts, meetings and notes${repDays>30?" (last 30 days)":""}</p><div style="display:flex;align-items:flex-end;gap:3px;height:140px">${perDay.map(x=>`<div title="${x.d.toLocaleDateString()}: ${x.n}" style="flex:1;background:var(--teal);border-radius:4px 4px 0 0;height:${Math.max(2,x.n/maxD*100)}%"></div>`).join("")}</div><div class="mute" style="display:flex;justify-content:space-between;font-size:12px;margin-top:4px"><span>${perDay[0].d.toLocaleDateString([], {month:"short",day:"numeric"})}</span><span>Today</span></div></section>
+ <section class="box"><h3>Call outcomes</h3><div class="bars">${Object.entries(outs).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<div class="bar"><span>${esc(k)}</span><i style="--c:var(--yel);width:${n/maxO*100}%"></i><span>${n}</span></div>`).join("")||`<p class="empty">No calls logged in this period.</p>`}</div></section></div>
+ <section class="box" style="margin-top:16px"><h3>By rep</h3><div class="scroll"><table class="stack"><thead><tr><th>Rep</th><th>Open leads</th><th>Open value</th><th>Calls</th><th>Emails & texts</th><th>Notes & meetings</th><th>Tasks done</th><th>Won</th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="Rep"><b>${esc(nm(r.o))}</b></td><td data-l="Open leads">${r.open}</td><td data-l="Open value">${money(r.val)}</td><td data-l="Calls">${r.calls}</td><td data-l="Emails & texts">${r.msgs}</td><td data-l="Notes & meetings">${r.notes}</td><td data-l="Tasks done">${r.tasks}</td><td data-l="Won">${money(r.won)}</td></tr>`).join("")}</tbody></table></div>${rows.length?"":`<p class="empty">No activity in this period.</p>`}</section>`;
+ resolveNames(owners);
+}
+
+/* users & teams (full version, admins) */
+let uData=null,uBusy=false,pwFor="";
+async function loadUsersAdmin(){try{uData=await api("GET","/api/admin/users")}catch(e){uData={error:e.message}}render()}
+function renderUsers(M){
+ if(!serverMode){M.innerHTML=`<div class="welcome"><h2>Users & permissions</h2><p>Sign-in, roles, teams and the audit log are part of the full version. Run <b>run-crm-ninja-server.bat</b> and open <b>http://localhost:8000</b>.</p></div>`;return}
+ if(!uData){M.innerHTML=`<p class="mute">Loading users…</p>`;if(!uBusy){uBusy=true;loadUsersAdmin().finally(()=>uBusy=false)}return}
+ if(uData.error){M.innerHTML=`<p class="mute">${esc(uData.error)}</p>`;return}
+ const R=[["owner","Owner"],["admin","Admin"],["manager","Manager"],["rep","Sales rep"],["viewer","View only"]],U=uData.users,act=U.filter(u=>u.active);
+ const roleSel=u=>`<select data-urole="${esc(u.id)}" aria-label="Role" ${u.id===uData.me?"disabled":""}>${R.map(([v,n])=>`<option value="${v}" ${u.role===v?"selected":""}>${n}</option>`).join("")}</select>`;
+ M.innerHTML=`<div class="set">
+ <section class="box"><h3>Add a user</h3><p class="mute">They sign in at this address with the username and password you set. Passwords need at least 10 characters.</p>
+  <form id="uAdd" class="grid2"><label>Username<input name="username" required autocomplete="off"></label><label>Full name<input name="name"></label><label>Email<input name="email" type="email"></label><label>Role<select name="role">${R.filter(([v])=>uData.meRole==="owner"||!["owner","admin"].includes(v)).map(([v,n])=>`<option value="${v}" ${v==="rep"?"selected":""}>${n}</option>`).join("")}</select></label><label class="full">Temporary password<input name="password" type="text" minlength="10" required autocomplete="off"></label><div class="full"><button class="pri">Add user</button></div></form></section>
+ <section class="box"><h3>Roles</h3><div class="scroll"><table><thead><tr><th>Role</th><th>Sees</th><th>Can</th></tr></thead><tbody>
+  <tr><td><b>Owner / Admin</b></td><td>All leads</td><td>Everything: settings, fields, users, import/export. Only Owners manage Owners and Admins.</td></tr>
+  <tr><td><b>Manager</b></td><td>Own, team members' and unassigned leads</td><td>Edit, reassign within their teams, delete and merge leads</td></tr>
+  <tr><td><b>Sales rep</b></td><td>Own${uData.repsSeeUnassigned?" and unassigned":""} leads</td><td>Edit own leads, claim unassigned, tasks and notes. No deletes or settings.</td></tr>
+  <tr><td><b>View only</b></td><td>Own${uData.repsSeeUnassigned?" and unassigned":""} leads</td><td>Read only</td></tr></tbody></table></div>
+  <label style="display:flex;gap:8px;align-items:center;color:var(--ink);margin-top:10px"><input type="checkbox" data-rsu ${uData.repsSeeUnassigned?"checked":""} style="width:18px;height:18px;min-height:18px"> Sales reps can see and claim unassigned leads</label></section></div>
+ <section class="box" style="margin-top:16px"><h3>Users <small class="mute" style="font-size:15px">${act.length} active</small></h3><div class="scroll"><table class="stack utable"><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Active</th><th>Last sign-in</th><th></th></tr></thead><tbody>
+ ${U.map(u=>`<tr${u.active?"":` style="opacity:.55"`}><td data-l="Name"><b>${esc(u.name)}</b>${u.id===uData.me?" (you)":""}</td><td data-l="Username">${esc(u.username)}</td><td data-l="Email">${esc(u.email||"")}</td><td data-l="Role">${roleSel(u)}</td><td data-l="Active"><input type="checkbox" data-uact="${esc(u.id)}" ${u.active?"checked":""} ${u.id===uData.me?"disabled":""} aria-label="Active"></td><td data-l="Last sign-in">${u.lastLogin?new Date(u.lastLogin).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"Never"}</td>
+ <td>${pwFor===u.id?`<form class="gedrow" data-upwform="${esc(u.id)}"><input name="pw" type="text" minlength="10" placeholder="New password" required autocomplete="off"><button class="pri">Set</button><button type="button" class="ghost" data-upwcancel>Cancel</button></form>`:`<button class="ghost sm" data-upw="${esc(u.id)}">Reset password</button>`}</td></tr>`).join("")}</tbody></table></div></section>
+ <section class="box" style="margin-top:16px"><h3>Teams</h3><p class="mute">Managers see and manage the leads of everyone on their teams.</p>
+  ${uData.teams.map(t=>`<div class="dupg" data-team="${t.id}"><div class="btns" style="align-items:center"><input value="${esc(t.name)}" data-tname style="flex:1 1 200px;width:auto" aria-label="Team name"><button class="pri sm" data-tsave="${t.id}">Save team</button><button class="danger sm" data-tdel="${t.id}">Delete team</button></div>
+   <p style="margin:10px 0 4px;font-weight:600">Managers</p><div class="chk">${act.filter(u=>["manager","admin","owner"].includes(u.role)).map(u=>`<label><input type="checkbox" data-tm="mgr" value="${esc(u.id)}" ${t.managers.includes(u.id)?"checked":""}>${esc(u.name)}</label>`).join("")||`<span class="mute">Give someone the Manager role first.</span>`}</div>
+   <p style="margin:10px 0 4px;font-weight:600">Members</p><div class="chk">${act.map(u=>`<label><input type="checkbox" data-tm="mem" value="${esc(u.id)}" ${t.members.includes(u.id)?"checked":""}>${esc(u.name)}</label>`).join("")}</div></div>`).join("")||`<p class="empty">No teams yet.</p>`}
+  <form id="tAdd" class="btns"><input name="name" placeholder="New team name" required style="flex:1 1 200px;width:auto"><button class="ghost">Add team</button></form></section>
+ <section class="box" style="margin-top:16px"><h3>Audit log</h3><p class="mute">Latest 200 changes: who did what, and when.</p><div id="auditBox"><button class="ghost sm" data-audit>Show audit log</button></div></section>`;
+}
+
 /* settings */
 let draftStages=null,draftFields=null,draftCF=null;
 function fieldEditor(list,p,saved){const used=k=>p==="f"?leads.filter(l=>(l.custom||{})[k]!==undefined&&(l.custom||{})[k]!=="").length:leads.filter(l=>contactsOf(l).some(c=>(c.custom||{})[k]!==undefined&&(c.custom||{})[k]!=="")).length;
  return list.map((f,i)=>{const isSaved=saved.some(x=>x.k===f.k),n=isSaved?used(f.k):0;return `<div class="frow${f.hidden?" fhid":""}"><div class="srow"><input type="text" value="${esc(f.n)}" data-${p}n="${i}" aria-label="Field name" placeholder="Field name"><select data-${p}t="${i}" aria-label="Type"><option value="text" ${f.type==="text"?"selected":""}>Text</option><option value="number" ${f.type==="number"?"selected":""}>Number</option><option value="date" ${f.type==="date"?"selected":""}>Date</option><option value="select" ${f.type==="select"?"selected":""}>Dropdown</option></select>${isSaved?`<button class="sm danger" data-${p}del="${esc(f.k)}" ${isAdmin?"":"disabled title=\"Admins only\""}>Delete…</button>`:`<button class="sm ghost" data-${p}rm="${i}" aria-label="Remove new field">✕</button>`}</div>
  ${f.type==="select"?`<input type="text" value="${esc((f.options||[]).join(", "))}" data-${p}o="${i}" placeholder="Options, comma separated" aria-label="Options" style="margin-bottom:6px">`:""}
- <div class="fopts"><label><input type="checkbox" data-${p}h="${i}" ${f.hidden?"checked":""}> Hidden</label><label><input type="checkbox" data-${p}e="${i}" ${f.hideEmpty?"checked":""}> Hide when empty</label><span class="mute">${isSaved?`${n} ${p==="f"?"lead":"lead"}${n===1?"":"s"} with data`:"new, not saved"}</span></div></div>`}).join("")||`<p class="empty">No custom fields yet.</p>`}
+ <div class="fopts"><label><input type="checkbox" data-${p}h="${i}" ${f.hidden?"checked":""}> Hidden</label><label><input type="checkbox" data-${p}e="${i}" ${f.hideEmpty?"checked":""}> Hide when empty</label>
+ <label>Can see <select data-${p}v="${i}" style="min-height:32px;font-size:13px;padding:2px 6px;width:auto">${[["","Everyone"],["manager","Managers & admins"],["admin","Admins only"]].map(([v,n])=>`<option value="${v}" ${(f.view||"")===v?"selected":""}>${n}</option>`).join("")}</select></label>
+ <label>Can edit <select data-${p}w="${i}" style="min-height:32px;font-size:13px;padding:2px 6px;width:auto">${[["","Everyone"],["manager","Managers & admins"],["admin","Admins only"]].map(([v,n])=>`<option value="${v}" ${(f.edit||"")===v?"selected":""}>${n}</option>`).join("")}</select></label><span class="mute">${isSaved?`${n} ${p==="f"?"lead":"lead"}${n===1?"":"s"} with data`:"new, not saved"}</span></div></div>`}).join("")||`<p class="empty">No custom fields yet.</p>`}
 function renderSettings(M){
  if(!draftStages)draftStages=stages().map(s=>({...s}));
  if(!draftFields)draftFields=fields().map(f=>({...f}));
@@ -486,7 +554,7 @@ function renderSettings(M){
   ${draftStages.map((s,i)=>`<div class="srow"><input type="text" value="${esc(s.n)}" data-sn="${i}" aria-label="Stage name"><input type="color" value="${esc(s.c)}" data-sc="${i}" aria-label="Colour"><select data-st="${i}" aria-label="Type"><option value="open" ${s.t==="open"?"selected":""}>Open</option><option value="won" ${s.t==="won"?"selected":""}>Won</option><option value="lost" ${s.t==="lost"?"selected":""}>Lost</option></select><button class="sm ghost" data-sup="${i}" aria-label="Move up" ${i?"":"disabled"}>↑</button><button class="sm ghost" data-sdn="${i}" aria-label="Move down" ${i<draftStages.length-1?"":"disabled"}>↓</button><button class="sm danger" data-sdel="${i}" ${cnt(s.k)||draftStages.length<2?"disabled":""} title="${cnt(s.k)} leads">✕</button></div>`).join("")}
   <div class="btns" style="margin-top:8px"><button class="ghost sm" data-sadd>+ Add stage</button><button class="pri sm" data-ssave>Save stages</button><button class="ghost sm" data-sreset>Undo changes</button></div>
  </section>
- <section class="box"><h3>Custom fields</h3><p class="mute">Rename, change type, hide, or hide when empty. Hiding keeps the data. <b>Delete</b> permanently erases the field and its data from every lead (admins only).</p>
+ <section class="box"><h3>Custom fields</h3><p class="mute">Rename, change type, hide, or hide when empty. Set who can see and edit each field${serverMode?" (enforced by the server)":" (enforced in the full version)"}. Hiding keeps the data. <b>Delete</b> permanently erases the field and its data from every lead (admins only).</p>
   ${fieldEditor(draftFields,"f",fields())}
   <div class="btns" style="margin-top:8px"><button class="ghost sm" data-fadd>+ Add field</button><button class="pri sm" data-fsave>Save fields</button></div>
  </section>
@@ -506,7 +574,7 @@ function renderSettings(M){
 /* drawer */
 function contactRow(c,i){const cu=c.custom||{};return `<div class="crow" data-ci="${i}"><input placeholder="Name" value="${esc(c.name||"")}" data-cf="name" aria-label="Contact name"><input placeholder="Title" value="${esc(c.title||"")}" data-cf="title" aria-label="Title"><input placeholder="Phone" type="tel" value="${esc(c.phone||"")}" data-cf="phone" aria-label="Phone"><input placeholder="Email" type="email" value="${esc(c.email||"")}" data-cf="email" aria-label="Email">
  <label>Other phones<input value="${esc((c.otherPhones||[]).join(", "))}" data-cl="otherPhones" placeholder="comma separated"></label><label>Other emails<input value="${esc((c.otherEmails||[]).join(", "))}" data-cl="otherEmails"></label><label>Links<input value="${esc((c.urls||[]).join(", "))}" data-cl="urls" placeholder="website, social"></label>
- ${cfields().filter(f=>visibleF(f,cu[f.k])).map(f=>`<label>${esc(f.n)}${f.type==="select"?`<select data-ccf="${esc(f.k)}"><option value=""></option>${(f.options||[]).map(o=>`<option ${o===cu[f.k]?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input value="${esc(cu[f.k]??"")}" data-ccf="${esc(f.k)}">`}</label>`).join("")}
+ ${cfields().filter(f=>visibleF(f,cu[f.k])).map(f=>{const dis=canEditF(f)?"":" disabled";return `<label>${esc(f.n)}${lockTag(f)}${f.type==="select"?`<select data-ccf="${esc(f.k)}"${dis}><option value=""></option>${(f.options||[]).map(o=>`<option ${o===cu[f.k]?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input value="${esc(cu[f.k]??"")}" data-ccf="${esc(f.k)}"${dis}>`}</label>`}).join("")}
  <div class="acts reach">${reach(c)}<button type="button" class="sm ghost" data-crm="${i}" style="margin-left:auto">Remove</button></div></div>`}
 function reach(c){const ph=(c.phone||"").replace(/[^\d+]/g,"");return (ph?`<a href="tel:${esc(ph)}" data-log="call">Call</a><a href="sms:${esc(ph)}" data-log="sms">Text</a>`:"")+(c.email?`<a href="mailto:${esc(c.email)}" data-log="email">Email</a>`:"")+(ph||c.email?`<span class="mute" style="font-size:13px">${esc([c.phone,c.email].filter(Boolean).join(" · "))}</span>`:"")}
 function origContacts(){const l=cur?leads.find(x=>x.id===cur.id)||cur:null;return l?contactsOf(l):[]}
@@ -514,9 +582,14 @@ function readContactRow(r){const base=r.dataset.ci!=="new"?origContacts()[+r.dat
  r.querySelectorAll("[data-cf]").forEach(i=>o[i.dataset.cf]=i.value.trim());r.querySelectorAll("[data-cl]").forEach(i=>o[i.dataset.cl]=i.value.split(",").map(s=>s.trim()).filter(Boolean));
  r.querySelectorAll("[data-ccf]").forEach(i=>{const v=i.value.trim();if(v)o.custom[i.dataset.ccf]=v;else delete o.custom[i.dataset.ccf]});return o}
 function readContacts(){return [...document.querySelectorAll("#fContacts .crow")].map(readContactRow).filter(c=>c.name||c.phone||c.email||c.title||(c.otherPhones||[]).length||(c.otherEmails||[]).length||Object.keys(c.custom||{}).length)}
-let showAllNow=false;
+let showAllNow=false,actF="all";
+const RANKS={viewer:0,rep:1,manager:2,admin:3,owner:3},NEEDS={"":0,everyone:0,manager:2,admin:3};
+const myRank=()=>serverMode?(RANKS[role]??1):3;
+const canSeeF=f=>myRank()>=(NEEDS[f.view||""]||0);
+const canEditF=f=>myRank()>=Math.max(NEEDS[f.view||""]||0,NEEDS[f.edit||""]||0);
+const lockTag=f=>canEditF(f)?"":`<span class="lock" title="Only ${f.edit==="admin"||f.view==="admin"?"admins":"managers and admins"} can change this">🔒</span>`;
 const hasV=v=>v!==undefined&&v!==null&&v!=="";
-const visibleF=(f,v)=>!f.hidden&&(showAllNow||!f.hideEmpty||hasV(v));
+const visibleF=(f,v)=>!f.hidden&&canSeeF(f)&&(showAllNow||!f.hideEmpty||hasV(v));
 function rerenderFields(){if(!$("drawer").classList.contains("open"))return;const l=cur?leads.find(x=>x.id===cur.id)||cur:{};
  const keep={};document.querySelectorAll("[data-cust]").forEach(i=>keep[i.dataset.cust]=i.value);const merged={...l,custom:{...(l.custom||{}),...keep}};
  $("fCustom").innerHTML=customInputs(merged);
@@ -524,10 +597,11 @@ function rerenderFields(){if(!$("drawer").classList.contains("open"))return;cons
  $("fContacts").innerHTML=rows.map(({ci,c})=>contactRow(c,ci)).join("")}
 function hiddenCount(l){let n=fields().filter(f=>!f.hidden&&f.hideEmpty&&!hasV((l.custom||{})[f.k])).length;return n}
 function customInputs(l){const n=hiddenCount(l);return `<label class="showall full"><input type="checkbox" id="fShowAll" ${showAllNow?"checked":""}> Show empty fields on this lead${n&&!showAllNow?` (${n} hidden)`:""}</label>`+fields().filter(f=>visibleF(f,(l.custom||{})[f.k])).map(f=>{const v=(l.custom||{})[f.k]??"";
- if(f.type==="select")return `<label>${esc(f.n)}<select data-cust="${esc(f.k)}"><option value=""></option>${(f.options||[]).map(o=>`<option ${o===v?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
- return `<label>${esc(f.n)}<input data-cust="${esc(f.k)}" type="${f.type==="number"?"number":f.type==="date"?"date":"text"}" value="${esc(v)}"></label>`}).join("")}
+ const dis=canEditF(f)?"":" disabled";
+ if(f.type==="select")return `<label>${esc(f.n)}${lockTag(f)}<select data-cust="${esc(f.k)}"${dis}><option value=""></option>${(f.options||[]).map(o=>`<option ${o===v?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
+ return `<label>${esc(f.n)}${lockTag(f)}<input data-cust="${esc(f.k)}" type="${f.type==="number"?"number":f.type==="date"?"date":"text"}" value="${esc(v)}"${dis}></label>`}).join("")}
 async function openLead(id){
- cur=id?leads.find(l=>l.id===id):null;const l=cur||{stage:stages()[0].k,owner:me};showAllNow=!!l.showAllFields;
+ cur=id?leads.find(l=>l.id===id):null;const l=cur||{stage:stages()[0].k,owner:me};showAllNow=!!l.showAllFields;actF="all";
  $("dName").textContent=cur?cur.name:"New lead";
  $("fName").value=l.name||"";$("fStage").innerHTML=stageOpts(stg(l.stage).k);$("fValue").value=l.value||"";$("fSource").value=l.source||"";$("fDesc").value=l.desc||"";$("fUrl").value=l.url||"";$("fAddr").value=l.address||"";$("fTags").value=(l.tags||[]).join(", ");
  $("fCustom").innerHTML=customInputs(l);
@@ -577,8 +651,11 @@ function drawDetail(){
  if(!cur)return;const l=leads.find(x=>x.id===cur.id)||cur;
  const T=tasks.filter(t=>t.leadId===l.id).sort((a,b)=>(a.done-b.done)||(a.due||"9").localeCompare(b.due||"9"));
  $("dTasks").innerHTML=T.map(x=>`<div class="task ${x.done?"done":""}" style="background:var(--panel2)"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${x.due?fmtDue(x.due)+" · ":""}${esc(nm(x.owner))}</small></div><button class="ghost sm" data-tdel="${esc(x.id)}" aria-label="Delete task">✕</button></div>`).join("")||`<p class="empty">No follow-ups yet.</p>`;
- const A=acts.filter(a=>a.leadId===l.id).sort((a,b)=>b.at-a.at);
- $("dActs").innerHTML=A.map(a=>`<div class="act" style="--c:${ACOL[a.type]||"var(--line)"}"><small>${ALAB[a.type]||"Note"}${a.outcome?" · "+esc(a.outcome):""} · ${esc(nm(a.by))} · ${when(a.at)}</small>${a.text?`<p>${esc(a.text)}</p>`:""}${a.type!=="stage"?`<button class="ghost sm" data-adel="${esc(a.id)}" aria-label="Delete entry">✕</button>`:""}</div>`).join("")||`<p class="empty">Nothing logged yet.</p>`;
+ const all=acts.filter(a=>a.leadId===l.id).sort((a,b)=>b.at-a.at);
+ const cnt=k=>k==="all"?all.length:all.filter(a=>a.type===k).length;
+ const A=actF==="all"?all:all.filter(a=>a.type===actF);
+ const chips=`<div class="afil" role="group" aria-label="Filter activity">${[["all","All"],["call","Calls"],["email","Emails"],["sms","Texts"],["meeting","Meetings"],["note","Notes"],["stage","Stage changes"]].filter(([k])=>k==="all"||cnt(k)).map(([k,n])=>`<button type="button" class="ghost" data-af="${k}" aria-pressed="${actF===k}">${n} ${cnt(k)}</button>`).join("")}</div>`;
+ $("dActs").innerHTML=(all.length?chips:"")+A.map(a=>`<div class="act" style="--c:${ACOL[a.type]||"var(--line)"}"><small>${ALAB[a.type]||"Note"}${a.outcome?" · "+esc(a.outcome):""} · ${esc(nm(a.by))} · ${when(a.at)}</small>${a.text?`<p>${esc(a.text)}</p>`:""}${a.type!=="stage"?`<button class="ghost sm" data-adel="${esc(a.id)}" aria-label="Delete entry">✕</button>`:""}</div>`).join("")||`<p class="empty">Nothing logged yet.</p>`;
  resolveNames([...A.map(a=>a.by),...T.map(t=>t.owner),l.owner]);
 }
 
@@ -698,6 +775,34 @@ async function exportCSV(){
  try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=filename;document.body.appendChild(a);a.click();a.remove();toast(`Exported ${L.length} leads`)}catch(e){toast("Couldn't export here")}
 }
 
+/* duplicates */
+const normName=n=>String(n||"").toLowerCase().replace(/&/g," and ").replace(/\b(inc|llc|ltd|corp|co|company|the)\b/g," ").replace(/[^a-z0-9]+/g,"");
+const normPhone=p=>{const d=String(p||"").replace(/\D/g,"");return d.length>=10?d.slice(-10):""};
+function findDups(){const keyMap=new Map(),parent={};const find=x=>parent[x]===x?x:(parent[x]=find(parent[x]));const union=(a,b)=>{parent[find(a)]=find(b)};
+ const ignored=new Set(LS.get("dupIgnore",[]));
+ for(const l of leads){parent[l.id]=l.id;const keys=[];const n=normName(l.name);if(n.length>=4)keys.push("n:"+n);
+  for(const c of contactsOf(l)){if(c.email)keys.push("e:"+c.email.toLowerCase().trim());[c.phone,...(c.otherPhones||[])].map(normPhone).filter(Boolean).forEach(p=>keys.push("p:"+p))}
+  for(const k of keys){if(keyMap.has(k))union(l.id,keyMap.get(k));else keyMap.set(k,l.id)}}
+ const groups={};for(const l of leads){(groups[find(l.id)]=groups[find(l.id)]||[]).push(l)}
+ return Object.values(groups).filter(g=>g.length>1&&!ignored.has(g.map(l=>l.id).sort().join("|")))}
+function renderDups(){const G=findDups();
+ $("dupBody").innerHTML=G.length?`<p class="mute">${G.length} group${G.length===1?"":"s"} of leads share a name, email or phone. Pick the lead to keep. Contacts, tags, tasks, notes and empty fields from the others are moved onto it, then the others are deleted.</p>`+G.map((g,i)=>{const keep=g.slice().sort((a,b)=>contactsOf(b).length-contactsOf(a).length||(b.updatedAt||0)-(a.updatedAt||0))[0].id;
+  return `<div class="dupg" data-dg="${i}">${g.map(l=>{const p=primary(l);return `<label><input type="radio" name="dg${i}" value="${esc(l.id)}" ${l.id===keep?"checked":""}><span><b>${esc(l.name)}</b> · ${esc(stg(l.stage).n)} · ${esc(nm(l.owner))}<br><span class="mute">${esc([p.name,p.phone,p.email].filter(Boolean).join(" · ")||"No contact")} · ${contactsOf(l).length} contact${contactsOf(l).length===1?"":"s"} · ${acts.filter(a=>a.leadId===l.id).length} activities</span></span></label>`}).join("")}
+  <div class="btns" style="margin-top:6px"><button class="pri sm" data-merge="${i}">Merge into selected</button><button class="ghost sm" data-dupskip="${i}">Not duplicates</button></div></div>`}).join(""):`<p>No duplicates found. Leads are compared by company name, contact email and phone number.</p>`;
+ return G}
+let dupGroups=[];
+async function mergeLeads(keepId,ids){const keep=leads.find(l=>l.id===keepId);if(!keep)return;const others=ids.filter(i=>i!==keepId).map(i=>leads.find(l=>l.id===i)).filter(Boolean);
+ const d=strip(keep),seen=new Set(contactsOf(keep).map(c=>(c.email||normPhone(c.phone)||c.name||"").toLowerCase()));d.contacts=contactsOf(keep).slice();d.custom={...(keep.custom||{})};d.tags=[...(keep.tags||[])];
+ for(const o of others){for(const c of contactsOf(o)){const k=(c.email||normPhone(c.phone)||c.name||"").toLowerCase();if(!k||!seen.has(k)){d.contacts.push(c);if(k)seen.add(k)}}
+  for(const [k,v] of Object.entries(o.custom||{}))if(!hasV(d.custom[k])&&hasV(v))d.custom[k]=v;
+  d.tags=[...new Set([...d.tags,...(o.tags||[])])];for(const f of ["source","url","address"])if(!d[f]&&o[f])d[f]=o[f];
+  if(o.desc&&o.desc!==d.desc)d.desc=[d.desc,o.desc].filter(Boolean).join("\n");d.value=Math.max(+d.value||0,+o.value||0);d.lastContact=Math.max(d.lastContact||0,o.lastContact||0);d.createdAt=Math.min(d.createdAt||Date.now(),o.createdAt||Date.now())}
+ d.updatedAt=Date.now();
+ try{await putLead(keepId,d);
+  for(const o of others){for(const t of tasks.filter(x=>x.leadId===o.id))await db.doc("tasks/"+t.id).set({...strip(t),leadId:keepId});for(const a of acts.filter(x=>x.leadId===o.id))await db.doc("activities/"+a.id).set({...strip(a),leadId:keepId});await db.doc("leads/"+o.id).delete()}
+  await db.doc("activities/"+uid()).set({leadId:keepId,type:"note",text:`Merged ${others.length} duplicate lead${others.length===1?"":"s"} into this one: ${others.map(o=>o.name).join(", ")}`,outcome:"",by:me||"",at:Date.now()});
+  toast(`Merged ${others.length+1} leads into ${keep.name}`)}catch(e){toast(serverMode&&e.message?e.message:"Merge stopped: couldn't save")}}
+
 /* field delete (admins only) */
 let fdTarget=null;
 function openFieldDelete(kind,k){if(!isAdmin){toast("Only admins can delete fields");return}
@@ -724,15 +829,19 @@ $("addLead").onclick=()=>openLead(null);$("importBtn").onclick=openImport;
 $("addContact").onclick=()=>{$("fContacts").insertAdjacentHTML("beforeend",contactRow({},"new"));$("fContacts").lastElementChild.querySelector("input").focus()};
 $("q").value=F.q||"";
 let qt=0;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{setF({q:e.target.value.trim()});if(view==="tasks"||view==="settings")location.hash="#leads"},150)});
-document.addEventListener("keydown",e=>{if(e.key==="Escape")["fdelOv","saveList","imp","drawer"].forEach(id=>$(id).classList.contains("open")&&closeOv(id));
+document.addEventListener("keydown",e=>{if(e.key==="Escape")["dupOv","fdelOv","saveList","imp","drawer"].forEach(id=>$(id).classList.contains("open")&&closeOv(id));
  if(e.key==="Enter"){const c=e.target.closest&&e.target.closest(".card,[data-open]");if(c&&!e.target.matches("input,select,textarea,a"))location.hash=leadHref(c.dataset.id||c.dataset.open)}});
 $("tf").addEventListener("submit",async e=>{e.preventDefault();const text=$("tText").value.trim();if(!text||!cur)return;
  try{await db.doc("tasks/"+uid()).set({leadId:cur.id,text,due:$("tDue").value||"",owner:me||"",done:false,doneAt:0,createdAt:Date.now()});$("tText").value="";$("tDue").value=""}catch(err){toast("Couldn't add task")}});
 $("aSave").onclick=async()=>{if(!cur)return;const text=$("aText").value.trim(),type=$("aType").value,out=$("aOut").value;if(!text&&!out)return;await logAct(cur.id,type,text,out);$("aText").value="";$("aOut").value="";
  const l=leads.find(x=>x.id===cur.id);if(l&&type!=="note"&&stg(l.stage).k===stages()[0].k&&stages()[1]&&stages()[1].t==="open")patchLead(l.id,{stage:stages()[1].k})};
-document.addEventListener("submit",async e=>{const f=e.target.closest("[data-gform]");if(!f)return;e.preventDefault();const v=views.find(x=>x.id===f.dataset.gform),nn=$("gName").value.trim();editingG="";if(v&&nn&&nn!==v.name){try{await db.doc("views/"+v.id).set({...strip(v),name:nn});toast("Renamed")}catch(err){toast("Couldn't rename")}}render()});
+document.addEventListener("submit",async e=>{
+ if(e.target.id==="uAdd"){e.preventDefault();const fd=Object.fromEntries(new FormData(e.target));try{await api("POST","/api/admin/users",fd);toast(`Added ${fd.name||fd.username}`);e.target.reset()}catch(err){toast(err.message)}loadUsersAdmin();return}
+ if(e.target.id==="tAdd"){e.preventDefault();const fd=Object.fromEntries(new FormData(e.target));try{await api("POST","/api/admin/teams",fd);toast("Team added")}catch(err){toast(err.message)}loadUsersAdmin();return}
+ const pf=e.target.closest("[data-upwform]");if(pf){e.preventDefault();try{await api("PATCH","/api/admin/users/"+pf.dataset.upwform,{password:pf.querySelector("input").value});toast("Password changed");pwFor=""}catch(err){toast(err.message)}loadUsersAdmin();return}
+ const f=e.target.closest("[data-gform]");if(!f)return;e.preventDefault();const v=views.find(x=>x.id===f.dataset.gform),nn=$("gName").value.trim(),vis=$("gVis").value;editingG="";if(v&&nn&&(nn!==v.name||vis!==(v.visibility||"team"))){try{await db.doc("views/"+v.id).set({...strip(v),name:nn,visibility:vis});toast("Saved")}catch(err){toast("Couldn't rename")}}render()});
 $("slForm").addEventListener("submit",async e=>{e.preventDefault();const name=$("slName").value.trim();if(!name)return;const id=uid();
- try{await db.doc("views/"+id).set({name,filter:{...F},createdBy:me||"",createdAt:Date.now(),order:views.length?Math.max(...views.map(v=>v.order??views.length))+1:0});activeList=id;closeOv("saveList");toast("Lead Group saved for the team")}catch(err){toast("Couldn't save Lead Group")}});
+ try{await db.doc("views/"+id).set({name,visibility:$("slVis").value,filter:{...F},createdBy:me||"",createdAt:Date.now(),order:views.length?Math.max(...views.map(v=>v.order??views.length))+1:0});activeList=id;closeOv("saveList");toast($("slVis").value==="private"?"Private Lead Group saved":"Lead Group saved for the team")}catch(err){toast("Couldn't save Lead Group")}});
 
 document.addEventListener("click",async e=>{
  const t=e.target;
@@ -747,6 +856,17 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-new]")){openLead(null);return}
  if(t.closest("[data-import]")){openImport();return}
  if(t.closest("[data-loadimp]")){loadPending();return}
+ const rd=t.closest("[data-rdays]");if(rd){repDays=+rd.dataset.rdays;LS.set("repDays",repDays);render();return}
+ const up=t.closest("[data-upw]");if(up){pwFor=up.dataset.upw;render();setTimeout(()=>{const i=document.querySelector("[data-upwform] input");if(i)i.focus()},0);return}
+ if(t.closest("[data-upwcancel]")){pwFor="";render();return}
+ const ts=t.closest("[data-tsave]");if(ts){const box=ts.closest("[data-team]");const pick=k=>[...box.querySelectorAll(`[data-tm=${k}]:checked`)].map(i=>i.value);
+  try{await api("PATCH","/api/admin/teams/"+ts.dataset.tsave,{name:box.querySelector("[data-tname]").value,managers:pick("mgr"),members:pick("mem")});toast("Team saved")}catch(err){toast(err.message)}loadUsersAdmin();return}
+ const td2=t.closest("[data-tdel]");if(td2){try{await api("DELETE","/api/admin/teams/"+td2.dataset.tdel);toast("Team deleted")}catch(err){toast(err.message)}loadUsersAdmin();return}
+ if(t.closest("[data-audit]")){try{const rows=await api("GET","/api/admin/audit");$("auditBox").innerHTML=`<div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>What</th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="When">${new Date(r.at).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}</td><td data-l="Who">${esc(r.user)}</td><td data-l="Action">${esc(r.action)}</td><td data-l="What">${esc({leads:"Lead",tasks:"Task",activities:"Activity",views:"Lead Group",config:"Settings",users:"User",teams:"Team",settings:"Access setting"}[r.collection]||r.collection)}${r.name?": "+esc(r.name):""}</td></tr>`).join("")}</tbody></table></div>`}catch(err){toast(err.message)}return}
+ if(t.closest("[data-dups]")){dupGroups=renderDups();openOv("dupOv");return}
+ const mg=t.closest("[data-merge]");if(mg){const g=dupGroups[+mg.dataset.merge];const keep=document.querySelector(`input[name="dg${mg.dataset.merge}"]:checked`);if(g&&keep){mg.disabled=true;mg.textContent="Merging…";await mergeLeads(keep.value,g.map(l=>l.id));setTimeout(()=>{dupGroups=renderDups()},600)}return}
+ const ds=t.closest("[data-dupskip]");if(ds){const g=dupGroups[+ds.dataset.dupskip];if(g){const ig=LS.get("dupIgnore",[]);ig.push(g.map(l=>l.id).sort().join("|"));LS.set("dupIgnore",ig);dupGroups=renderDups()}return}
+ const af=t.closest("[data-af]");if(af){actF=af.dataset.af;drawDetail();return}
  if(t.closest("[data-backup]")){const txt=JSON.stringify(backupData()),filename=`crm-ninja-backup-${today()}.json`;
   if(dl){try{await dl.save({filename,data:txt});toast("Backup saved")}catch(err){toast("Backup was cancelled")}}
   else{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"application/json"}));a.download=filename;document.body.appendChild(a);a.click();a.remove();toast("Backup downloaded")}return}
@@ -796,6 +916,9 @@ document.addEventListener("input",e=>{const t=e.target;
 });
 document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.done){toggleTask(t.dataset.done,t.checked);return}
+ if(t.dataset.urole){try{await api("PATCH","/api/admin/users/"+t.dataset.urole,{role:t.value});toast("Role updated")}catch(err){toast(err.message)}loadUsersAdmin();return}
+ if(t.dataset.uact){try{await api("PATCH","/api/admin/users/"+t.dataset.uact,{active:t.checked});toast(t.checked?"User reactivated":"User deactivated")}catch(err){toast(err.message)}loadUsersAdmin();return}
+ if(t.dataset.rsu!==undefined){try{await api("PATCH","/api/admin/settings",{repsSeeUnassigned:t.checked});toast("Saved")}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(t.dataset.restore!==undefined&&t.files&&t.files[0]){try{const j=JSON.parse(await t.files[0].text());if(!j||!j.leads)throw 0;pending=j;location.hash="#leads";render();toast("File read. Click \"Load them now\" to add it.")}catch(err){toast("That isn't a CRM Ninja backup or Close import file")}t.value="";return}
  if(t.dataset.gshow!==undefined){gShowOwner=t.checked;LS.set("gShowOwner",gShowOwner);render();return}
  if(t.dataset.gsort!==undefined&&t.value){const k=t.value,cmp=(a,b)=>(a.name||"").localeCompare(b.name||"",undefined,{sensitivity:"base"});
@@ -807,6 +930,10 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.ft!==undefined){draftFields[+t.dataset.ft].type=t.value;render();return}
  if(t.dataset.xt!==undefined){draftCF[+t.dataset.xt].type=t.value;render();return}
  if(t.dataset.fh!==undefined){draftFields[+t.dataset.fh].hidden=t.checked;return}
+ if(t.dataset.fv!==undefined){draftFields[+t.dataset.fv].view=t.value;return}
+ if(t.dataset.fw!==undefined){draftFields[+t.dataset.fw].edit=t.value;return}
+ if(t.dataset.xv!==undefined){draftCF[+t.dataset.xv].view=t.value;return}
+ if(t.dataset.xw!==undefined){draftCF[+t.dataset.xw].edit=t.value;return}
  if(t.dataset.fe!==undefined){draftFields[+t.dataset.fe].hideEmpty=t.checked;return}
  if(t.dataset.xh!==undefined){draftCF[+t.dataset.xh].hidden=t.checked;return}
  if(t.dataset.xe!==undefined){draftCF[+t.dataset.xe].hideEmpty=t.checked;return}
@@ -841,8 +968,8 @@ function localDb(){
 }
 function applyRoleUI(){
  const canWrite=!meInfo||meInfo.canWrite,canDel=!serverMode||meInfo.isManager;
- document.body.classList.toggle("ro",!canWrite);document.body.classList.toggle("nodel",!canDel);document.body.classList.toggle("noadmin",!isAdmin);
- if(serverMode&&meInfo){const top=document.querySelector(".top");top.insertAdjacentHTML("beforeend",`<div class="who"><span>${esc(meInfo.name)} <small>${esc({owner:"Owner",admin:"Admin",manager:"Manager",rep:"Sales rep",viewer:"View only"}[meInfo.role]||meInfo.role)}</small></span>${isAdmin?`<a href="/admin/" class="ebtn">Users &amp; teams</a>`:""}<form method="post" action="/logout/"><input type="hidden" name="csrfmiddlewaretoken" value="${esc(csrf())}"><button class="ghost sm">Sign out</button></form></div>`)}}
+ document.body.classList.toggle("ro",!canWrite);document.body.classList.toggle("srv",serverMode);document.body.classList.toggle("nodel",!canDel);document.body.classList.toggle("noadmin",!isAdmin);
+ if(serverMode&&meInfo){const top=document.querySelector(".top");top.insertAdjacentHTML("beforeend",`<div class="who"><span>${esc(meInfo.name)} <small>${esc({owner:"Owner",admin:"Admin",manager:"Manager",rep:"Sales rep",viewer:"View only"}[meInfo.role]||meInfo.role)}</small></span>${isAdmin?`<a href="/admin/" class="ebtn" title="Database admin: records, audit log, settings">Advanced admin</a>`:""}<form method="post" action="/logout/"><input type="hidden" name="csrfmiddlewaretoken" value="${esc(csrf())}"><button class="ghost sm">Sign out</button></form></div>`)}}
 /* server mode: the Django API (docker compose version) */
 const csrf=()=>(document.cookie.match(/(?:^|; )csrftoken=([^;]+)/)||[])[1]||"";
 async function api(method,url,body){

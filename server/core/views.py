@@ -61,6 +61,9 @@ def collection(request, collection):
     if collection not in COLLECTIONS:
         return Response({"detail": "Not found"}, status=404)
     rows = access.visible(request.user, collection).values("rid", "data")
+    if collection == "leads":
+        rules = access.field_rules()
+        return Response([{"id": r["rid"], "data": access.strip_hidden(request.user, r["data"], rules)} for r in rows])
     return Response([{"id": r["rid"], "data": r["data"]} for r in rows])
 
 
@@ -96,6 +99,10 @@ def record(request, collection, rid):
     if not ok:
         return Response({"detail": why}, status=403)
     before = existing.data if existing else None
+    if collection == "leads":
+        data = access.protect_fields(u, data, before)
+    if collection == "views" and existing and existing.created_by_id and existing.created_by_id != u.id:
+        data = {**data, "visibility": (existing.data or {}).get("visibility", "team")} if not u.is_admin_role else data
     if existing:
         existing.data = data
         existing.owner = new_owner if collection == "leads" else existing.owner
@@ -105,3 +112,166 @@ def record(request, collection, rid):
         Record.objects.create(collection=collection, rid=rid, data=data, owner=new_owner, lead_id=lead_id, created_by=u)
     audit(request, "update" if existing else "create", collection, rid, before, data)
     return Response({"ok": True})
+
+
+# ---------- Users & teams (admins) ----------
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from .models import Team
+
+ROLES = [r for r, _ in User.Role.choices]
+
+
+def admin_only(request):
+    return request.user.is_admin_role
+
+
+def user_admin_json(u):
+    return {**user_json(u), "username": u.username, "active": u.is_active,
+            "lastLogin": u.last_login.isoformat() if u.last_login else None,
+            "teams": list(u.teams.values_list("id", flat=True))}
+
+
+def team_json(t):
+    return {"id": t.id, "name": t.name, "managers": [str(i) for i in t.managers.values_list("id", flat=True)],
+            "members": [str(i) for i in t.members.values_list("id", flat=True)]}
+
+
+def can_touch(actor, target_role, target=None):
+    """Only owners can create, change or remove owners and admins."""
+    if actor.role == User.Role.OWNER or actor.is_superuser:
+        return True
+    if target_role in (User.Role.OWNER, User.Role.ADMIN):
+        return False
+    if target is not None and target.role in (User.Role.OWNER, User.Role.ADMIN):
+        return False
+    return True
+
+
+@api_view(["GET", "POST"])
+def admin_users(request):
+    if not admin_only(request):
+        return Response({"detail": "Only admins can manage users."}, status=403)
+    if request.method == "GET":
+        return Response({"users": [user_admin_json(u) for u in User.objects.order_by("-is_active", "name", "username")],
+                         "teams": [team_json(t) for t in Team.objects.order_by("name")],
+                         "repsSeeUnassigned": access.settings_row().reps_see_unassigned, "me": str(request.user.id),
+                         "meRole": request.user.role})
+    d = request.data
+    username = (d.get("username") or "").strip()
+    role = d.get("role") or User.Role.REP
+    if not username or role not in ROLES:
+        return Response({"detail": "Username and a valid role are required."}, status=400)
+    if not can_touch(request.user, role):
+        return Response({"detail": "Only the Owner can add Owners or Admins."}, status=403)
+    if User.objects.filter(username__iexact=username).exists():
+        return Response({"detail": "That username is taken."}, status=400)
+    pw = d.get("password") or ""
+    u = User(username=username, name=(d.get("name") or "").strip(), email=(d.get("email") or "").strip(), role=role)
+    try:
+        validate_password(pw, u)
+    except ValidationError as e:
+        return Response({"detail": " ".join(e.messages)}, status=400)
+    u.set_password(pw)
+    u.is_staff = role in (User.Role.OWNER, User.Role.ADMIN)
+    u.save()
+    audit(request, "create", "users", str(u.id), None, {"username": u.username, "role": u.role})
+    return Response(user_admin_json(u))
+
+
+@api_view(["PATCH"])
+def admin_user(request, uid):
+    if not admin_only(request):
+        return Response({"detail": "Only admins can manage users."}, status=403)
+    u = User.objects.filter(pk=uid).first()
+    if not u:
+        return Response({"detail": "Not found"}, status=404)
+    d = request.data
+    new_role = d.get("role", u.role)
+    if new_role not in ROLES:
+        return Response({"detail": "Invalid role."}, status=400)
+    if not can_touch(request.user, new_role, u):
+        return Response({"detail": "Only the Owner can change Owners or Admins."}, status=403)
+    if u == request.user and ("role" in d and new_role != u.role or d.get("active") is False):
+        return Response({"detail": "You can't change your own role or deactivate yourself."}, status=400)
+    if u.role == User.Role.OWNER and new_role != User.Role.OWNER and User.objects.filter(role=User.Role.OWNER, is_active=True).count() <= 1:
+        return Response({"detail": "There must always be at least one Owner."}, status=400)
+    before = {"role": u.role, "active": u.is_active, "name": u.name, "email": u.email}
+    for k, attr in (("name", "name"), ("email", "email")):
+        if k in d:
+            setattr(u, attr, (d.get(k) or "").strip())
+    u.role = new_role
+    if "active" in d:
+        u.is_active = bool(d["active"])
+    if d.get("password"):
+        try:
+            validate_password(d["password"], u)
+        except ValidationError as e:
+            return Response({"detail": " ".join(e.messages)}, status=400)
+        u.set_password(d["password"])
+    u.is_staff = u.role in (User.Role.OWNER, User.Role.ADMIN)
+    u.save()
+    audit(request, "update", "users", str(u.id), before, {"role": u.role, "active": u.is_active, "name": u.name, "email": u.email, "passwordChanged": bool(d.get("password"))})
+    return Response(user_admin_json(u))
+
+
+@api_view(["POST"])
+def admin_teams(request):
+    if not admin_only(request):
+        return Response({"detail": "Only admins can manage teams."}, status=403)
+    name = (request.data.get("name") or "").strip()
+    if not name or Team.objects.filter(name__iexact=name).exists():
+        return Response({"detail": "Give the team a new, unique name."}, status=400)
+    t = Team.objects.create(name=name)
+    audit(request, "create", "teams", str(t.id), None, team_json(t))
+    return Response(team_json(t))
+
+
+@api_view(["PATCH", "DELETE"])
+def admin_team(request, tid):
+    if not admin_only(request):
+        return Response({"detail": "Only admins can manage teams."}, status=403)
+    t = Team.objects.filter(pk=tid).first()
+    if not t:
+        return Response({"detail": "Not found"}, status=404)
+    before = team_json(t)
+    if request.method == "DELETE":
+        t.delete()
+        audit(request, "delete", "teams", str(tid), before, None)
+        return Response({"ok": True})
+    d = request.data
+    if "name" in d and d["name"].strip():
+        t.name = d["name"].strip()
+        t.save()
+    if "managers" in d:
+        t.managers.set(User.objects.filter(pk__in=[int(x) for x in d["managers"] if str(x).isdigit()]))
+    if "members" in d:
+        t.members.set(User.objects.filter(pk__in=[int(x) for x in d["members"] if str(x).isdigit()]))
+    audit(request, "update", "teams", str(t.id), before, team_json(t))
+    return Response(team_json(t))
+
+
+@api_view(["PATCH"])
+def admin_settings(request):
+    if not admin_only(request):
+        return Response({"detail": "Only admins can change this."}, status=403)
+    row = access.settings_row()
+    if "repsSeeUnassigned" in request.data:
+        row.reps_see_unassigned = bool(request.data["repsSeeUnassigned"])
+        row.save()
+        audit(request, "update", "settings", "access", None, {"repsSeeUnassigned": row.reps_see_unassigned})
+    return Response({"repsSeeUnassigned": row.reps_see_unassigned})
+
+
+@api_view(["GET"])
+def admin_audit(request):
+    if not admin_only(request):
+        return Response({"detail": "Only admins can see the audit log."}, status=403)
+    rows = AuditLog.objects.select_related("user")[:200]
+    return Response([{"at": r.at.isoformat(), "user": r.user.display_name if r.user else "", "action": r.action,
+                      "collection": r.collection, "rid": r.rid, "name": _label(r)} for r in rows])
+
+
+def _label(r):
+    d = r.after if isinstance(r.after, dict) else r.before if isinstance(r.before, dict) else {}
+    return str(d.get("name") or d.get("text") or d.get("username") or "")[:80]
