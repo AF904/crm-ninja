@@ -12,6 +12,7 @@ urlpatterns = [
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("api/me", views.me),
     path("api/users", views.users),
+    path("api/prefs", views.prefs),
     path("api/config/main", views.config),
     path("api/admin/users", views.admin_users),
     path("api/admin/users/<int:uid>", views.admin_user),

@@ -14,6 +14,7 @@ class User(AbstractUser):
 
     name = models.CharField(max_length=150, blank=True)
     role = models.CharField(max_length=10, choices=Role.choices, default=Role.REP)
+    prefs = models.JSONField(default=dict, blank=True, help_text="Personal screen settings, e.g. Leads table columns.")
 
     def __str__(self):
         return self.name or self.get_username()

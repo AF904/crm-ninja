@@ -34,7 +34,24 @@ def app(request):
 def me(request):
     u = request.user
     return Response({**user_json(u), "isAdmin": u.is_admin_role, "isManager": u.is_manager_role,
-                     "canWrite": u.role != User.Role.VIEWER or u.is_superuser})
+                     "canWrite": u.role != User.Role.VIEWER or u.is_superuser, "prefs": u.prefs or {}})
+
+
+@api_view(["PUT"])
+def prefs(request):
+    """Merge personal screen settings (only for the signed-in user)."""
+    d = request.data if isinstance(request.data, dict) else {}
+    p = dict(request.user.prefs or {})
+    for k, v in d.items():
+        if v is None:
+            p.pop(k, None)
+        else:
+            p[k] = v
+    if len(str(p)) > 200_000:
+        return Response({"detail": "Settings too large."}, status=400)
+    request.user.prefs = p
+    request.user.save(update_fields=["prefs"])
+    return Response({"ok": True})
 
 
 @api_view(["GET"])

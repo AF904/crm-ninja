@@ -122,6 +122,15 @@ th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-a
 th{color:var(--mute);font-weight:600;font-size:14px;white-space:nowrap}
 th button{background:none;min-height:32px;padding:0;color:inherit;font-weight:600}
 td select{min-height:34px;padding:2px 6px;font-size:14px;width:auto;max-width:150px}
+.ltab{table-layout:fixed}.ltab th,.ltab td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ltab td select{max-width:100%}
+.ltab th{position:relative;user-select:none}.ltab th[data-col]{cursor:grab}.ltab th button{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.crz{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;z-index:2}.crz:hover,.crz.on{background:linear-gradient(90deg,transparent 3px,var(--teal) 3px,var(--teal) 5px,transparent 5px)}
+.ltab th.cl::before,.ltab th.cr::after{content:"";position:absolute;top:4px;bottom:4px;width:3px;background:var(--yel);border-radius:2px}.ltab th.cl::before{left:-2px}.ltab th.cr::after{right:-2px}.ltab th.drag{opacity:.4}
+.colwrap{position:relative}.colpop{position:absolute;right:0;top:calc(100% + 6px);z-index:15;width:min(380px,92vw);background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 50px #0009;padding:12px}
+.colhead{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}.colpop input[type=search]{min-height:38px;font-size:14px;margin-bottom:6px}
+.collist{max-height:300px;overflow-y:auto;display:grid;gap:2px}.collist label{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;padding:4px 6px;border-radius:8px}.collist label:hover{background:var(--panel)}.collist input{width:16px;height:16px;min-height:16px}
+.colbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+@media(max-width:700px){.ltab{width:100%!important;table-layout:auto}.ltab colgroup{display:none}.ltab th,.ltab td{white-space:normal}}
 tr.row{cursor:pointer}tr.row:hover{background:var(--panel)}
 .lnk{color:var(--ink);font-weight:700;text-decoration:none;border-bottom:1px dashed var(--mute)}.lnk:hover,.lnk:focus-visible{color:var(--teal);border-bottom-color:var(--teal)}
 a.ebtn{display:inline-flex;align-items:center;min-height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-weight:600;font-size:14px}a.ebtn:hover{border-color:var(--teal);color:var(--teal)}
@@ -447,10 +456,54 @@ function renderBoard(M){
   ${cs.map(l=>{const nt=openTasksFor(l.id)[0],p=primary(l);return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a><div class="meta"><span>${esc(p.name||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span><span>${(l.tags||[]).slice(0,2).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}</section>`}).join("")}</div>`;
 }
 
-const COLS=[["name","Lead"],["contact","Contact"],["phone","Phone"],["email","Email"],["stage","Stage"],["value","Value"],["owner","Owner"],["tags","Tags"],["lastContact","Last contact"],["next","Next task"]];
-function sortVal(l,k){const p=primary(l);switch(k){case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
+/* per-user preferences: saved on the server in the full version, in this browser otherwise */
+let PREFS=null,prefT=0,prefPending={};
+function prefs(){if(!PREFS)PREFS=serverMode&&meInfo?{...(meInfo.prefs||{})}:LS.get("prefs",{});return PREFS}
+function setPref(k,v){prefs();if(v===undefined||v===null)delete PREFS[k];else PREFS[k]=v;
+ if(serverMode){prefPending[k]=v??null;clearTimeout(prefT);prefT=setTimeout(()=>{const body=prefPending;prefPending={};api("PUT","/api/prefs",body).catch(()=>{})},600)}else LS.set("prefs",PREFS)}
+
+/* Leads table columns */
+const BASE_COLS=[["name","Lead",230],["contact","Contact",170],["title","Contact title",150],["phone","Phone",160],["email","Email",220],["stage","Stage",160],["value","Value",110],["owner","Owner",160],["source","Source",160],["tags","Tags",170],["lastContact","Last contact",130],["next","Next task",220],["created","Created",120],["updated","Updated",120],["url","Website",200],["address","Address",240],["desc","About",240],["ncontacts","Contacts",100]];
+const STD_COLS=["name","contact","phone","email","stage","value","owner","tags","lastContact","next"];
+function allCols(){return[...BASE_COLS,...fields().filter(f=>canSeeF(f)&&!f.hidden).map(f=>["c:"+f.k,f.n,160]),...cfields().filter(f=>canSeeF(f)&&!f.hidden).map(f=>["cc:"+f.k,f.n+" (contact)",160])]}
+const colMeta=()=>Object.fromEntries(allCols().map(([k,n,w])=>[k,{n,w}]));
+function normCols(list){const m=colMeta();let out=(list||[]).filter(c=>c&&m[c.k]).map(c=>({k:c.k,w:Math.max(60,+c.w||m[c.k].w)}));if(!out.some(c=>c.k==="name"))out.unshift({k:"name",w:m.name.w});return out}
+const stdCols=()=>normCols(STD_COLS.map(k=>({k})));
+const teamCols=()=>cfg&&Array.isArray(cfg.leadColumns)&&cfg.leadColumns.length?normCols(cfg.leadColumns):null;
+const myDefaultCols=()=>Array.isArray(prefs().colsDefault)?normCols(prefs().colsDefault):null;
+function curCols(){const c=prefs().cols;return Array.isArray(c)&&c.length?normCols(c):(myDefaultCols()||teamCols()||stdCols())}
+function saveCols(c){setPref("cols",c.map(x=>({k:x.k,w:Math.round(x.w)})))}
+let colPop=false,dragCol=null;
+const dShort=t=>t?new Date(t).toLocaleDateString([], {month:"short",day:"numeric",year:"2-digit"}):"";
+function cellHTML(l,k){const p=primary(l);
+ switch(k){
+  case"name":return `<a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a>${contactsOf(l).length>1?` <span class="mute" style="font-size:13px">+${contactsOf(l).length-1}</span>`:""}`;
+  case"contact":return esc(p.name||"");case"title":return esc(p.title||"");case"phone":return esc(p.phone||"");case"email":return esc(p.email||"");
+  case"stage":return `<select data-istage="${esc(l.id)}" aria-label="Stage">${stageOpts(stg(l.stage).k)}</select>`;
+  case"value":return l.value?money(l.value):"";
+  case"owner":return `<select data-iowner="${esc(l.id)}" aria-label="Owner">${ownerOpts(l.owner||"")}</select>`;
+  case"source":return esc(l.source||"");case"tags":return(l.tags||[]).map(x=>`<span class="pill">${esc(x)}</span>`).join("");
+  case"lastContact":return ago(l.lastContact);
+  case"next":{const nt=openTasksFor(l.id)[0];return nt?esc(nt.text)+(nt.due?" · "+fmtDue(nt.due):""):""}
+  case"created":return dShort(l.createdAt);case"updated":return dShort(l.updatedAt);
+  case"url":return l.url&&/^https?:\/\//i.test(l.url)?`<a href="${esc(l.url)}" target="_blank" rel="noopener" style="color:var(--teal)">${esc(l.url.replace(/^https?:\/\/(www\.)?/i,""))}</a>`:esc(l.url||"");
+  case"address":return esc(l.address||"");case"desc":return esc(l.desc||"");case"ncontacts":return String(contactsOf(l).length);
+ }
+ if(k.startsWith("c:"))return esc((l.custom||{})[k.slice(2)]??"");
+ if(k.startsWith("cc:"))return esc((p.custom||{})[k.slice(3)]??"");
+ return ""}
+function sortVal(l,k){const p=primary(l);if(k.startsWith("c:")){const v=(l.custom||{})[k.slice(2)];return typeof v==="number"?v:String(v??"").toLowerCase()}if(k.startsWith("cc:"))return String((p.custom||{})[k.slice(3)]??"").toLowerCase();switch(k){case"title":return(p.title||"").toLowerCase();case"source":return(l.source||"").toLowerCase();case"created":return l.createdAt||0;case"updated":return l.updatedAt||0;case"url":return(l.url||"").toLowerCase();case"address":return(l.address||"").toLowerCase();case"desc":return(l.desc||"").toLowerCase();case"ncontacts":return contactsOf(l).length;case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
+function colPopHTML(){const cur=curCols(),on=new Set(cur.map(c=>c.k)),all=allCols();
+ return `<div class="colpop" role="dialog" aria-label="Choose columns"><div class="colhead"><b>Columns</b><span class="mute" style="font-size:13px">${on.size} shown · drag headers to reorder · drag edges to resize</span></div>
+ <input type="search" placeholder="Find a field…" data-colq aria-label="Find a field" value="${esc(colQ)}">
+ <div class="collist">${all.filter(([k,n])=>!colQ||n.toLowerCase().includes(colQ.toLowerCase())).map(([k,n])=>`<label><input type="checkbox" data-colon="${esc(k)}" ${on.has(k)?"checked":""} ${k==="name"?"disabled":""}> ${esc(n)}</label>`).join("")}</div>
+ <div class="colbtns"><button class="sm pri" data-colsave="me">Save as my default</button>${isAdmin?`<button class="sm" data-colsave="team">Save as team default</button>`:""}
+ ${myDefaultCols()?`<button class="sm ghost" data-colreset="me">Reset to my default</button>`:""}${teamCols()?`<button class="sm ghost" data-colreset="team">Reset to team default</button>`:""}<button class="sm ghost" data-colreset="std">Reset to standard</button></div>
+ <p class="mute" style="font-size:12px;margin:6px 0 0">Your changes are kept automatically${serverMode?" on your account":" in this browser"}.</p></div>`}
+let colQ="";
 function renderList(M){
- const L=filtered().sort((a,b)=>{const x=sortVal(a,sortK),y=sortVal(b,sortK);return(x<y?-1:x>y?1:0)*sortD});
+ const emp=v=>v===""||v===null||v===undefined;
+ const L=filtered().sort((a,b)=>{const x=sortVal(a,sortK),y=sortVal(b,sortK);if(emp(x)!==emp(y))return emp(x)?1:-1;return(x<y?-1:x>y?1:0)*sortD});
  const visSel=L.filter(l=>sel.has(l.id));
  const list=orderedViews();resolveNames(list.map(v=>v.createdBy));
  M.innerHTML=`<div class="lwrap"><aside class="lists"><div class="ghead"><h3>Lead Groups</h3>${list.length>1?`<select data-gsort aria-label="Sort Lead Groups"><option value="">Sort…</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="owner">Owner</option></select>`:""}</div>
@@ -460,19 +513,14 @@ function renderList(M){
    :`<div class="gi" draggable="true" data-gid="${esc(v.id)}"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${v.visibility==="private"?`<span title="Only you can see this">🔒 </span>`:""}${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span>${leads.filter(l=>matches(l,{...blankF(),...v.filter})).length}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`).join("")}
   ${list.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
  </aside><div>${filterBar()}
- <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button></div>
+ <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button><span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
  ${visSel.length?`<div class="bulk"><b>${visSel.length} selected</b>
   <select id="bStage" aria-label="Move to stage">${stageOpts("","Move to stage…")}</select>
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
   <input id="bTag" list="tagList" placeholder="Tag" style="width:130px;min-height:36px;font-size:14px" aria-label="Tag"><button class="sm" data-btag="add">Add tag</button><button class="sm ghost" data-btag="rm">Remove tag</button>
   <button class="sm danger" data-bdel>Delete</button><button class="sm ghost" data-bnone>Clear selection</button></div>`:""}
- <div class="scroll"><table class="stack"><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${COLS.map(([k,n])=>`<th><button data-sort="${k}">${n}${sortK===k?(sortD>0?" ▲":" ▼"):""}</button></th>`).join("")}<th></th></tr></thead>
- <tbody>${L.map(l=>{const p=primary(l),nt=openTasksFor(l.id)[0];
- return `<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>
- <td class="nm" data-l="Lead"><a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a>${contactsOf(l).length>1?` <span class="mute" style="font-size:13px">+${contactsOf(l).length-1}</span>`:""}</td><td data-l="Contact">${esc(p.name||"")}</td><td data-l="Phone">${esc(p.phone||"")}</td><td data-l="Email">${esc(p.email||"")}</td>
- <td data-l="Stage"><select data-istage="${esc(l.id)}" aria-label="Stage">${stageOpts(stg(l.stage).k)}</select></td><td data-l="Value">${l.value?money(l.value):""}</td>
- <td data-l="Owner"><select data-iowner="${esc(l.id)}" aria-label="Owner">${ownerOpts(l.owner||"")}</select></td>
- <td data-l="Tags">${(l.tags||[]).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</td><td data-l="Last contact">${ago(l.lastContact)}</td><td data-l="Next task">${nt?esc(nt.text)+(nt.due?" · "+fmtDue(nt.due):""):""}</td><td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`}).join("")}</tbody></table></div>
+ ${(()=>{const C=curCols(),m=colMeta(),tw=44+90+C.reduce((s2,c)=>s2+c.w,0);return `<div class="scroll"><table class="stack ltab" style="width:${tw}px"><colgroup><col style="width:44px">${C.map(c=>`<col data-colw="${esc(c.k)}" style="width:${c.w}px">`).join("")}<col style="width:90px"></colgroup><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${C.map(c=>`<th draggable="true" data-col="${esc(c.k)}" title="Drag to move · drag the right edge to resize"><button data-sort="${esc(c.k)}">${esc(m[c.k].n)}${sortK===c.k?(sortD>0?" ▲":" ▼"):""}</button><span class="crz" data-crz="${esc(c.k)}" aria-hidden="true"></span></th>`).join("")}<th></th></tr></thead>`})()}
+ <tbody>${(()=>{const C=curCols(),m=colMeta();return L.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")})()}</tbody></table></div>
  ${L.length?"":`<p class="empty">No leads match these filters.</p>`}</div></div>`;
 }
 const blankF=()=>({q:"",stage:"",owner:"",tag:"",source:"",contacted:"",task:"",vmin:"",vmax:""});
@@ -856,6 +904,10 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-new]")){openLead(null);return}
  if(t.closest("[data-import]")){openImport();return}
  if(t.closest("[data-loadimp]")){loadPending();return}
+ if(t.closest("[data-colpop]")){colPop=!colPop;colQ="";render();return}
+ const csv2=t.closest("[data-colsave]");if(csv2){const c=curCols().map(x=>({k:x.k,w:Math.round(x.w)}));colPop=false;if(csv2.dataset.colsave==="me"){setPref("colsDefault",c);toast("Saved as your default columns")}else{colPop=false;try{await saveCfg({...(cfg||{}),stages:stages(),fields:fields(),contactFields:cfields(),leadColumns:c});toast("Saved as the team's default columns")}catch(err){}}render();return}
+ const crs=t.closest("[data-colreset]");if(crs){const w=crs.dataset.colreset;colPop=false;if(w==="me")setPref("cols",null);else saveCols(w==="team"&&teamCols()?teamCols():stdCols());render();toast(w==="me"?"Back to your default columns":w==="team"?"Back to the team's default columns":"Back to the standard columns");return}
+ if(colPop&&!t.closest(".colwrap")){colPop=false;render()}
  const rd=t.closest("[data-rdays]");if(rd){repDays=+rd.dataset.rdays;LS.set("repDays",repDays);render();return}
  const up=t.closest("[data-upw]");if(up){pwFor=up.dataset.upw;render();setTimeout(()=>{const i=document.querySelector("[data-upwform] input");if(i)i.focus()},0);return}
  if(t.closest("[data-upwcancel]")){pwFor="";render();return}
@@ -906,6 +958,7 @@ document.addEventListener("click",async e=>{
  const vd=t.closest("[data-vdel]");if(vd){const v=views.find(x=>x.id===vd.dataset.vdel);if(v){try{await db.doc("views/"+v.id).delete();if(activeList===v.id)activeList="";toast(`Deleted Lead Group "${v.name}"`,()=>db.doc("views/"+v.id).set(strip(v)))}catch(err){toast("Couldn't delete Lead Group")}}return}
 });
 document.addEventListener("input",e=>{const t=e.target;
+ if(t.dataset.colq!==undefined){colQ=t.value;const pos=t.selectionStart;render();const q=document.querySelector("[data-colq]");if(q){q.focus();try{q.setSelectionRange(pos,pos)}catch(x){}}return}
  if(t.dataset.sn!==undefined)draftStages[+t.dataset.sn].n=t.value;
  if(t.dataset.sc!==undefined)draftStages[+t.dataset.sc].c=t.value;
  if(t.dataset.fn!==undefined)draftFields[+t.dataset.fn].n=t.value;
@@ -916,6 +969,7 @@ document.addEventListener("input",e=>{const t=e.target;
 });
 document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.done){toggleTask(t.dataset.done,t.checked);return}
+ if(t.dataset.colon){const c=curCols(),k=t.dataset.colon,m=colMeta();if(t.checked){if(!c.some(x=>x.k===k))c.push({k,w:m[k].w})}else{const i=c.findIndex(x=>x.k===k);if(i>=0&&k!=="name")c.splice(i,1)}saveCols(c);render();return}
  if(t.dataset.urole){try{await api("PATCH","/api/admin/users/"+t.dataset.urole,{role:t.value});toast("Role updated")}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(t.dataset.uact){try{await api("PATCH","/api/admin/users/"+t.dataset.uact,{active:t.checked});toast(t.checked?"User reactivated":"User deactivated")}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(t.dataset.rsu!==undefined){try{await api("PATCH","/api/admin/settings",{repsSeeUnassigned:t.checked});toast("Saved")}catch(err){toast(err.message)}loadUsersAdmin();return}
@@ -946,6 +1000,18 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.id==="bOwner"&&t.value&&t.value!=="__"){const o=t.value==="_none"?"":t.value;bulk(id=>patchLead(id,{owner:o},true),`Assigned to ${nm(o)}`);return}
 });
 let dragId=null;
+document.addEventListener("dragstart",e=>{const th=e.target.closest&&e.target.closest("th[data-col]");if(th){dragCol=th.dataset.col;th.classList.add("drag");e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",dragCol)}catch(x){}}});
+document.addEventListener("dragover",e=>{if(!dragCol)return;const th=e.target.closest&&e.target.closest("th[data-col]");document.querySelectorAll("th.cl,th.cr").forEach(x=>x!==th&&x.classList.remove("cl","cr"));if(!th||th.dataset.col===dragCol)return;e.preventDefault();const r=th.getBoundingClientRect(),left=e.clientX<r.left+r.width/2;th.classList.toggle("cl",left);th.classList.toggle("cr",!left)});
+document.addEventListener("drop",e=>{if(!dragCol)return;const th=e.target.closest&&e.target.closest("th[data-col]");const from=dragCol;dragCol=null;document.querySelectorAll("th.cl,th.cr,th.drag").forEach(x=>x.classList.remove("cl","cr","drag"));if(!th||th.dataset.col===from)return;e.preventDefault();
+ const r=th.getBoundingClientRect(),after=e.clientX>=r.left+r.width/2,c=curCols(),mv=c.find(x=>x.k===from);c.splice(c.indexOf(mv),1);c.splice(c.findIndex(x=>x.k===th.dataset.col)+(after?1:0),0,mv);saveCols(c);render()});
+document.addEventListener("dragend",()=>{if(dragCol){dragCol=null;document.querySelectorAll("th.cl,th.cr,th.drag").forEach(x=>x.classList.remove("cl","cr","drag"))}});
+/* drag a column edge to resize */
+document.addEventListener("pointerdown",e=>{const h=e.target.closest&&e.target.closest(".crz");if(!h||e.button!==0)return;e.preventDefault();e.stopPropagation();
+ const k=h.dataset.crz,th=h.closest("th"),tbl=h.closest("table"),col=tbl.querySelector(`col[data-colw="${CSS.escape(k)}"]`),sx=e.clientX,sw=col.getBoundingClientRect().width||th.getBoundingClientRect().width,tw=tbl.getBoundingClientRect().width;
+ th.draggable=false;h.classList.add("on");h.setPointerCapture(e.pointerId);let w=sw;
+ const mv=ev=>{w=Math.max(60,Math.round(sw+ev.clientX-sx));col.style.width=w+"px";tbl.style.width=(tw+w-sw)+"px"};
+ const up=()=>{h.removeEventListener("pointermove",mv);h.removeEventListener("pointerup",up);h.removeEventListener("pointercancel",up);h.classList.remove("on");th.draggable=true;const c=curCols(),x=c.find(y=>y.k===k);if(x){x.w=w;saveCols(c)}};
+ h.addEventListener("pointermove",mv);h.addEventListener("pointerup",up);h.addEventListener("pointercancel",up)},true);
 document.addEventListener("dragstart",e=>{const g=e.target.closest&&e.target.closest(".gi");if(g){dragG=g.dataset.gid;g.classList.add("drag");e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",dragG)}catch(x){}}});
 document.addEventListener("dragover",e=>{if(!dragG)return;const g=e.target.closest&&e.target.closest(".gi");document.querySelectorAll(".gi.ot,.gi.ob").forEach(x=>x!==g&&x.classList.remove("ot","ob"));if(!g||g.dataset.gid===dragG)return;e.preventDefault();const r=g.getBoundingClientRect(),top=e.clientY<r.top+r.height/2;g.classList.toggle("ot",top);g.classList.toggle("ob",!top)});
 document.addEventListener("drop",async e=>{if(!dragG)return;const g=e.target.closest&&e.target.closest(".gi");const from=dragG;dragG=null;document.querySelectorAll(".gi").forEach(x=>x.classList.remove("ot","ob","drag"));if(!g||g.dataset.gid===from)return;e.preventDefault();
