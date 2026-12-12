@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unsubscribe</title>
+<style>body{margin:0;font:17px/1.5 system-ui,sans-serif;background:#f4f6fc;color:#0b1433;display:grid;place-items:center;min-height:100vh}
+main{background:#fff;border-radius:16px;padding:32px;max-width:440px;margin:16px;box-shadow:0 10px 40px #0b143318}
+h1{font-size:24px;margin:0 0 8px}button{font:600 17px system-ui;border:0;border-radius:10px;padding:12px 20px;background:#3b4fd8;color:#fff;cursor:pointer;min-height:44px}
+p{color:#4a5684}</style></head><body><main>
+{% if not valid %}<h1>Link not found</h1><p>This unsubscribe link isn't valid. Reply to the email and ask to be removed.</p>
+{% elif done %}<h1>You're unsubscribed</h1><p>{{ email }} won't get marketing email from {{ company }} again.</p>
+{% else %}<h1>Unsubscribe?</h1><p>Stop marketing email from {{ company }} to <b>{{ email }}</b>.</p>
+<form method="post"><button>Unsubscribe</button></form>{% endif %}
+</main></body></html>

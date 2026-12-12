@@ -15,8 +15,7 @@ artifact `db` capability (shared data) and `user` capability (team member names)
 
 ## Roadmap
 
-V2: predictive dialer on Twilio with compliant abandon-rate caps (3% US / 5% Canada),
-DNC and calling-hours checks. See the V2 dialer plan doc.
+Next: Twilio calling and SMS, then the predictive dialer. See the V2 dialer plan doc.
 
 ## Run it locally with Docker
 
@@ -58,10 +57,24 @@ Every create, change and delete is recorded in the Audit log (admin).
 
 To move data from the browser-only version: Settings, Download full backup, then in the server version Settings, Restore / load JSON.
 
+## Email (full version)
+
+Open **Email** in the top menu.
+
+- **Inbox**: conversations from every connected mailbox, with folders (Inbox, Starred, Snoozed, Drafts, Scheduled, Outbox, Sent, Archive, Trash, Failed), search, reply, reply all, forward, archive, snooze, star and keyboard shortcuts. Mail to and from a lead's contacts is linked to the lead and shows on its timeline.
+- **Compose**: a movable, resizable window. Merge fields, templates, a signature, open and click tracking, schedule send, and drafts.
+- **Templates**: a drag-and-drop builder (heading, text, button, image, two columns, divider, spacer, social links, custom HTML, signature) plus an HTML code view, and desktop and phone previews filled in for a real lead.
+- **Drips & blasts**: blasts go to a Lead Group now or at a set time. Drips send a series of emails days apart and stop on reply, unsubscribe or bounce. Each campaign has its own sending limits (per hour, days and hours) and stats.
+- **Accounts**: Gmail / Google Workspace, Microsoft 365, any IMAP/SMTP host, or Mailgun for bulk sending. Passwords and API keys are stored encrypted.
+- Bulk email automatically gets your mailing address and an unsubscribe link (CAN-SPAM / CASL). Unsubscribes and bounces go on a do-not-email list.
+
+The `worker` container sends scheduled mail, runs campaigns and checks mailboxes every 2 minutes.
+Open and click tracking and unsubscribe links only work for recipients once CRM Ninja runs on a public web address. Set `PUBLIC_URL=https://crm.yourdomain.com` in `.env` when you deploy. On localhost, sending and receiving work, but recipients can't reach the tracking links.
+
 ## Roadmap
 
 1. Server, users, roles, permissions, audit log (done)
-2. Twilio: browser calling, recording, inbound, two-way SMS, logged on the lead
-3. Email: Gmail/Outlook sync, templates, sequences (via SendGrid/Gmail API, like BillerBolt)
+2. Email: inbox, templates, drips, blasts (done)
+3. Twilio: browser calling, recording, inbound, two-way SMS, logged on the lead
 4. Predictive dialer with legal abandon-rate caps (3% US / 5% Canada), DNC and calling-hours checks
 5. Reporting, invites/MFA (allauth), field-level permissions, deploy to a server

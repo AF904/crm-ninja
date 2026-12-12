@@ -27,10 +27,31 @@ services:
       DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
       DJANGO_CSRF_TRUSTED_ORIGINS: "http://localhost:${CRM_PORT:-8090},http://127.0.0.1:${CRM_PORT:-8090}"
       FRONTEND_INDEX: /app/index.html
+      EMAIL_JS: /app/email.js
+      PUBLIC_URL: "${PUBLIC_URL:-http://localhost:${CRM_PORT:-8090}}"
     ports:
       - "${CRM_PORT:-8090}:8000"
     depends_on:
       db:
         condition: service_healthy
+  worker:
+    # Sends scheduled email, runs drips and blasts, and checks mailboxes for new mail.
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    command: ["sh", "-c", "sleep 8 && python manage.py mail_worker"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://crmninja:crmninja-local@db:5432/crmninja
+      DJANGO_DEBUG: "false"
+      PUBLIC_URL: "${PUBLIC_URL:-http://localhost:${CRM_PORT:-8090}}"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started
 volumes:
   crmninja_db:

@@ -40,7 +40,7 @@ nav a[aria-current=page]{background:var(--blue);color:#fff}
 .who{display:flex;gap:8px;align-items:center;font-size:14px}.who small{color:var(--mute);margin-left:4px}.who form{margin:0}
 body.ro #addLead,body.ro #importBtn,body.ro [data-import],body.ro #fSave,body.ro #addContact,body.ro #tf,body.ro #aSave{display:none!important}
 body.nodel #fDel,body.nodel [data-bdel]{display:none!important}
-body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.srv) nav a.srvadmin{display:none}
+body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.srv) nav a.srvadmin,body:not(.srv) .srvonly{display:none}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px}.kpis .box b{display:block;font:800 30px/1.1 "Red Hat Display",system-ui,sans-serif}.kpis .box small{color:var(--mute)}
 .bars{display:grid;gap:8px}.bar{display:grid;grid-template-columns:minmax(90px,180px) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px}.bar i{display:block;height:18px;border-radius:6px;background:var(--c,var(--blue));min-width:2px}
 .rgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:16px}
@@ -63,6 +63,7 @@ body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.s
    <a href="#pipeline" data-v="pipeline">Pipeline</a>
    <a href="#leads" data-v="leads">Leads</a>
    <a href="#tasks" data-v="tasks">Tasks</a>
+   <a href="#email" data-v="email" class="srvonly">Email</a>
    <a href="#reports" data-v="reports">Reports</a>
    <a href="#settings" data-v="settings">Settings</a>
    <a href="#users" data-v="users" class="srvadmin">Users</a>
@@ -398,7 +399,7 @@ function stats(){
 }
 
 /* routing + render */
-function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(view==="settings")view="leads";wantOpen=h.slice(5);tryOpen();return}if($("drawer").classList.contains("open")&&cur)closeOv("drawer",true);view=["pipeline","leads","tasks","reports","settings","users"].includes(h)?h:"pipeline";
+function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(view==="settings")view="leads";wantOpen=h.slice(5);tryOpen();return}if($("drawer").classList.contains("open")&&cur)closeOv("drawer",true);view=["pipeline","leads","tasks","reports","settings","users","email"].includes(h.split("/")[0])?h.split("/")[0]:"pipeline";if(view!=="email")document.body.classList.remove("v-email");
  document.querySelectorAll("nav a").forEach(a=>{if(a.dataset.v===view)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});render()}
 window.addEventListener("hashchange",setView);
 
@@ -418,6 +419,7 @@ function _render(){
  if(view==="reports")return renderReports(M);
  if(view==="users")return renderUsers(M);
  if(view==="tasks")return renderTasks(M);
+ if(view==="email"){if(window.EmailUI)EmailUI.mount(M);else M.innerHTML=serverMode?`<p class="mute">Loading email…</p>`:`<div class="box" style="padding:24px"><h2>Email needs the full version</h2><p class="mute">Run CRM Ninja with Docker (the full version) to connect mailboxes, send drips and blasts, and build templates.</p></div>`;return}
  if(!leads.length){M.innerHTML=`${impBanner()}<div class="welcome"><h2>Start your pipeline</h2><p>Add a lead by hand, or import a list from Close or a spreadsheet. Everyone you share this with sees the same leads.</p><div><button class="pri" data-new>+ Add a lead</button><button class="ghost" data-import>Import CSV</button></div></div>`;return}
  if(view==="pipeline")renderBoard(M);else renderList(M);
  if(pending&&!pendingDone())M.insertAdjacentHTML("afterbegin",impBanner());
@@ -525,7 +527,7 @@ function renderList(M){
   <select id="bStage" aria-label="Move to stage">${stageOpts("","Move to stage…")}</select>
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
   <input id="bTag" list="tagList" placeholder="Tag" style="width:130px;min-height:36px;font-size:14px" aria-label="Tag"><button class="sm" data-btag="add">Add tag</button><button class="sm ghost" data-btag="rm">Remove tag</button>
-  <button class="sm danger" data-bdel>Delete</button><button class="sm ghost" data-bnone>Clear selection</button></div>`:""}
+  ${serverMode?`<button class="sm" data-bemail>✉ Email…</button>`:""}<button class="sm danger" data-bdel>Delete</button><button class="sm ghost" data-bnone>Clear selection</button></div>`:""}
  ${(()=>{const C=curCols(),m=colMeta(),tw=44+90+C.reduce((s2,c)=>s2+c.w,0);return `<div class="scroll"><table class="stack ltab" style="width:${tw}px"><colgroup><col style="width:44px">${C.map(c=>`<col data-colw="${esc(c.k)}" style="width:${c.w}px">`).join("")}<col style="width:90px"></colgroup><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${C.map(c=>`<th draggable="true" data-col="${esc(c.k)}" title="Drag to move · drag the right edge to resize"><button data-sort="${esc(c.k)}">${esc(m[c.k].n)}${sortK===c.k?(sortD>0?" ▲":" ▼"):""}</button><span class="crz" data-crz="${esc(c.k)}" aria-hidden="true"></span></th>`).join("")}<th></th></tr></thead>`})()}
  <tbody>${(()=>{const C=curCols(),m=colMeta();return L.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")})()}</tbody></table></div>
  ${L.length?"":`<p class="empty">No leads match these filters.</p>`}</div></div>`;
@@ -710,7 +712,7 @@ function drawDetail(){
  const cnt=k=>k==="all"?all.length:all.filter(a=>a.type===k).length;
  const A=actF==="all"?all:all.filter(a=>a.type===actF);
  const chips=`<div class="afil" role="group" aria-label="Filter activity">${[["all","All"],["call","Calls"],["email","Emails"],["sms","Texts"],["meeting","Meetings"],["note","Notes"],["stage","Stage changes"]].filter(([k])=>k==="all"||cnt(k)).map(([k,n])=>`<button type="button" class="ghost" data-af="${k}" aria-pressed="${actF===k}">${n} ${cnt(k)}</button>`).join("")}</div>`;
- $("dActs").innerHTML=(all.length?chips:"")+A.map(a=>`<div class="act" style="--c:${ACOL[a.type]||"var(--line)"}"><small>${ALAB[a.type]||"Note"}${a.outcome?" · "+esc(a.outcome):""} · ${esc(nm(a.by))} · ${when(a.at)}</small>${a.text?`<p>${esc(a.text)}</p>`:""}${a.type!=="stage"?`<button class="ghost sm" data-adel="${esc(a.id)}" aria-label="Delete entry">✕</button>`:""}</div>`).join("")||`<p class="empty">Nothing logged yet.</p>`;
+ $("dActs").innerHTML=(all.length?chips:"")+A.map(a=>`<div class="act" style="--c:${ACOL[a.type]||"var(--line)"}"><small>${ALAB[a.type]||"Note"}${a.outcome?" · "+esc(a.outcome):""} · ${esc(nm(a.by))} · ${when(a.at)}</small>${a.text?`<p>${esc(a.text)}</p>`:""}${a.emailId&&serverMode?`<button class="ghost sm" data-emopen="${esc(a.emailId)}" style="position:static;margin-top:4px">Open email</button> `:""}${a.type!=="stage"&&!a.emailId?`<button class="ghost sm" data-adel="${esc(a.id)}" aria-label="Delete entry">✕</button>`:""}</div>`).join("")||`<p class="empty">Nothing logged yet.</p>`;
  resolveNames([...A.map(a=>a.by),...T.map(t=>t.owner),l.owner]);
 }
 
@@ -901,6 +903,9 @@ $("slForm").addEventListener("submit",async e=>{e.preventDefault();const name=$(
 document.addEventListener("click",async e=>{
  const t=e.target;
  if(t.closest("[data-close]")){const ov=t.closest(".ov");if(ov)closeOv(ov.id);return}
+ const eo=t.closest("[data-emopen]");if(eo&&window.EmailUI){EmailUI.openEmail(+eo.dataset.emopen);return}
+ if(serverMode&&window.EmailUI){const ml=t.closest('#drawer a[href^="mailto:"]');if(ml){e.preventDefault();EmailUI.compose({to:[ml.getAttribute("href").slice(7)],leadId:cur?cur.id:""});return}}
+ if(t.closest("[data-bemail]")&&window.EmailUI){EmailUI.bulk(filtered().filter(l=>sel.has(l.id)).map(l=>l.id));return}
  const lg=t.closest("[data-log]");if(lg){$("aType").value=lg.dataset.log;setTimeout(()=>$("aText").focus(),300);return}
  const crm=t.closest("[data-crm]");if(crm){crm.closest(".crow").remove();return}
  if(t.closest("input,select,textarea,label")&&!t.closest("[data-open]"))return;
@@ -1073,7 +1078,7 @@ async function start(){
  const lt=setTimeout(()=>{if(!ready.l)$("msg").textContent="Still waiting for your team's data. Check your connection, or make sure you're signed in to Claude."},10000);
  if(typeof claude==="undefined"){
   let m=null;try{const r=await fetch("/api/me",{credentials:"same-origin"});if(r.ok&&(r.headers.get("content-type")||"").includes("json"))m=await r.json();else if(r.status===401||r.status===403){location.href="/login/?next="+encodeURIComponent(location.pathname+location.hash);return}}catch(e){}
-  if(m){serverMode=true;meInfo=m;db=serverDb();user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render)}
+  if(m){serverMode=true;meInfo=m;db=serverDb();user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render);const es=document.createElement("script");es.src="/app/email.js";es.onload=()=>{if(view==="email")render()};document.head.appendChild(es)}
   else{db=localDb();me="local";names.local="Me"}}
  else{
   try{db=await claude.use("db")}catch(e){db=null}
@@ -1089,6 +1094,7 @@ async function start(){
  sub("leads",r=>leads=r,"l");sub("tasks",r=>tasks=r);sub("activities",r=>acts=r);sub("views",r=>views=r);
  db.doc("config/main").onSnapshot(s=>{cfg=s.exists?s.data():null;if(view!=="settings"){draftStages=null;draftFields=null;draftCF=null}render()},()=>{});
 }
+window.CRM={esc,toast,api,matches,contactsOf,leadHref,filtered,stages,stg,nm,render:()=>render(),get leads(){return leads},get views(){return views},get view(){return view},get me(){return me},get meInfo(){return meInfo},get isAdmin(){return isAdmin},get cur(){return cur}};
 start();
 }
 </script>

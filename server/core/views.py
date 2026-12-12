@@ -30,6 +30,13 @@ def app(request):
     return HttpResponse(html, headers={"Cache-Control": "no-store"})
 
 
+@login_required
+def email_js(request):
+    """The email screens (only used by the full version)."""
+    js = Path(settings.EMAIL_JS).read_text(encoding="utf-8")
+    return HttpResponse(js, content_type="text/javascript; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
 @api_view(["GET"])
 def me(request):
     u = request.user

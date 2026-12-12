@@ -14,7 +14,7 @@ CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=["http://
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
-    "rest_framework", "core",
+    "rest_framework", "core", "mail",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -58,4 +58,6 @@ REST_FRAMEWORK = {
     "UNAUTHENTICATED_USER": None,
 }
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 14
+PUBLIC_URL = env("PUBLIC_URL", default="http://localhost:8090")
+EMAIL_JS = env("EMAIL_JS", default=str(BASE_DIR.parent / "email.js"))
 FRONTEND_INDEX = env("FRONTEND_INDEX", default=str(BASE_DIR.parent / "index.html"))
