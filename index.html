@@ -224,9 +224,9 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
 <div class="ov" id="saveList" aria-hidden="true">
  <div class="shade" data-close></div>
  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="slTitle" style="width:min(480px,94vw)">
-  <div class="dhead"><h2 id="slTitle">Save as list</h2><button class="ghost" data-close>Close</button></div>
+  <div class="dhead"><h2 id="slTitle">Save as Lead Group</h2><button class="ghost" data-close>Close</button></div>
   <p class="mute" id="slDesc"></p>
-  <form id="slForm" class="btns"><input id="slName" placeholder="e.g. Hot restaurants, not called in 7 days" required style="flex:1 1 220px;width:auto"><button class="pri">Save list</button></form>
+  <form id="slForm" class="btns"><input id="slName" placeholder="e.g. Gas stations, interested, not called in 7 days" required style="flex:1 1 220px;width:auto"><button class="pri">Save Lead Group</button></form>
  </div>
 </div>
 
@@ -255,7 +255,7 @@ const LS={get(k,d){try{const v=localStorage.getItem("crmninja."+k);return v?JSON
 
 let db=null,user=null,dl=null,me=null,names={},people=[],pending=null,loadingImp=false;
 let leads=[],acts=[],tasks=[],views=[],cfg=null,ready={l:0};
-let view="pipeline",cur=null,taskFilter="mine",sel=new Set(),activeList="";
+let view="pipeline",cur=null,taskFilter="mine",sel=new Set(),activeList=LS.get("group","");
 let F=LS.get("filter",{q:"",stage:"",owner:"",tag:"",source:"",contacted:"",task:"",vmin:"",vmax:""});
 let sortK=LS.get("sortK","updatedAt"),sortD=LS.get("sortD",-1);
 
@@ -301,8 +301,11 @@ function matches(l,f){
  return true;
 }
 const filtered=()=>leads.filter(l=>matches(l,F));
+const sameF=(a,b)=>Object.keys(blankF()).every(k=>String(a[k]??"")===String(b[k]??""));
+const activeGroup=()=>views.find(v=>v.id===activeList);
+const groupDirty=()=>{const g=activeGroup();return g&&!sameF(F,{...blankF(),...g.filter})};
 const filterOn=()=>Object.values(F).some(v=>v!=="");
-function setF(patch,keepList){Object.assign(F,patch);if(!keepList)activeList="";LS.set("filter",F);sel.clear();render()}
+function setF(patch){Object.assign(F,patch);LS.set("filter",F);sel.clear();render()}
 
 /* stats */
 function stats(){
@@ -322,6 +325,7 @@ function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(v
 window.addEventListener("hashchange",setView);
 
 function render(){
+ LS.set("group",activeList);
  stats();
  const M=$("main");
  if(!db||!ready.l){M.innerHTML="";return}
@@ -350,7 +354,9 @@ async function loadPending(){
 
 function filterBar(){
  const tags=allTags(),srcs=allSources();
+ const g=activeGroup();
  return `<div class="fbar" role="group" aria-label="Filters">
+ <select data-group aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${views.slice().sort((a,b)=>(a.name||"").localeCompare(b.name||"")).map(v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${esc(v.name)}</option>`).join("")}</select>
  <select data-f="stage" aria-label="Stage">${`<option value="">All stages</option><option value="_open" ${F.stage==="_open"?"selected":""}>Open stages only</option>`+stages().map(s=>`<option value="${esc(s.k)}" ${s.k===F.stage?"selected":""}>${esc(s.n)}</option>`).join("")}</select>
  <select data-f="owner" aria-label="Owner"><option value="">Any owner</option><option value="_none" ${F.owner==="_none"?"selected":""}>Unassigned</option>${[...new Set([me,...people.map(p=>p.id),...leads.map(l=>l.owner)].filter(Boolean))].map(i=>`<option value="${esc(i)}" ${i===F.owner?"selected":""}>${esc((i===me&&user?"Me – ":"")+nm(i))}</option>`).join("")}</select>
  <select data-f="tag" aria-label="Tag"><option value="">Any tag</option>${tags.map(t=>`<option ${t===F.tag?"selected":""}>${esc(t)}</option>`).join("")}</select>
@@ -358,7 +364,7 @@ function filterBar(){
  <select data-f="contacted" aria-label="Last contacted"><option value="">Contacted any time</option><option value="never" ${F.contacted==="never"?"selected":""}>Never contacted</option><option value="7" ${F.contacted==="7"?"selected":""}>Not contacted in 7 days</option><option value="30" ${F.contacted==="30"?"selected":""}>Not contacted in 30 days</option></select>
  <select data-f="task" aria-label="Tasks"><option value="">Any tasks</option><option value="overdue" ${F.task==="overdue"?"selected":""}>Has overdue task</option><option value="any" ${F.task==="any"?"selected":""}>Has open task</option><option value="none" ${F.task==="none"?"selected":""}>No open task</option></select>
  <span class="lab">Value $</span><input data-f="vmin" type="number" min="0" placeholder="min" value="${esc(F.vmin)}" aria-label="Minimum value"><input data-f="vmax" type="number" min="0" placeholder="max" value="${esc(F.vmax)}" aria-label="Maximum value">
- ${filterOn()?`<button class="ghost sm" data-clear>Clear filters</button><button class="sm" data-savelist>Save as list</button>`:""}
+ ${filterOn()?`<button class="ghost sm" data-clear>Clear filters</button>`:""}${g&&groupDirty()?`<button class="sm pri" data-updgroup>Update "${esc(g.name)}"</button>`:""}<button class="sm" data-savelist>Save as Lead Group</button>
  </div>`;
 }
 
@@ -375,10 +381,10 @@ function renderList(M){
  const L=filtered().sort((a,b)=>{const x=sortVal(a,sortK),y=sortVal(b,sortK);return(x<y?-1:x>y?1:0)*sortD});
  const visSel=L.filter(l=>sel.has(l.id));
  const list=views.slice().sort((a,b)=>(a.name||"").localeCompare(b.name||""));
- M.innerHTML=`<div class="lwrap"><aside class="lists"><h3>Lists</h3>
+ M.innerHTML=`<div class="lwrap"><aside class="lists"><h3>Lead Groups</h3>
   <button class="li" data-list="" aria-pressed="${!activeList&&!filterOn()}"><span>All leads</span><span>${leads.length}</span></button>
-  ${list.map(v=>`<button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${esc(v.name)}</span><span>${leads.filter(l=>matches(l,{...blankF(),...v.filter})).length}</span></button>`).join("")}
-  ${list.length?"":`<p class="empty">Filter the leads, then "Save as list" to keep that view for the whole team.</p>`}
+  ${list.map(v=>`<button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}</span><span>${leads.filter(l=>matches(l,{...blankF(),...v.filter})).length}</span></button>`).join("")}
+  ${list.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
  </aside><div>${filterBar()}
  <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user?`<button class="ghost sm" data-export>Export CSV</button>`:""}<button class="ghost sm" data-import>Import</button></div>
  ${visSel.length?`<div class="bulk"><b>${visSel.length} selected</b>
@@ -430,8 +436,8 @@ function renderSettings(M){
   ${fieldEditor(draftCF,"g")}
   <div class="btns" style="margin-top:8px"><button class="ghost sm" data-gadd>+ Add field</button><button class="pri sm" data-gsave>Save contact fields</button></div>
  </section>
- <section class="box"><h3>Saved lists</h3><p class="mute">Lists are saved filters shared with the team. Create them from the Leads page with "Save as list".</p>
-  ${views.map(v=>`<div class="srow"><input type="text" value="${esc(v.name)}" data-vn="${esc(v.id)}" aria-label="List name"><button class="sm" data-vren="${esc(v.id)}">Rename</button><button class="sm danger" data-vdel="${esc(v.id)}">Delete</button></div>`).join("")||`<p class="empty">No saved lists yet.</p>`}
+ <section class="box"><h3>Lead Groups</h3><p class="mute">Lead Groups are saved searches and filters shared with the team. Create them from the Leads or Pipeline page with "Save as Lead Group".</p>
+  ${views.map(v=>`<div class="srow"><input type="text" value="${esc(v.name)}" data-vn="${esc(v.id)}" aria-label="Lead Group name"><button class="sm" data-vren="${esc(v.id)}">Rename</button><button class="sm danger" data-vdel="${esc(v.id)}">Delete</button></div>`).join("")||`<p class="empty">No Lead Groups yet.</p>`}
  </section>
  <section class="box"><h3>Data</h3><p class="mute">${leads.length} leads · ${tasks.length} tasks · ${acts.length} activities${user?"":" · local mode: saved in this browser only"}</p>
   <div class="btns"><button class="ghost sm" data-import>Import CSV</button>${dl||!user?`<button class="ghost sm" data-export>Export all leads</button>`:""}</div>
@@ -591,7 +597,7 @@ $("fDel").onclick=()=>{if(cur){const id=cur.id;closeOv("drawer");deleteLeads([id
 $("addLead").onclick=()=>openLead(null);$("importBtn").onclick=openImport;
 $("addContact").onclick=()=>{const n=document.querySelectorAll("#fContacts .crow").length;$("fContacts").insertAdjacentHTML("beforeend",contactRow({},n));$("fContacts").lastElementChild.querySelector("input").focus()};
 $("q").value=F.q||"";
-let qt=0;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{setF({q:e.target.value.trim()},true);if(view==="tasks"||view==="settings")location.hash="#leads"},150)});
+let qt=0;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{setF({q:e.target.value.trim()});if(view==="tasks"||view==="settings")location.hash="#leads"},150)});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")["saveList","imp","drawer"].forEach(id=>$(id).classList.contains("open")&&closeOv(id));
  if(e.key==="Enter"){const c=e.target.closest&&e.target.closest(".card,[data-open]");if(c&&!e.target.matches("input,select,textarea,a"))location.hash=leadHref(c.dataset.id||c.dataset.open)}});
 $("tf").addEventListener("submit",async e=>{e.preventDefault();const text=$("tText").value.trim();if(!text||!cur)return;
@@ -599,7 +605,7 @@ $("tf").addEventListener("submit",async e=>{e.preventDefault();const text=$("tTe
 $("aSave").onclick=async()=>{if(!cur)return;const text=$("aText").value.trim(),type=$("aType").value,out=$("aOut").value;if(!text&&!out)return;await logAct(cur.id,type,text,out);$("aText").value="";$("aOut").value="";
  const l=leads.find(x=>x.id===cur.id);if(l&&type!=="note"&&stg(l.stage).k===stages()[0].k&&stages()[1]&&stages()[1].t==="open")patchLead(l.id,{stage:stages()[1].k})};
 $("slForm").addEventListener("submit",async e=>{e.preventDefault();const name=$("slName").value.trim();if(!name)return;const id=uid();
- try{await db.doc("views/"+id).set({name,filter:{...F},createdBy:me||"",createdAt:Date.now()});activeList=id;closeOv("saveList");toast("List saved for the team")}catch(err){toast("Couldn't save list")}});
+ try{await db.doc("views/"+id).set({name,filter:{...F},createdBy:me||"",createdAt:Date.now()});activeList=id;closeOv("saveList");toast("Lead Group saved for the team")}catch(err){toast("Couldn't save Lead Group")}});
 
 document.addEventListener("click",async e=>{
  const t=e.target;
@@ -614,9 +620,10 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-new]")){openLead(null);return}
  if(t.closest("[data-import]")){openImport();return}
  if(t.closest("[data-loadimp]")){loadPending();return}
+ if(t.closest("[data-updgroup]")){const g=activeGroup();if(g){try{await db.doc("views/"+g.id).set({...strip(g),filter:{...F},updatedAt:Date.now()});toast(`Updated "${g.name}"`)}catch(err){toast("Couldn't update Lead Group")}}return}
  if(t.closest("[data-export]")){exportCSV();return}
- if(t.closest("[data-clear]")){$("q").value="";setF(blankF());return}
- if(t.closest("[data-savelist]")){$("slName").value="";$("slDesc").textContent=`Saves the current filters (${filtered().length} leads match now). New leads that match will show up automatically.`;openOv("saveList");setTimeout(()=>$("slName").focus(),30);return}
+ if(t.closest("[data-clear]")){$("q").value="";activeList="";setF(blankF());return}
+ if(t.closest("[data-savelist]")){$("slName").value="";if(!filterOn()){toast("Search or set a filter first, then save it as a Lead Group");return}$("slDesc").textContent=`Saves the current search and filters (${filtered().length} leads match now). It's shared with your team, and new leads that match show up in it automatically.`;openOv("saveList");setTimeout(()=>$("slName").focus(),30);return}
  const li=t.closest("[data-list]");if(li){const v=views.find(x=>x.id===li.dataset.list);if(v){F={...blankF(),...v.filter};activeList=v.id}else{F=blankF();activeList=""}$("q").value=F.q||"";LS.set("filter",F);sel.clear();render();return}
  const so=t.closest("[data-sort]");if(so){const k=so.dataset.sort;if(sortK===k)sortD*=-1;else{sortK=k;sortD=1}LS.set("sortK",sortK);LS.set("sortD",sortD);render();return}
  const tf=t.closest("[data-tf]");if(tf){taskFilter=tf.dataset.tf;render();return}
@@ -642,7 +649,7 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-gdel]")){draftCF.splice(i("data-gdel"),1);render();return}
  if(t.closest("[data-gsave]")){await saveCfg({...(cfg||{}),stages:stages(),fields:fields(),contactFields:draftCF.filter(f=>f.n.trim()).map(f=>({...f,n:f.n.trim(),options:f.type==="select"?(f.options||[]):[]}))});draftCF=null;toast("Contact fields saved");return}
  const vr=t.closest("[data-vren]");if(vr){const v=views.find(x=>x.id===vr.dataset.vren);const nn=document.querySelector(`[data-vn="${CSS.escape(v.id)}"]`).value.trim();if(v&&nn){try{await db.doc("views/"+v.id).set({...strip(v),name:nn});toast("Renamed")}catch(err){toast("Couldn't rename")}}return}
- const vd=t.closest("[data-vdel]");if(vd){const v=views.find(x=>x.id===vd.dataset.vdel);if(v){try{await db.doc("views/"+v.id).delete();if(activeList===v.id)activeList="";toast(`Deleted list "${v.name}"`,()=>db.doc("views/"+v.id).set(strip(v)))}catch(err){toast("Couldn't delete list")}}return}
+ const vd=t.closest("[data-vdel]");if(vd){const v=views.find(x=>x.id===vd.dataset.vdel);if(v){try{await db.doc("views/"+v.id).delete();if(activeList===v.id)activeList="";toast(`Deleted Lead Group "${v.name}"`,()=>db.doc("views/"+v.id).set(strip(v)))}catch(err){toast("Couldn't delete Lead Group")}}return}
 });
 document.addEventListener("input",e=>{const t=e.target;
  if(t.dataset.sn!==undefined)draftStages[+t.dataset.sn].n=t.value;
@@ -655,6 +662,7 @@ document.addEventListener("input",e=>{const t=e.target;
 });
 document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.done){toggleTask(t.dataset.done,t.checked);return}
+ if(t.dataset.group!==undefined){const v=views.find(x=>x.id===t.value);F=v?{...blankF(),...v.filter}:blankF();activeList=v?v.id:"";$("q").value=F.q||"";LS.set("filter",F);sel.clear();render();return}
  if(t.dataset.f&&t.tagName==="SELECT"){const p={};p[t.dataset.f]=t.value;setF(p);return}
  if(t.dataset.st!==undefined){draftStages[+t.dataset.st].t=t.value;return}
  if(t.dataset.ft!==undefined){draftFields[+t.dataset.ft].type=t.value;render();return}
