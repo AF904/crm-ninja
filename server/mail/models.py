@@ -40,6 +40,7 @@ class MailAccount(models.Model):
     imap_port = models.PositiveIntegerField(default=993)
     sent_folder = models.CharField(max_length=120, blank=True)
     sync_enabled = models.BooleanField(default=True)
+    tls_skip_verify = models.BooleanField(default=False, help_text="Accept a self-signed certificate on the mail server.")
     # Mailgun
     mailgun_domain = models.CharField(max_length=200, blank=True)
     mailgun_region = models.CharField(max_length=2, default="us", choices=[("us", "US"), ("eu", "EU")])

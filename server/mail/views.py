@@ -58,14 +58,14 @@ def account_json(a, u):
     return {"id": a.id, "provider": a.provider, "label": a.label, "email": a.email, "from_name": a.from_name, "reply_to": a.reply_to,
             "shared": a.shared, "mine": a.user_id == u.id, "owner": a.user.display_name, "username": a.username,
             "smtp_host": a.smtp_host, "smtp_port": a.smtp_port, "smtp_security": a.smtp_security, "imap_host": a.imap_host,
-            "imap_port": a.imap_port, "sent_folder": a.sent_folder, "sync_enabled": a.sync_enabled,
+            "imap_port": a.imap_port, "sent_folder": a.sent_folder, "sync_enabled": a.sync_enabled, "tls_skip_verify": a.tls_skip_verify,
             "mailgun_domain": a.mailgun_domain, "mailgun_region": a.mailgun_region, "has_secret": bool(a.secret_enc),
             "signature": a.signature, "daily_limit": a.daily_limit, "last_sync": ts(a.last_sync), "last_error": a.last_error,
             "can_receive": a.can_receive, "sent_today": engine.sent_today(a)}
 
 
 ACCOUNT_FIELDS = ["provider", "label", "email", "from_name", "reply_to", "username", "smtp_host", "smtp_port", "smtp_security", "imap_host",
-                  "imap_port", "sent_folder", "sync_enabled", "mailgun_domain", "mailgun_region", "signature", "daily_limit"]
+                  "imap_port", "sent_folder", "sync_enabled", "tls_skip_verify", "mailgun_domain", "mailgun_region", "signature", "daily_limit"]
 
 
 def apply_account(a, d, u):

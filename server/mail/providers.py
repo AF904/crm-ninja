@@ -56,8 +56,16 @@ def build_mime(account, *, to, cc, bcc, subject, html, text, in_reply_to="", ref
     return m
 
 
-def _smtp(account):
+def _ctx(account):
     ctx = ssl.create_default_context()
+    if getattr(account, "tls_skip_verify", False):
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def _smtp(account):
+    ctx = _ctx(account)
     if account.smtp_security == "ssl":
         s = smtplib.SMTP_SSL(account.smtp_host, account.smtp_port, timeout=TIMEOUT, context=ctx)
     else:
@@ -77,6 +85,10 @@ def friendly(e):
     if isinstance(e, smtplib.SMTPAuthenticationError) or "AUTHENTICATIONFAILED" in msg.upper() or "Invalid credentials" in msg:
         return ("The mail server rejected the username or password. For Gmail and Microsoft 365, use an app password "
                 "(your normal password won't work when 2-step verification is on).")
+    if "CERTIFICATE_VERIFY_FAILED" in msg:
+        return ("The mail server's security certificate isn't trusted (" + ("self-signed" if "self-signed" in msg or "self signed" in msg else "it doesn't match the server name") +
+                "). Use the server name your host gives you (often like server123.yourhost.com), or edit this account and tick "
+                "\"My mail server uses its own certificate\".")
     if isinstance(e, (TimeoutError, OSError)) and "timed out" in msg:
         return "Couldn't reach the mail server (timed out). Check the server name and port."
     return msg[:500] or e.__class__.__name__
@@ -149,7 +161,7 @@ def send_mailgun(account, *, to, cc, bcc, subject, html, text, in_reply_to="", r
 
 
 def _imap(account):
-    im = imaplib.IMAP4_SSL(account.imap_host, account.imap_port, timeout=TIMEOUT, ssl_context=ssl.create_default_context())
+    im = imaplib.IMAP4_SSL(account.imap_host, account.imap_port, timeout=TIMEOUT, ssl_context=_ctx(account))
     im.login(account.username or account.email, account.secret)
     return im
 
