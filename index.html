@@ -574,7 +574,7 @@ function renderUsers(M){
  const R=[["owner","Owner"],["admin","Admin"],["manager","Manager"],["rep","Sales rep"],["viewer","View only"]],U=uData.users,act=U.filter(u=>u.active);
  const roleSel=u=>`<select data-urole="${esc(u.id)}" aria-label="Role" ${u.id===uData.me?"disabled":""}>${R.map(([v,n])=>`<option value="${v}" ${u.role===v?"selected":""}>${n}</option>`).join("")}</select>`;
  M.innerHTML=`<div class="set">
- <section class="box"><h3>Add a user</h3><p class="mute">They sign in at this address with the username and password you set. Passwords need at least 10 characters.</p>
+ <section class="box"><h3>Add a user</h3><p class="mute">They sign in at this address with the username and password you set. Passwords need at least 8 characters.</p>
   <form id="uAdd" class="grid2"><label>Username<input name="username" required autocomplete="off"></label><label>Full name<input name="name"></label><label>Email<input name="email" type="email"></label><label>Role<select name="role">${R.filter(([v])=>uData.meRole==="owner"||!["owner","admin"].includes(v)).map(([v,n])=>`<option value="${v}" ${v==="rep"?"selected":""}>${n}</option>`).join("")}</select></label><label class="full">Temporary password<input name="password" type="text" minlength="10" required autocomplete="off"></label><div class="full"><button class="pri">Add user</button></div></form></section>
  <section class="box"><h3>Roles</h3><div class="scroll"><table><thead><tr><th>Role</th><th>Sees</th><th>Can</th></tr></thead><tbody>
   <tr><td><b>Owner / Admin</b></td><td>All leads</td><td>Everything: settings, fields, users, import/export. Only Owners manage Owners and Admins.</td></tr>
