@@ -1,0 +1,93 @@
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    """A CRM Ninja user. The role decides what they can see and change."""
+
+    class Role(models.TextChoices):
+        OWNER = "owner", "Owner"          # everything, including billing and other admins
+        ADMIN = "admin", "Admin"          # everything except removing the owner
+        MANAGER = "manager", "Manager"    # their team's leads, can delete leads, no settings
+        REP = "rep", "Sales rep"          # own + unassigned leads, no deletes, no settings
+        VIEWER = "viewer", "View only"    # read only
+
+    name = models.CharField(max_length=150, blank=True)
+    role = models.CharField(max_length=10, choices=Role.choices, default=Role.REP)
+
+    def __str__(self):
+        return self.name or self.get_username()
+
+    @property
+    def display_name(self):
+        return self.name or self.get_full_name() or self.get_username()
+
+    @property
+    def is_admin_role(self):
+        return self.role in (self.Role.OWNER, self.Role.ADMIN) or self.is_superuser
+
+    @property
+    def is_manager_role(self):
+        return self.is_admin_role or self.role == self.Role.MANAGER
+
+
+class Team(models.Model):
+    name = models.CharField(max_length=120, unique=True)
+    managers = models.ManyToManyField(User, related_name="managed_teams", blank=True)
+    members = models.ManyToManyField(User, related_name="teams", blank=True)
+
+    def __str__(self):
+        return self.name
+
+
+class Record(models.Model):
+    """One CRM document (lead, task, activity or Lead Group), stored as JSON.
+
+    owner and lead_id are copied out of the JSON so permissions can be
+    checked with database queries."""
+
+    COLLECTIONS = [("leads", "Lead"), ("tasks", "Task"), ("activities", "Activity"), ("views", "Lead Group")]
+    collection = models.CharField(max_length=20, choices=COLLECTIONS, db_index=True)
+    rid = models.CharField(max_length=80)
+    data = models.JSONField(default=dict)
+    owner = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    lead_id = models.CharField(max_length=80, blank=True, db_index=True)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [("collection", "rid")]
+        indexes = [models.Index(fields=["collection", "owner"])]
+
+    def __str__(self):
+        return f"{self.collection}/{self.rid} {self.data.get('name') or self.data.get('text') or ''}"[:120]
+
+
+class Config(models.Model):
+    """Organisation settings: stages, custom fields, contact fields, access options."""
+
+    key = models.CharField(max_length=20, unique=True, default="main")
+    data = models.JSONField(default=dict)
+    reps_see_unassigned = models.BooleanField(
+        default=True, help_text="Sales reps can see and claim leads that have no owner.")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return "CRM settings"
+
+
+class AuditLog(models.Model):
+    at = models.DateTimeField(auto_now_add=True, db_index=True)
+    user = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
+    action = models.CharField(max_length=12)
+    collection = models.CharField(max_length=20)
+    rid = models.CharField(max_length=80)
+    before = models.JSONField(null=True, blank=True)
+    after = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-at"]
+
+    def __str__(self):
+        return f"{self.at:%Y-%m-%d %H:%M} {self.user} {self.action} {self.collection}/{self.rid}"

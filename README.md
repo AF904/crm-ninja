@@ -32,3 +32,36 @@ Then open http://localhost:8080.
 Outside Claude the page runs in **local mode**: data is saved in your browser's
 local storage only (not shared with the team). Inside the Claude artifact it uses the
 shared team database.
+
+
+## Full version (server, users and permissions)
+
+The full version runs as a Django server with a Postgres database, the same building blocks as BillerBolt.
+It adds sign-in, users, roles, teams, server-enforced permissions and an audit log. It uses the same screens as above.
+
+```bash
+cp .env.example .env        # then edit: secret key, owner username/password
+docker compose up -d --build
+```
+
+Open http://localhost:8000 and sign in. Manage users, roles and teams at http://localhost:8000/admin/
+(the "Users & teams" button in the CRM).
+
+| Role | Sees | Can |
+|---|---|---|
+| Owner / Admin | all leads | everything: settings, fields (including delete), users, import/export |
+| Manager | own + team members' + unassigned leads | edit, reassign within team, delete leads |
+| Sales rep | own + unassigned leads (switchable) | edit own, claim unassigned, add tasks/notes; no deletes, no settings |
+| View only | own + unassigned leads | read only |
+
+Every create, change and delete is recorded in the Audit log (admin).
+
+To move data from the browser-only version: Settings, Download full backup, then in the server version Settings, Restore / load JSON.
+
+## Roadmap
+
+1. Server, users, roles, permissions, audit log (done)
+2. Twilio: browser calling, recording, inbound, two-way SMS, logged on the lead
+3. Email: Gmail/Outlook sync, templates, sequences (via SendGrid/Gmail API, like BillerBolt)
+4. Predictive dialer with legal abandon-rate caps (3% US / 5% Canada), DNC and calling-hours checks
+5. Reporting, invites/MFA (allauth), field-level permissions, deploy to a server

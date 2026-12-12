@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · CRM Ninja</title>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1433;color:#eef1fb;font:16px/1.5 "Red Hat Text",system-ui,sans-serif}
+form{background:#131f4a;border-radius:16px;padding:32px;width:min(380px,92vw);display:grid;gap:12px}
+h1{font:800 30px/1 "Red Hat Display",sans-serif;margin:0 0 8px}h1 span{color:#f7e463}
+label{display:grid;gap:4px;font-size:14px;color:#a9b3d6}
+input{font:inherit;color:inherit;background:#0b1433;border:1px solid #2a3b78;border-radius:10px;padding:10px 12px;min-height:44px}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;min-height:44px;background:#3b4fd8;color:#fff;cursor:pointer}
+.err{color:#ff8b78;font-size:14px}
+</style></head><body>
+<form method="post">{% csrf_token %}
+<h1>CRM <span>Ninja</span></h1>
+{% if form.errors %}<p class="err">That username and password didn't match.</p>{% endif %}
+<label>Username<input name="username" autocomplete="username" autofocus required></label>
+<label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+<input type="hidden" name="next" value="{{ next|default:'/' }}">
+<button>Sign in</button>
+</form></body></html>

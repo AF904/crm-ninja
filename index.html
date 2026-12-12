@@ -37,6 +37,10 @@ nav{display:flex;gap:4px;background:var(--panel);border-radius:12px;padding:4px;
 nav a{color:var(--mute);text-decoration:none;padding:8px 14px;border-radius:9px;font-weight:600;min-height:40px;display:flex;align-items:center}
 nav a[aria-current=page]{background:var(--blue);color:#fff}
 #q{max-width:280px}
+.who{display:flex;gap:8px;align-items:center;font-size:14px}.who small{color:var(--mute);margin-left:4px}.who form{margin:0}
+body.ro #addLead,body.ro #importBtn,body.ro [data-import],body.ro #fSave,body.ro #addContact,body.ro #tf,body.ro #aSave{display:none!important}
+body.nodel #fDel,body.nodel [data-bdel]{display:none!important}
+body.noadmin nav a[data-v=settings]{display:none}
 .stats{max-width:1500px;margin:auto;padding:16px 16px 4px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .stat b{display:block;font:800 32px/1 "Red Hat Display",system-ui,sans-serif}
 .stat small{color:var(--mute);font-size:14px}
@@ -298,7 +302,7 @@ let wantOpen=null;
 function tryOpen(){if(!wantOpen||!ready.l)return;const l=leads.find(x=>hid(x.id)===wantOpen);wantOpen=null;if(l)openLead(l.id);else{toast("That lead wasn't found");location.hash="#"+view}}
 const LS={get(k,d){try{const v=localStorage.getItem("crmninja."+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem("crmninja."+k,JSON.stringify(v))}catch(e){}}};
 
-let isAdmin=true,db=null,user=null,dl=null,me=null,names={},people=[],pending=null,loadingImp=false;
+let isAdmin=true,role="owner",serverMode=false,meInfo=null,db=null,user=null,dl=null,me=null,names={},people=[],pending=null,loadingImp=false;
 let leads=[],acts=[],tasks=[],views=[],cfg=null,ready={l:0};
 let view="pipeline",cur=null,taskFilter="mine",sel=new Set(),activeList=LS.get("group","");
 let F=LS.get("filter",{q:"",stage:"",owner:"",tag:"",source:"",contacted:"",task:"",vmin:"",vmax:""});
@@ -385,7 +389,7 @@ function render(){
 }
 const pendingDone=()=>pending&&Object.keys(pending.leads).every(id=>leads.some(l=>l.id===id));
 function impBanner(){if(!pending||pendingDone())return"";const left=Object.keys(pending.leads).filter(id=>!leads.some(l=>l.id===id)).length;
- return `<div class="box" style="margin-bottom:12px;border:2px solid var(--yel);display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1 1 260px"><b>${left} leads from ${esc(pending.source||"import")} are ready to load</b><div class="mute" style="font-size:14px">Includes contacts, every field and custom field, and sets up matching stages. Leads already loaded are skipped.</div></div><button class="pri" data-loadimp ${loadingImp?"disabled":""}>${loadingImp?"Loading…":"Load them now"}</button></div>`}
+ return `<div class="box" style="margin-bottom:12px;border:2px solid var(--yel);display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1 1 260px"><b>${left} leads from ${esc(pending.source||"import")} are ready to load</b><div class="mute" style="font-size:14px">Includes contacts, every field and custom field${pending.tasks?", tasks, activity and Lead Groups":""}, and sets up matching stages. Anything already here is skipped.</div></div><button class="pri" data-loadimp ${loadingImp?"disabled":""}>${loadingImp?"Loading…":"Load them now"}</button></div>`}
 async function loadPending(){
  if(!pending||loadingImp)return;loadingImp=true;render();
  try{const pc=pending.cfg||{};const cur0=cfg||{};
@@ -395,8 +399,9 @@ async function loadPending(){
   await db.doc("config/main").set(next);cfg=next;
   const ids=Object.keys(pending.leads).filter(id=>!leads.some(l=>l.id===id));let n=0;
   for(const id of ids){await db.doc("leads/"+id).set(pending.leads[id]);n++;if(n%10===0)$("msg").textContent=`Loading leads: ${n} of ${ids.length}…`}
+  for(const [col,have] of [["tasks",tasks],["activities",acts],["views",views]]){const src=pending[col]||{};const add=Object.keys(src).filter(id=>!have.some(x=>x.id===id));for(const id of add){await db.doc(col+"/"+id).set(src[id])}}
   $("msg").textContent=user?"":"Local mode: data is saved in this browser only.";toast(`Loaded ${n} leads`)}
- catch(e){toast("Loading stopped: couldn't save. You may only have view access.")}
+ catch(e){toast(e&&e.message&&serverMode?"Loading stopped: "+e.message:"Loading stopped: couldn't save. You may only have view access.")}
  loadingImp=false;render();
 }
 
@@ -436,7 +441,7 @@ function renderList(M){
    :`<div class="gi" draggable="true" data-gid="${esc(v.id)}"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span>${leads.filter(l=>matches(l,{...blankF(),...v.filter})).length}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`).join("")}
   ${list.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
  </aside><div>${filterBar()}
- <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user?`<button class="ghost sm" data-export>Export CSV</button>`:""}<button class="ghost sm" data-import>Import</button></div>
+ <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}<button class="ghost sm" data-import>Import</button></div>
  ${visSel.length?`<div class="bulk"><b>${visSel.length} selected</b>
   <select id="bStage" aria-label="Move to stage">${stageOpts("","Move to stage…")}</select>
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
@@ -493,7 +498,8 @@ function renderSettings(M){
   ${views.map(v=>`<div class="srow"><input type="text" value="${esc(v.name)}" data-vn="${esc(v.id)}" aria-label="Lead Group name"><button class="sm" data-vren="${esc(v.id)}">Rename</button><button class="sm danger" data-vdel="${esc(v.id)}">Delete</button></div>`).join("")||`<p class="empty">No Lead Groups yet.</p>`}
  </section>
  <section class="box"><h3>Data</h3><p class="mute">${leads.length} leads · ${tasks.length} tasks · ${acts.length} activities${user?"":" · local mode: saved in this browser only"}</p>
-  <div class="btns"><button class="ghost sm" data-import>Import CSV</button>${dl||!user?`<button class="ghost sm" data-export>Export all leads</button>`:""}</div>
+  <div class="btns"><button class="ghost sm" data-import>Import CSV</button>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export all leads</button>`:""}${dl||!user||serverMode?`<button class="ghost sm" data-backup>Download full backup</button>`:""}<label class="ghost sm" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;border:1px solid var(--line);border-radius:10px;padding:0 12px;min-height:36px;color:var(--ink);font-weight:600">Restore / load JSON<input type="file" accept=".json,application/json" data-restore style="display:none"></label></div>
+  <p class="mute" style="font-size:13px;margin-top:8px">Backup includes leads, contacts, tasks, activity, Lead Groups and settings. Restoring adds anything not already here.</p>
  </section></div>`;
 }
 
@@ -593,12 +599,12 @@ async function saveLead(e){
  try{await putLead(id,d);
   if(cur&&old.stage!==d.stage)logAct(id,"stage","",`${stg(old.stage).n} → ${stg(d.stage).n}`);
   if(!cur){cur={id,...d};try{history.replaceState(null,"",leadHref(id))}catch(e){}$("dName").textContent=d.name;$("fDel").style.display="";$("dMore").style.display="";$("fSave").textContent="Save changes";drawDetail();toast("Lead created")}else{$("dName").textContent=d.name;toast("Saved")}}
- catch(err){toast("Couldn't save. You may only have view access.")}
+ catch(err){toast(serverMode&&err&&err.message?err.message:"Couldn't save. You may only have view access.")}
 }
 async function patchLead(id,patch,silent){
  const l=leads.find(x=>x.id===id);if(!l)return;const d={...strip(l),...patch,updatedAt:Date.now()};
  if(patch.stage&&patch.stage!==l.stage&&stg(patch.stage).t==="won")d.wonAt=Date.now();
- try{await putLead(id,d);if(patch.stage&&patch.stage!==l.stage)logAct(id,"stage","",`${stg(l.stage).n} → ${stg(patch.stage).n}`)}catch(e){if(!silent)toast("Couldn't update "+l.name);throw e}
+ try{await putLead(id,d);if(patch.stage&&patch.stage!==l.stage)logAct(id,"stage","",`${stg(l.stage).n} → ${stg(patch.stage).n}`)}catch(e){if(!silent)toast(serverMode&&e&&e.message?e.message:"Couldn't update "+l.name);throw e}
 }
 async function logAct(leadId,type,text,outcome){
  try{await db.doc("activities/"+uid()).set({leadId,type,text,outcome:outcome||"",by:me||"",at:Date.now()});
@@ -741,6 +747,9 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-new]")){openLead(null);return}
  if(t.closest("[data-import]")){openImport();return}
  if(t.closest("[data-loadimp]")){loadPending();return}
+ if(t.closest("[data-backup]")){const txt=JSON.stringify(backupData()),filename=`crm-ninja-backup-${today()}.json`;
+  if(dl){try{await dl.save({filename,data:txt});toast("Backup saved")}catch(err){toast("Backup was cancelled")}}
+  else{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"application/json"}));a.download=filename;document.body.appendChild(a);a.click();a.remove();toast("Backup downloaded")}return}
  const ge=t.closest("[data-gedit]");if(ge){editingG=ge.dataset.gedit;render();setTimeout(()=>{const i=$("gName");if(i){i.focus();i.select()}},0);return}
  if(t.closest("[data-gcancel]")){editingG="";render();return}
  const gd=t.closest("[data-gdel]");if(gd){const v=views.find(x=>x.id===gd.dataset.gdel);editingG="";if(v){try{await db.doc("views/"+v.id).delete();if(activeList===v.id)activeList="";toast(`Deleted Lead Group "${v.name}"`,()=>db.doc("views/"+v.id).set(strip(v)))}catch(err){toast("Couldn't delete Lead Group")}}render();return}
@@ -787,6 +796,7 @@ document.addEventListener("input",e=>{const t=e.target;
 });
 document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.done){toggleTask(t.dataset.done,t.checked);return}
+ if(t.dataset.restore!==undefined&&t.files&&t.files[0]){try{const j=JSON.parse(await t.files[0].text());if(!j||!j.leads)throw 0;pending=j;location.hash="#leads";render();toast("File read. Click \"Load them now\" to add it.")}catch(err){toast("That isn't a CRM Ninja backup or Close import file")}t.value="";return}
  if(t.dataset.gshow!==undefined){gShowOwner=t.checked;LS.set("gShowOwner",gShowOwner);render();return}
  if(t.dataset.gsort!==undefined&&t.value){const k=t.value,cmp=(a,b)=>(a.name||"").localeCompare(b.name||"",undefined,{sensitivity:"base"});
   const L=views.slice().sort(k==="za"?(a,b)=>cmp(b,a):k==="owner"?(a,b)=>nm(a.createdBy).localeCompare(nm(b.createdBy))||cmp(a,b):cmp);
@@ -829,11 +839,42 @@ function localDb(){
   doc:p=>{const [c,id]=p.split("/");return{set:async v=>{const o=load(c);o[id]=v;save(c,o)},delete:async()=>{const o=load(c);delete o[id];save(c,o)},
    onSnapshot:f=>{(subs[c]=subs[c]||[]).push(s=>{const d=load(c)[id];f({exists:!!d,data:()=>d})});setTimeout(()=>{const d=load(c)[id];f({exists:!!d,data:()=>d})});return()=>{}}}}};
 }
+function applyRoleUI(){
+ const canWrite=!meInfo||meInfo.canWrite,canDel=!serverMode||meInfo.isManager;
+ document.body.classList.toggle("ro",!canWrite);document.body.classList.toggle("nodel",!canDel);document.body.classList.toggle("noadmin",!isAdmin);
+ if(serverMode&&meInfo){const top=document.querySelector(".top");top.insertAdjacentHTML("beforeend",`<div class="who"><span>${esc(meInfo.name)} <small>${esc({owner:"Owner",admin:"Admin",manager:"Manager",rep:"Sales rep",viewer:"View only"}[meInfo.role]||meInfo.role)}</small></span>${isAdmin?`<a href="/admin/" class="ebtn">Users &amp; teams</a>`:""}<form method="post" action="/logout/"><input type="hidden" name="csrfmiddlewaretoken" value="${esc(csrf())}"><button class="ghost sm">Sign out</button></form></div>`)}}
+/* server mode: the Django API (docker compose version) */
+const csrf=()=>(document.cookie.match(/(?:^|; )csrftoken=([^;]+)/)||[])[1]||"";
+async function api(method,url,body){
+ const r=await fetch(url,{method,credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRFToken":csrf()},body:body===undefined?undefined:JSON.stringify(body)});
+ if(r.status===401||(r.status===403&&!r.headers.get("content-type")?.includes("json"))){location.href="/login/?next="+encodeURIComponent(location.pathname+location.hash);throw new Error("Signed out")}
+ let j=null;try{j=await r.json()}catch(e){}
+ if(!r.ok){const m=(j&&j.detail)||("Error "+r.status);if(r.status===403)toast(m);const err=new Error(m);err.status=r.status;throw err}
+ return j}
+function serverDb(){
+ const subs={},last={},urlOf=c=>c==="config"?"/api/config/main":"/api/"+c+"/";
+ const pull=async c=>{try{const j=await api("GET",urlOf(c)),str=JSON.stringify(j);if(str===last[c])return;last[c]=str;
+   const snap=c==="config"?{exists:!!(j&&j.exists),data:()=>j.data}:{docs:j.map(x=>({id:x.id,data:()=>x.data}))};(subs[c]||[]).forEach(f=>f(snap))}catch(e){if(e.status&&e.status!==403)(errs[c]||[]).forEach(f=>f(e))}};
+ const errs={};let timer=0;const startPoll=()=>{if(!timer)timer=setInterval(()=>{if(!document.hidden)Object.keys(subs).forEach(pull)},5000)};
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)Object.keys(subs).forEach(pull)});
+ const on=(c,f,e)=>{(subs[c]=subs[c]||[]).push(f);if(e)(errs[c]=errs[c]||[]).push(e);delete last[c];pull(c);startPoll();return()=>{}};
+ return{collection:c=>({onSnapshot:(f,e)=>on(c,f,e)}),
+  doc:p=>{const [c,id]=p.split("/");const url=c==="config"?"/api/config/main":"/api/"+c+"/"+encodeURIComponent(id);
+   return{set:async v=>{await api("PUT",url,{data:v});pull(c)},delete:async()=>{await api("DELETE",url);pull(c)},onSnapshot:(f,e)=>on("config",f,e)}}};
+}
+function serverUser(m){let cache=null;const all=async()=>{if(!cache){try{cache=await api("GET","/api/users")}catch(e){cache=[]}}return cache};
+ return{id:async()=>m.id,canEdit:async()=>m.isAdmin,isOwner:async()=>m.role==="owner",
+  profiles:async ids=>{const u=await all();return Object.fromEntries(ids.map(i=>{const x=u.find(y=>y.id===i);return[i,{name:x?x.name:""}]}))},
+  search:async()=>(await all()).map(x=>({id:x.id,name:x.name}))}}
+function backupData(){return{source:"CRM Ninja backup",exportedAt:new Date().toISOString(),cfg:cfg||{},leads:Object.fromEntries(leads.map(l=>[l.id,strip(l)])),tasks:Object.fromEntries(tasks.map(t=>[t.id,strip(t)])),activities:Object.fromEntries(acts.map(a=>[a.id,strip(a)])),views:Object.fromEntries(views.map(v=>[v.id,strip(v)]))}}
 const snapRows=s=>(s.docs||[]).map(d=>({id:d.id??(d.ref&&d.ref.id),...d.data()}));
 async function start(){
  setView();
  const lt=setTimeout(()=>{if(!ready.l)$("msg").textContent="Still waiting for your team's data. Check your connection, or make sure you're signed in to Claude."},10000);
- if(typeof claude==="undefined"){db=localDb();me="local";names.local="Me"}
+ if(typeof claude==="undefined"){
+  let m=null;try{const r=await fetch("/api/me",{credentials:"same-origin"});if(r.ok&&(r.headers.get("content-type")||"").includes("json"))m=await r.json();else if(r.status===401||r.status===403){location.href="/login/?next="+encodeURIComponent(location.pathname+location.hash);return}}catch(e){}
+  if(m){serverMode=true;meInfo=m;db=serverDb();user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render)}
+  else{db=localDb();me="local";names.local="Me"}}
  else{
   try{db=await claude.use("db")}catch(e){db=null}
   try{user=await claude.use("user")}catch(e){user=null}
@@ -841,7 +882,7 @@ async function start(){
   if(!db){clearTimeout(lt);$("msg").textContent="Sign in to Claude to see and edit your team's leads.";return}
   if(user){try{me=await user.id()}catch(e){}try{isAdmin=!!(await user.canEdit())}catch(e){isAdmin=false}loadPeople().then(render)}
  }
- fetch("close-import.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j&&j.leads){pending=j;render()}}).catch(()=>{});
+ if(!serverMode)fetch("close-import.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j&&j.leads){pending=j;render()}}).catch(()=>{});
  const after=()=>{tryOpen();buildIndex();resolveNames([...leads.map(l=>l.owner),...tasks.map(t=>t.owner)]);render();if(cur)drawDetail()};
  const sub=(col,set,key)=>db.collection(col).onSnapshot(s=>{set(snapRows(s));if(key){ready[key]=1;clearTimeout(lt);$("msg").textContent=user?"":"Local mode: data is saved in this browser only."}after()},
   err=>{clearTimeout(lt);$("msg").textContent="Couldn't load "+col+". You may not have access to this CRM."});

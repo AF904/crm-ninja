@@ -1,0 +1,35 @@
+# CRM Ninja full version: Django server + Postgres.
+# Start:  docker compose up -d --build     then open http://localhost:8000
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: crmninja
+      POSTGRES_USER: crmninja
+      POSTGRES_PASSWORD: crmninja-local
+    volumes:
+      - crmninja_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crmninja"]
+      interval: 3s
+      retries: 20
+  web:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://crmninja:crmninja-local@db:5432/crmninja
+      DJANGO_DEBUG: "false"
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
+      DJANGO_CSRF_TRUSTED_ORIGINS: "http://localhost:8000,http://127.0.0.1:8000"
+      FRONTEND_INDEX: /app/index.html
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  crmninja_db:
