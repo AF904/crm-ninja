@@ -89,6 +89,16 @@ main{max-width:1500px;margin:auto;padding:10px 16px 60px}
 .lists h3{font-size:16px;margin:4px 6px 8px}
 .lists button.li{display:flex;justify-content:space-between;width:100%;background:transparent;text-align:left;min-height:40px;font-weight:500;padding:0 10px}
 .lists button.li[aria-pressed=true]{background:var(--blue);color:#fff}
+.ghead{display:flex;align-items:center;gap:6px;margin:4px 6px 4px}.ghead h3{margin:0;flex:1}
+.ghead select{width:auto;min-height:32px;font-size:13px;padding:2px 6px}
+.gshow{display:flex;gap:6px;align-items:center;font-size:13px;margin:0 6px 8px;color:var(--mute)}.gshow input{width:16px;height:16px;min-height:16px}
+.gi{display:flex;align-items:center;gap:2px;border-radius:10px;position:relative}
+.gi .grip{cursor:grab;color:var(--mute);padding:0 2px 0 4px;font-size:15px;user-select:none}
+.gi button.li{flex:1;min-width:0}.gi button.li span:first-child{overflow:hidden;text-overflow:ellipsis}
+.gi small{display:block;font-size:12px;color:var(--mute);font-weight:400}.gi button.li[aria-pressed=true] small{color:#dfe3ff}
+.gi .gedit{background:transparent;min-height:36px;padding:0 8px;color:var(--mute);opacity:.6}.gi:hover .gedit,.gi .gedit:focus-visible{opacity:1}
+.gi.drag{opacity:.4}.gi.ot::before,.gi.ob::after{content:"";position:absolute;left:4px;right:4px;height:3px;background:var(--yel);border-radius:2px}.gi.ot::before{top:-2px}.gi.ob::after{bottom:-2px}
+.gedrow{display:flex;gap:4px;flex-wrap:wrap;padding:4px;background:var(--panel2);border-radius:10px;margin:2px 0}.gedrow input{flex:1 1 120px;min-height:36px;font-size:14px;padding:4px 8px}.gedrow button{min-height:36px;padding:0 10px;font-size:13px}
 .tbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
 .tbar .cnt{margin-right:auto;color:var(--mute)}
 .bulk{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--panel2);border-radius:12px;padding:8px;margin-bottom:8px}
@@ -325,6 +335,9 @@ function matches(l,f){
 const filtered=()=>leads.filter(l=>matches(l,F));
 const sameF=(a,b)=>Object.keys(blankF()).every(k=>String(a[k]??"")===String(b[k]??""));
 const activeGroup=()=>views.find(v=>v.id===activeList);
+const orderedViews=()=>views.slice().sort((a,b)=>((a.order??1e9)-(b.order??1e9))||(a.name||"").localeCompare(b.name||""));
+let editingG="",dragG=null,gShowOwner=LS.get("gShowOwner",false);
+async function writeOrder(list){for(let i=0;i<list.length;i++){const v=list[i];if(v.order!==i){v.order=i;try{await db.doc("views/"+v.id).set({...strip(v),order:i})}catch(e){toast("Couldn't save the order");return}}}}
 const groupDirty=()=>{const g=activeGroup();return g&&!sameF(F,{...blankF(),...g.filter})};
 const filterOn=()=>Object.values(F).some(v=>v!=="");
 function setF(patch){Object.assign(F,patch);LS.set("filter",F);sel.clear();render()}
@@ -378,7 +391,7 @@ function filterBar(){
  const tags=allTags(),srcs=allSources();
  const g=activeGroup();
  return `<div class="fbar" role="group" aria-label="Filters">
- <select data-group aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${views.slice().sort((a,b)=>(a.name||"").localeCompare(b.name||"")).map(v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${esc(v.name)}</option>`).join("")}</select>
+ <select data-group aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${orderedViews().map(v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${esc(v.name)}</option>`).join("")}</select>
  <select data-f="stage" aria-label="Stage">${`<option value="">All stages</option><option value="_open" ${F.stage==="_open"?"selected":""}>Open stages only</option>`+stages().map(s=>`<option value="${esc(s.k)}" ${s.k===F.stage?"selected":""}>${esc(s.n)}</option>`).join("")}</select>
  <select data-f="owner" aria-label="Owner"><option value="">Any owner</option><option value="_none" ${F.owner==="_none"?"selected":""}>Unassigned</option>${[...new Set([me,...people.map(p=>p.id),...leads.map(l=>l.owner)].filter(Boolean))].map(i=>`<option value="${esc(i)}" ${i===F.owner?"selected":""}>${esc((i===me&&user?"Me – ":"")+nm(i))}</option>`).join("")}</select>
  <select data-f="tag" aria-label="Tag"><option value="">Any tag</option>${tags.map(t=>`<option ${t===F.tag?"selected":""}>${esc(t)}</option>`).join("")}</select>
@@ -402,10 +415,12 @@ function sortVal(l,k){const p=primary(l);switch(k){case"contact":return(p.name||
 function renderList(M){
  const L=filtered().sort((a,b)=>{const x=sortVal(a,sortK),y=sortVal(b,sortK);return(x<y?-1:x>y?1:0)*sortD});
  const visSel=L.filter(l=>sel.has(l.id));
- const list=views.slice().sort((a,b)=>(a.name||"").localeCompare(b.name||""));
- M.innerHTML=`<div class="lwrap"><aside class="lists"><h3>Lead Groups</h3>
+ const list=orderedViews();resolveNames(list.map(v=>v.createdBy));
+ M.innerHTML=`<div class="lwrap"><aside class="lists"><div class="ghead"><h3>Lead Groups</h3>${list.length>1?`<select data-gsort aria-label="Sort Lead Groups"><option value="">Sort…</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="owner">Owner</option></select>`:""}</div>
+  ${list.length?`<label class="gshow"><input type="checkbox" data-gshow ${gShowOwner?"checked":""}> Show owner</label>`:""}
   <button class="li" data-list="" aria-pressed="${!activeList&&!filterOn()}"><span>All leads</span><span>${leads.length}</span></button>
-  ${list.map(v=>`<button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}</span><span>${leads.filter(l=>matches(l,{...blankF(),...v.filter})).length}</span></button>`).join("")}
+  ${list.map(v=>editingG===v.id?`<form class="gedrow" data-gform="${esc(v.id)}"><input id="gName" value="${esc(v.name)}" aria-label="Lead Group name" required><button class="pri">Save</button><button type="button" class="danger" data-gdel="${esc(v.id)}">Delete</button><button type="button" class="ghost" data-gcancel>Cancel</button></form>`
+   :`<div class="gi" draggable="true" data-gid="${esc(v.id)}"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span>${leads.filter(l=>matches(l,{...blankF(),...v.filter})).length}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`).join("")}
   ${list.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
  </aside><div>${filterBar()}
  <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user?`<button class="ghost sm" data-export>Export CSV</button>`:""}<button class="ghost sm" data-import>Import</button></div>
@@ -661,8 +676,9 @@ $("tf").addEventListener("submit",async e=>{e.preventDefault();const text=$("tTe
  try{await db.doc("tasks/"+uid()).set({leadId:cur.id,text,due:$("tDue").value||"",owner:me||"",done:false,doneAt:0,createdAt:Date.now()});$("tText").value="";$("tDue").value=""}catch(err){toast("Couldn't add task")}});
 $("aSave").onclick=async()=>{if(!cur)return;const text=$("aText").value.trim(),type=$("aType").value,out=$("aOut").value;if(!text&&!out)return;await logAct(cur.id,type,text,out);$("aText").value="";$("aOut").value="";
  const l=leads.find(x=>x.id===cur.id);if(l&&type!=="note"&&stg(l.stage).k===stages()[0].k&&stages()[1]&&stages()[1].t==="open")patchLead(l.id,{stage:stages()[1].k})};
+document.addEventListener("submit",async e=>{const f=e.target.closest("[data-gform]");if(!f)return;e.preventDefault();const v=views.find(x=>x.id===f.dataset.gform),nn=$("gName").value.trim();editingG="";if(v&&nn&&nn!==v.name){try{await db.doc("views/"+v.id).set({...strip(v),name:nn});toast("Renamed")}catch(err){toast("Couldn't rename")}}render()});
 $("slForm").addEventListener("submit",async e=>{e.preventDefault();const name=$("slName").value.trim();if(!name)return;const id=uid();
- try{await db.doc("views/"+id).set({name,filter:{...F},createdBy:me||"",createdAt:Date.now()});activeList=id;closeOv("saveList");toast("Lead Group saved for the team")}catch(err){toast("Couldn't save Lead Group")}});
+ try{await db.doc("views/"+id).set({name,filter:{...F},createdBy:me||"",createdAt:Date.now(),order:views.length?Math.max(...views.map(v=>v.order??views.length))+1:0});activeList=id;closeOv("saveList");toast("Lead Group saved for the team")}catch(err){toast("Couldn't save Lead Group")}});
 
 document.addEventListener("click",async e=>{
  const t=e.target;
@@ -677,6 +693,9 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-new]")){openLead(null);return}
  if(t.closest("[data-import]")){openImport();return}
  if(t.closest("[data-loadimp]")){loadPending();return}
+ const ge=t.closest("[data-gedit]");if(ge){editingG=ge.dataset.gedit;render();setTimeout(()=>{const i=$("gName");if(i){i.focus();i.select()}},0);return}
+ if(t.closest("[data-gcancel]")){editingG="";render();return}
+ const gd=t.closest("[data-gdel]");if(gd){const v=views.find(x=>x.id===gd.dataset.gdel);editingG="";if(v){try{await db.doc("views/"+v.id).delete();if(activeList===v.id)activeList="";toast(`Deleted Lead Group "${v.name}"`,()=>db.doc("views/"+v.id).set(strip(v)))}catch(err){toast("Couldn't delete Lead Group")}}render();return}
  if(t.closest("[data-updgroup]")){const g=activeGroup();if(g){try{await db.doc("views/"+g.id).set({...strip(g),filter:{...F},updatedAt:Date.now()});toast(`Updated "${g.name}"`)}catch(err){toast("Couldn't update Lead Group")}}return}
  if(t.closest("[data-export]")){exportCSV();return}
  if(t.closest("[data-clear]")){$("q").value="";activeList="";setF(blankF());return}
@@ -719,6 +738,10 @@ document.addEventListener("input",e=>{const t=e.target;
 });
 document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.done){toggleTask(t.dataset.done,t.checked);return}
+ if(t.dataset.gshow!==undefined){gShowOwner=t.checked;LS.set("gShowOwner",gShowOwner);render();return}
+ if(t.dataset.gsort!==undefined&&t.value){const k=t.value,cmp=(a,b)=>(a.name||"").localeCompare(b.name||"",undefined,{sensitivity:"base"});
+  const L=views.slice().sort(k==="za"?(a,b)=>cmp(b,a):k==="owner"?(a,b)=>nm(a.createdBy).localeCompare(nm(b.createdBy))||cmp(a,b):cmp);
+  await writeOrder(L);render();toast(k==="owner"?"Sorted by owner":"Sorted by name");return}
  if(t.dataset.group!==undefined){const v=views.find(x=>x.id===t.value);F=v?{...blankF(),...v.filter}:blankF();activeList=v?v.id:"";$("q").value=F.q||"";LS.set("filter",F);sel.clear();render();return}
  if(t.dataset.f&&t.tagName==="SELECT"){const p={};p[t.dataset.f]=t.value;setF(p);return}
  if(t.dataset.st!==undefined){draftStages[+t.dataset.st].t=t.value;return}
@@ -732,6 +755,11 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.id==="bOwner"&&t.value&&t.value!=="__"){const o=t.value==="_none"?"":t.value;bulk(id=>patchLead(id,{owner:o},true),`Assigned to ${nm(o)}`);return}
 });
 let dragId=null;
+document.addEventListener("dragstart",e=>{const g=e.target.closest&&e.target.closest(".gi");if(g){dragG=g.dataset.gid;g.classList.add("drag");e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",dragG)}catch(x){}}});
+document.addEventListener("dragover",e=>{if(!dragG)return;const g=e.target.closest&&e.target.closest(".gi");document.querySelectorAll(".gi.ot,.gi.ob").forEach(x=>x!==g&&x.classList.remove("ot","ob"));if(!g||g.dataset.gid===dragG)return;e.preventDefault();const r=g.getBoundingClientRect(),top=e.clientY<r.top+r.height/2;g.classList.toggle("ot",top);g.classList.toggle("ob",!top)});
+document.addEventListener("drop",async e=>{if(!dragG)return;const g=e.target.closest&&e.target.closest(".gi");const from=dragG;dragG=null;document.querySelectorAll(".gi").forEach(x=>x.classList.remove("ot","ob","drag"));if(!g||g.dataset.gid===from)return;e.preventDefault();
+ const r=g.getBoundingClientRect(),after=e.clientY>=r.top+r.height/2,L=orderedViews(),mv=L.find(v=>v.id===from);L.splice(L.indexOf(mv),1);L.splice(L.findIndex(v=>v.id===g.dataset.gid)+(after?1:0),0,mv);await writeOrder(L);render()});
+document.addEventListener("dragend",()=>{if(dragG){dragG=null;document.querySelectorAll(".gi").forEach(x=>x.classList.remove("ot","ob","drag"))}});
 document.addEventListener("dragstart",e=>{const c=e.target.closest&&e.target.closest(".card");if(c){dragId=c.dataset.id;e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",dragId)}catch(x){}}});
 document.addEventListener("dragover",e=>{const col=e.target.closest&&e.target.closest(".col");if(col&&dragId){e.preventDefault();document.querySelectorAll(".col.over").forEach(x=>x!==col&&x.classList.remove("over"));col.classList.add("over")}});
 document.addEventListener("dragleave",e=>{const col=e.target.closest&&e.target.closest(".col");if(col&&!col.contains(e.relatedTarget))col.classList.remove("over")});
