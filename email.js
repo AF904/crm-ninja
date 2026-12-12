@@ -82,7 +82,7 @@ body.em-dragging,body.em-dragging *{user-select:none!important}body.em-dragging 
 .em-msg .snip{padding:0 12px 10px;color:var(--mute);font-size:14px}
 .em-empty{display:grid;place-items:center;height:100%;color:var(--mute);text-align:center;padding:20px}
 .em-att{display:flex;gap:6px;flex-wrap:wrap;padding:0 12px 10px}
-.menu{position:absolute;z-index:40;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px #000a;padding:6px;min-width:200px}
+.menu{position:absolute;z-index:9000;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px #000a;padding:6px;min-width:200px}
 .menu button{display:block;width:100%;text-align:left;background:transparent;min-height:36px;font-size:14px;font-weight:500}
 .menu button:hover{background:var(--panel2)}
 /* compose window */
