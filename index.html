@@ -403,6 +403,13 @@ function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(v
 window.addEventListener("hashchange",setView);
 
 function render(){
+ // keep scroll positions (column list, wide table, page) steady across re-renders
+ const keep=[".collist",".scroll",".board",".sbody"].map(sel=>{const e=document.querySelector(sel);return e?[sel,e.scrollTop,e.scrollLeft]:null}).filter(Boolean),wy=scrollY;
+ _render();
+ keep.forEach(([sel,t,l])=>{const e=document.querySelector(sel);if(e){e.scrollTop=t;e.scrollLeft=l}});
+ if(Math.abs(scrollY-wy)>1)scrollTo(scrollX,wy);
+}
+function _render(){
  LS.set("group",activeList);
  stats();
  const M=$("main");
