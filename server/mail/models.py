@@ -40,6 +40,8 @@ class MailAccount(models.Model):
     imap_port = models.PositiveIntegerField(default=993)
     sent_folder = models.CharField(max_length=120, blank=True)
     sync_enabled = models.BooleanField(default=True)
+    smtp_username = models.CharField(max_length=200, blank=True, help_text="Sending login, if different from the receiving login.")
+    smtp_secret_enc = models.TextField(blank=True)
     tls_skip_verify = models.BooleanField(default=False, help_text="Accept a self-signed certificate on the mail server.")
     # Mailgun
     mailgun_domain = models.CharField(max_length=200, blank=True)
@@ -62,6 +64,14 @@ class MailAccount(models.Model):
     @secret.setter
     def secret(self, value):
         self.secret_enc = encrypt(value) if value else ""
+
+    @property
+    def smtp_secret(self):
+        return decrypt(self.smtp_secret_enc) if self.smtp_secret_enc else self.secret
+
+    @smtp_secret.setter
+    def smtp_secret(self, value):
+        self.smtp_secret_enc = encrypt(value) if value else ""
 
     @property
     def can_receive(self):

@@ -74,9 +74,9 @@ def _smtp(account):
         if account.smtp_security == "starttls":
             s.starttls(context=ctx)
             s.ehlo()
-    pw = account.secret
+    pw = account.smtp_secret
     if pw:
-        s.login(account.username or account.email, pw)
+        s.login(account.smtp_username or account.username or account.email, pw)
     return s
 
 

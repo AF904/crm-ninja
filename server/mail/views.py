@@ -58,14 +58,14 @@ def account_json(a, u):
     return {"id": a.id, "provider": a.provider, "label": a.label, "email": a.email, "from_name": a.from_name, "reply_to": a.reply_to,
             "shared": a.shared, "mine": a.user_id == u.id, "owner": a.user.display_name, "username": a.username,
             "smtp_host": a.smtp_host, "smtp_port": a.smtp_port, "smtp_security": a.smtp_security, "imap_host": a.imap_host,
-            "imap_port": a.imap_port, "sent_folder": a.sent_folder, "sync_enabled": a.sync_enabled, "tls_skip_verify": a.tls_skip_verify,
+            "imap_port": a.imap_port, "sent_folder": a.sent_folder, "sync_enabled": a.sync_enabled, "tls_skip_verify": a.tls_skip_verify, "smtp_username": a.smtp_username, "has_smtp_secret": bool(a.smtp_secret_enc),
             "mailgun_domain": a.mailgun_domain, "mailgun_region": a.mailgun_region, "has_secret": bool(a.secret_enc),
             "signature": a.signature, "daily_limit": a.daily_limit, "last_sync": ts(a.last_sync), "last_error": a.last_error,
             "can_receive": a.can_receive, "sent_today": engine.sent_today(a)}
 
 
 ACCOUNT_FIELDS = ["provider", "label", "email", "from_name", "reply_to", "username", "smtp_host", "smtp_port", "smtp_security", "imap_host",
-                  "imap_port", "sent_folder", "sync_enabled", "tls_skip_verify", "mailgun_domain", "mailgun_region", "signature", "daily_limit"]
+                  "imap_port", "sent_folder", "sync_enabled", "tls_skip_verify", "smtp_username", "mailgun_domain", "mailgun_region", "signature", "daily_limit"]
 
 
 def apply_account(a, d, u):
@@ -81,7 +81,13 @@ def apply_account(a, d, u):
                 setattr(a, k, v)
     if d.get("secret"):
         a.secret = d["secret"].replace(" ", "") if prov in ("gmail",) else d["secret"]
+    if "smtp_secret" in d:
+        if d["smtp_secret"]:
+            a.smtp_secret = d["smtp_secret"]
+        elif d.get("clear_smtp_secret"):
+            a.smtp_secret_enc = ""
     if "shared" in d and u.is_admin_role:
+
         a.shared = bool(d["shared"])
     a.email = (a.email or "").strip().lower()
     if "@" not in a.email:
