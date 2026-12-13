@@ -44,6 +44,8 @@ def settings_json(s):
     out["disclosureOn"] = s.disclosure_on
     out["disclosureText"] = s.disclosure_text
     out["wsBase"] = ws_public()
+    from mail.models import MailSettings
+    out["company"] = MailSettings.get().company or ""
     from phone.models import PhoneProvider
     out["canTestCall"] = PhoneProvider.objects.filter(kind="twilio", enabled=True).exists()
     return out

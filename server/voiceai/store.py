@@ -100,13 +100,13 @@ def setup(aicall_id, claim=True):
     if a.kind == "setup":
         return _setup_cfg(a, s, c, company)
     ctx = {**_lead_ctx(a.lead_id, a.phone), "company": company}
-    disclosure = B.fill(s.disclosure_text, ctx).strip() if s.disclosure_on else ""
+    disclosure = B.tidy(B.fill(s.disclosure_text, ctx)) if s.disclosure_on else ""
     if a.kind == "test" and not c:
         opening, script, goal = TEST_OPENING, TEST_SCRIPT, "Let the tester hear how the AI sounds and behaves."
     elif a.kind == "practice" and not c:
         opening, script, goal = PRACTICE_OPENING, "Play a friendly AI sales assistant for the company. Keep it short.", ""
     else:
-        opening = B.fill(c.ai_opening_line, ctx).strip() if c else ""
+        opening = B.tidy(B.fill(c.ai_opening_line, ctx)) if c else ""
         script = B.fill(c.ai_script, ctx) if c else ""
         goal = B.fill(c.ai_goal, ctx) if c else ""
     first = " ".join(x for x in (disclosure, opening) if x).strip() or "Hi, do you have a minute?"

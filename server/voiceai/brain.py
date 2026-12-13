@@ -29,6 +29,15 @@ def fill(text, ctx):
     return re.sub(r"\{\{\s*([\w.]+)\s*(?:\|([^}]*))?\}\}", one, text or "")
 
 
+def tidy(text):
+    """Clean up a line whose fill-ins came out empty: "calling on behalf of ." -> "calling.", double spaces, " ," etc."""
+    t = re.sub(r"\s+(?:on behalf of|for|from|at|with)\s*(?=[.,!?;:]|$)", "", text or "")
+    t = re.sub(r"\s+([.,!?;:])", r"\1", t)
+    t = re.sub(r"([.,!?;:])(?:\s*[.,;:])+", r"\1", t)
+    t = re.sub(r"\b(Hi|Hello|Hey)\s*,", r"\1,", t)
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
 def tools(outcomes, can_transfer):
     """Tool definitions. outcomes: [(key, name)] from the campaign's dispositions."""
     keys = [k for k, _ in outcomes] or ["done"]

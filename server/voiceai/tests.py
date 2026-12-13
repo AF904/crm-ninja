@@ -715,3 +715,11 @@ class InterruptionTests(EngineTests):
         self.assertFalse(E.is_echo(E._norm("how much does it cost"), ai))
         self.assertTrue(E.is_backchannel(E._norm("Uh-huh, okay.")))
         self.assertFalse(E.is_backchannel(E._norm("okay but how much")))
+
+
+class TidyTests(TestCase):
+    def test_empty_fill_ins_read_cleanly(self):
+        self.assertEqual(B.tidy(B.fill("Hi, this is an AI assistant calling on behalf of {{company}}.", {})),
+                         "Hi, this is an AI assistant calling.")
+        self.assertEqual(B.tidy(B.fill("Hi {{contact.first_name}}, quick question.", {})), "Hi, quick question.")
+        self.assertEqual(B.tidy(B.fill("Calling for {{company}} today.", {"company": "BillerBolt"})), "Calling for BillerBolt today.")

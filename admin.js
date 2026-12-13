@@ -161,6 +161,7 @@ function rAI(P){
  <section class="box"><h3>AI disclosure</h3><form class="adm-form" id="aiDisc">
   <label class="cb"><input type="checkbox" name="disclosureOn" ${a.disclosureOn?"checked":""}> The AI says it's an AI in its first line (suggested)</label>
   <label>First line<textarea name="disclosureText" maxlength="300" style="min-height:60px;font-family:inherit">${esc(a.disclosureText||"")}</textarea></label>
+  ${a.company?"":`<p class="warnc" style="font-size:14px;margin:0">Your company name isn't set, so {{company}} is left out ("calling on behalf of …" is skipped). Set it in Email > Accounts &amp; settings > Team email settings > Company name.</p>`}
   <p class="help mute" style="margin:0">Fill-in: {{company}} will be your company name from Email settings. The campaign's opening line comes after this. In the US, AI voice calls to cell phones need the person's prior consent.</p>
   <div><button class="pri">Save disclosure</button></div></form></section></div>
  <section class="box" style="margin-top:16px"><div class="btns" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Recent AI calls</h3><button class="ghost sm" data-aicallsref>Refresh</button></div><div id="aiCalls">${aiCallsHtml()}</div></section>`;
@@ -172,7 +173,7 @@ function aiTryHtml(a){const ready=a.mistral&&a.mistral.hasKey&&a.anthropic&&a.an
   <div><h4 style="margin:0 0 6px">Practice in the browser</h4><p class="mute" style="font-size:14px;margin:0 0 8px">Talk to the AI with your microphone (or type) and hear its replies. No phone call is made.</p>
    <button type="button" class="pri" data-aipractice ${ready?"":"disabled"}>Start practice</button></div>
   <div><h4 style="margin:0 0 6px">Test AI call</h4><p class="mute" style="font-size:14px;margin:0 0 8px">The AI calls a phone (your cell) through Twilio, and you watch the transcript live.</p>
-   <label>Phone number<input name="to" type="tel" placeholder="(902) 555-0142" ${ready&&a.canTestCall?"":"disabled"}></label>
+   <label>Phone number<input name="to" type="tel" placeholder="(902) 555-0142" value="${esc(localStorage.getItem("crm.aiSetupPhone")||"")}" ${ready&&a.canTestCall?"":"disabled"}></label>
    <button class="pri" ${ready&&a.canTestCall?"":"disabled"}>Call my phone</button>${a.canTestCall?"":`<p class="help mute" style="margin:6px 0 0">Needs Twilio connected in Admin > Phone setup.</p>`}</div>
  </div><p class="help mute" style="margin:8px 0 0">Both use the default voice and a short test script. To try a campaign's script, use Practice in its AI agent tab in the dialer.</p></form></section>`}
 function voicesHtml(){const v=S.voices;if(!v)return `<p class="mute">Loading voices…</p>`;if(v.loadError)return `<p class="err">⚠ ${esc(v.loadError)}</p>`;
@@ -196,7 +197,7 @@ const reloadAI=async()=>{try{S.ai=await api("GET","/api/ai/settings")}catch(e){}
 const AIP={setup:false,proposed:{},onApply:null,el:null,id:null,kind:"",poll:null,ws:null,ctx:null,mic:null,node:null,play:0,srcs:[],lines:[],partial:"",state:"",timings:[],ended:false};
 function aipEnsure(){if(AIP.el)return AIP.el;document.body.insertAdjacentHTML("beforeend",`<div class="ov" id="aip-ov" aria-hidden="true"><div class="shade" data-aipclose></div><div class="modal" role="dialog" aria-modal="true" aria-labelledby="aipTitle" style="max-width:640px"><div class="dhead"><h2 id="aipTitle">AI call</h2><button class="ghost" data-aipclose>Close</button></div><div id="aipBody"></div></div></div>`);
  AIP.el=$q("#aip-ov");AIP.el.addEventListener("click",e=>{if(e.target.closest("[data-aipclose]"))aipClose();const h=e.target.closest("[data-aiphang]");if(h)aipHang();if(e.target.closest("[data-aipapply]"))aipApplySettings();const tk=e.target.closest("[data-aiptake]");if(tk)aipTake()});
- AIP.el.addEventListener("submit",e=>{if(e.target.id!=="aipSay")return;e.preventDefault();const i=e.target.querySelector("input"),v=i.value.trim();if(v&&AIP.ws&&AIP.ws.readyState===1){aipStopAudio();AIP.ws.send(JSON.stringify({type:"text",text:v}));i.value=""}});
+ AIP.el.addEventListener("submit",e=>{if(e.target.id==="aipCallMe"){e.preventDefault();aipCallInstead(e.target.querySelector("input").value.trim());return}if(e.target.id!=="aipSay")return;e.preventDefault();const i=e.target.querySelector("input"),v=i.value.trim();if(v&&AIP.ws&&AIP.ws.readyState===1){aipStopAudio();AIP.ws.send(JSON.stringify({type:"text",text:v}));i.value=""}});
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&AIP.el.classList.contains("open"))aipClose()});return AIP.el}
 function aipOpen(title){aipEnsure();Object.assign(AIP,{lines:[],partial:"",state:"",timings:[],ended:false,error:"",proposed:{}});$q("#aipTitle").textContent=title;AIP.el.classList.add("open");AIP.el.setAttribute("aria-hidden","false");aipDraw()}
 const SETUP_LABELS={ai_goal:"Goal",ai_opening_line:"Opening line",ai_script:"Instructions for the AI",ai_voice_id:"Voice",ai_transfer_to:"Hand calls to",ai_transfer_number:"Transfer number",ai_max_minutes:"Longest call (minutes)",ai_concurrent:"Concurrent AI calls",calling_hours:"Use calling hours",hours_start:"Calls from",hours_end:"Calls until",days:"Days",max_attempts:"Tries per lead",retry_minutes:"Minutes between tries",dispositions:"Call results"};
@@ -208,7 +209,8 @@ function setupHtml(){const p=AIP.proposed||{},ks=Object.keys(SETUP_LABELS).filte
  return `<div class="box" style="margin-top:12px"><h4 style="margin:0 0 6px">Settings agreed so far</h4>${ks.length?`<div style="max-height:260px;overflow:auto">${ks.map(k=>`<div style="margin:6px 0"><small class="mute">${esc(SETUP_LABELS[k])}</small><div style="white-space:pre-wrap">${esc(setupVal(k,p[k],p))}</div></div>`).join("")}</div>`:`<p class="mute" style="margin:0">As you agree on things, they show here. Nothing changes until you click Apply.</p>`}
  <div class="btns" style="margin-top:8px"><button class="pri sm" data-aipapply ${ks.length?"":"disabled"}>Apply to campaign</button></div></div>`}
 async function aipApplySettings(){try{await api("POST",`/api/ai/calls/${AIP.id}/apply`);toast("Campaign settings updated");if(AIP.onApply)AIP.onApply()}catch(e){toast(e.message)}}
-function aipDraw(){const b=$q("#aipBody");if(!b)return;const who={ai:"AI",caller:AIP.kind==="practice"?"You":"Caller",note:"Note"};
+function aipDraw(){const b=$q("#aipBody");if(!b)return;
+ const keep={},act=document.activeElement,actId=act&&b.contains(act)&&act.closest("form")?act.closest("form").id:"";["aipSay","aipCallMe"].forEach(id=>{const i=$q(`#${id} input`);if(i)keep[id]=[i.value,i.selectionStart]});const who={ai:"AI",caller:AIP.kind==="practice"?"You":"Caller",note:"Note"};
  const st={starting:"Calling…",live:"Talking",transferring:"Transferring",ended:"Ended",failed:"Failed",listening:"Listening…",speaking:"AI is talking",connecting:"Connecting…"}[AIP.state]||AIP.state||"";
  const t=AIP.timings,avg=t.length?Math.round(t.reduce((s,x)=>s+x.audio_ms,0)/t.length):0;
  b.innerHTML=`<p class="mute" style="margin:0 0 8px">${esc(st)}${t.length?` · reply delay ${avg} ms on average (last ${t[t.length-1].audio_ms} ms)`:""}</p>
@@ -218,9 +220,11 @@ function aipDraw(){const b=$q("#aipBody");if(!b)return;const who={ai:"AI",caller
  ${AIP.partial?`<div style="align-self:flex-end;text-align:right;opacity:.6"><small class="mute">Hearing…</small><div>${esc(AIP.partial)}</div></div>`:""}</div>
  ${AIP.kind==="practice"&&!AIP.ended?`<form id="aipSay" class="btns" style="margin-top:10px"><input placeholder="Talk, or type here and press Enter" style="flex:1" aria-label="Type what you'd say"><button class="ghost sm">Send</button><button type="button" class="danger sm" data-aiphang>End</button></form>
   <p class="help mute" style="margin:6px 0 0">Use headphones so the AI doesn't hear itself. Talking over the AI interrupts it, like on a real call.</p>`:""}
+ ${AIP.kind==="practice"?`<form id="aipCallMe" class="btns" style="margin-top:10px;align-items:center"><input type="tel" placeholder="Your phone, e.g. 858-583-6130" value="${esc(localStorage.getItem("crm.aiSetupPhone")||"")}" style="flex:1" aria-label="Your phone number"><button class="ghost sm">📞 Call my phone instead</button></form>`:""}
  ${AIP.kind==="test"&&!AIP.ended?`<div class="btns" style="margin-top:10px"><button class="danger sm" data-aiphang>Hang up</button>${AIP.setup?"":`<button class="ghost sm" data-aiptake>Take over the call</button>`}</div>`:""}
  ${AIP.setup?setupHtml():""}
  ${AIP.ended&&AIP.summary?`<p style="margin-top:10px"><b>Summary:</b> ${esc(AIP.summary)}</p>`:""}${AIP.ended&&AIP.outcome?`<p class="mute" style="margin:4px 0">Outcome: ${esc(AIP.outcome)}${AIP.cost!=null?` · about $${Number(AIP.cost).toFixed(3)}`:""}</p>`:""}`;
+ Object.entries(keep).forEach(([id,[v,pos]])=>{const i=$q(`#${id} input`);if(i){i.value=v;if(actId===id){i.focus();try{i.setSelectionRange(pos,pos)}catch(e){}}}});
  const L=$q("#aipLines");if(L)L.scrollTop=L.scrollHeight;const inp=$q("#aipSay input");if(inp&&document.activeElement!==inp&&!AIP.typed){AIP.typed=1;inp.focus()}}
 function aipClose(){if(AIP.kind==="practice")aipEndPractice();clearInterval(AIP.poll);AIP.poll=null;if(AIP.el){AIP.el.classList.remove("open");AIP.el.setAttribute("aria-hidden","true")}if(S.tab==="ai")loadAICalls()}
 
@@ -235,7 +239,7 @@ async function aipTake(){try{await api("POST",`/api/ai/calls/${AIP.id}/takeover`
 
 /* practice: talk to the AI in the browser. Mic -> 16 kHz 16-bit PCM over a WebSocket; AI speech comes back as 24 kHz float32 PCM. */
 const AIP_WORKLET=`class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Int16Array(640);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){const v=Math.max(-1,Math.min(1,c[k]));this.b[this.n++]=v<0?v*32768:v*32767;if(this.n===640){this.port.postMessage(this.b.buffer.slice(0));this.n=0}}}return true}}registerProcessor("cap",Cap)`;
-async function aipPractice(opts){opts=opts||{};AIP.kind="practice";AIP.typed=0;AIP.setup=!!opts.setup;AIP.onApply=opts.onApply||null;aipOpen(opts.title||"Practice AI call");AIP.state="connecting";aipDraw();
+async function aipPractice(opts){opts=opts||{};AIP.popts=opts;AIP.kind="practice";AIP.typed=0;AIP.setup=!!opts.setup;AIP.onApply=opts.onApply||null;aipOpen(opts.title||"Practice AI call");AIP.state="connecting";aipDraw();
  let base=(S.ai&&S.ai.wsBase)||"";if(!base){try{base=(await api("GET","/api/ai/calls?kind=practice")).wsBase}catch(e){}}
  if(!base){AIP.error="The AI calling service address isn't set.";AIP.ended=true;aipDraw();return}
  try{AIP.ctx=new AudioContext({sampleRate:16000});const url=URL.createObjectURL(new Blob([AIP_WORKLET],{type:"text/javascript"}));await AIP.ctx.audioWorklet.addModule(url);URL.revokeObjectURL(url)}catch(e){AIP.error="This browser can't play live audio: "+e.message;AIP.ended=true;aipDraw();return}
@@ -243,19 +247,23 @@ async function aipPractice(opts){opts=opts||{};AIP.kind="practice";AIP.typed=0;A
  const q=new URLSearchParams();if(opts.campaign)q.set("campaign",opts.campaign);if(opts.setup)q.set("setup","1");if(opts.voice){q.set("voice",opts.voice);q.set("voiceName",opts.voiceName||"")}
  const ws=AIP.ws=new WebSocket(base.replace(/\/$/,"")+"/voice-ai/practice?"+q);ws.binaryType="arraybuffer";AIP.play=0;AIP.srcs=[];
  ws.onopen=()=>{if(AIP.mic){const src=AIP.ctx.createMediaStreamSource(AIP.mic);AIP.node=new AudioWorkletNode(AIP.ctx,"cap");AIP.node.port.onmessage=e=>{if(ws.readyState===1)ws.send(e.data)};src.connect(AIP.node)}};
- ws.onmessage=e=>{if(typeof e.data!=="string"){aipPlay(e.data);return}let m;try{m=JSON.parse(e.data)}catch(x){return}
+ ws.onmessage=e=>{if(AIP.ws!==ws)return;if(typeof e.data!=="string"){aipPlay(e.data);return}let m;try{m=JSON.parse(e.data)}catch(x){return}
   if(m.type==="ready")AIP.id=m.id;else if(m.type==="state"){AIP.state=m.state}else if(m.type==="partial"){AIP.partial=m.text}else if(m.type==="line"){AIP.lines.push(m);if(m.who==="caller")AIP.partial=""}
   else if(m.type==="timing"){AIP.timings.push(m)}else if(m.type==="clear"){aipStopAudio()}else if(m.type==="mark"){const at=Math.max(0,AIP.play-AIP.ctx.currentTime);setTimeout(()=>{if(ws.readyState===1)ws.send(JSON.stringify({type:"played",mark:m.mark}))},at*1000)}
   else if(m.type==="transfer"){AIP.lines.push({who:"note",text:"Transferred to a person (practice: nobody is connected)."})}else if(m.type==="proposed"){AIP.proposed=m.proposed||{}}else if(m.type==="ended"){AIP.state="ended"}else if(m.type==="error"){AIP.error=m.message}aipDraw()};
- ws.onclose=e=>{if(e.code===1008&&!AIP.lines.length)AIP.error=AIP.error||"Couldn't start: sign in again, and open the CRM from its usual address.";AIP.ended=true;if(AIP.state!=="ended")AIP.state="ended";aipStopMic();setTimeout(aipDraw,50);setTimeout(()=>{if(AIP.id&&AIP.ended)api("GET","/api/ai/calls/"+AIP.id).then(a=>{AIP.summary=a.summary;AIP.outcome=a.outcomeName;AIP.cost=a.cost&&a.cost.total;aipDraw()}).catch(()=>{})},4000)};
- ws.onerror=()=>{AIP.error=AIP.error||"Couldn't reach the AI calling service."}}
+ ws.onclose=e=>{if(AIP.ws!==ws)return;if(e.code===1008&&!AIP.lines.length)AIP.error=AIP.error||"Couldn't start: sign in again, and open the CRM from its usual address.";AIP.ended=true;if(AIP.state!=="ended")AIP.state="ended";aipStopMic();setTimeout(aipDraw,50);setTimeout(()=>{if(AIP.id&&AIP.ended)api("GET","/api/ai/calls/"+AIP.id).then(a=>{AIP.summary=a.summary;AIP.outcome=a.outcomeName;AIP.cost=a.cost&&a.cost.total;aipDraw()}).catch(()=>{})},4000)};
+ ws.onerror=()=>{if(AIP.ws!==ws)return;AIP.error=AIP.error||"Couldn't reach the AI calling service."}}
 function aipPlay(buf){const n=Math.floor(buf.byteLength/4);if(!n||!AIP.ctx)return;const f=new Float32Array(buf,0,n),b=AIP.ctx.createBuffer(1,n,24000);b.copyToChannel(f,0);
  const s=AIP.ctx.createBufferSource();s.buffer=b;s.connect(AIP.ctx.destination);
  // a short buffer at the start of each reply (and after a hiccup) so network jitter doesn't make gaps
  const now=AIP.ctx.currentTime,t=AIP.play>now+0.02?AIP.play:now+0.25;s.start(t);AIP.play=t+b.duration;AIP.srcs.push(s);s.onended=()=>{AIP.srcs=AIP.srcs.filter(x=>x!==s)}}
 function aipStopAudio(){AIP.srcs.forEach(s=>{try{s.stop()}catch(e){}});AIP.srcs=[];AIP.play=0}
 function aipStopMic(){if(AIP.mic){AIP.mic.getTracks().forEach(t=>t.stop());AIP.mic=null}if(AIP.node){AIP.node.disconnect();AIP.node=null}}
-function aipEndPractice(){if(AIP.ws&&AIP.ws.readyState<2){try{AIP.ws.send(JSON.stringify({type:"hangup"}))}catch(e){}AIP.ws.close()}aipStopMic();aipStopAudio();if(AIP.ctx){const c=AIP.ctx;AIP.ctx=null;setTimeout(()=>c.close().catch(()=>{}),300)}}
+function aipEndPractice(){const w=AIP.ws;AIP.ws=null;if(w&&w.readyState<2){try{w.send(JSON.stringify({type:"hangup"}))}catch(e){}w.close()}aipStopMic();aipStopAudio();if(AIP.ctx){const c=AIP.ctx;AIP.ctx=null;setTimeout(()=>c.close().catch(()=>{}),300)}}
+/* switch from the browser to a real call to my phone, with the same campaign / set-up choice */
+function aipCallInstead(to){if(!to){toast("Enter your phone number");return}localStorage.setItem("crm.aiSetupPhone",to);const o=AIP.popts||{},onApply=AIP.onApply;aipEndPractice();
+ const body={to,voiceId:o.voice||"",voiceName:o.voiceName||""};if(o.campaign)body.campaign=o.campaign;if(o.setup)body.setup=true;
+ aipTestCall(body,{title:(o.setup?"Set-up call":"Test AI call")+" to "+to,onApply})}
 window.AIPractice={open:aipPractice,call:aipTestCall};
 
 /* recent AI calls on Admin > AI calling */
@@ -400,7 +408,7 @@ function bind(r){
   if(f.id==="aiForm"){e.preventDefault();const fd=new FormData(f),body={};Object.keys(AI_INFO).forEach(k=>{const v=String(fd.get(k+"Key")||"").trim();if(v)body[k+"Key"]=v});
    if(!Object.keys(body).length){toast("Paste a key to save it.");return}
    try{S.ai=await api("POST","/api/ai/settings",body);toast("AI keys saved");f.reset();if(body.mistralKey){S.voices=null}}catch(err){toast(err.message)}rerender();return}
-  if(f.id==="aiTry"){e.preventDefault();const to=String(new FormData(f).get("to")||"").trim();if(!to){toast("Enter the phone number to call");return}
+  if(f.id==="aiTry"){e.preventDefault();const to=String(new FormData(f).get("to")||"").trim();if(!to){toast("Enter the phone number to call");return}localStorage.setItem("crm.aiSetupPhone",to);
    if(!confirm(`The AI will call ${to} now. Calls cost money at Twilio, Mistral and Anthropic. Go ahead?`))return;const dv=S.ai.defaultVoice||{};aipTestCall({to,voiceId:dv.id||"",voiceName:dv.name||""});return}
   if(f.id==="aiDisc"){e.preventDefault();const fd=new FormData(f);try{S.ai=await api("POST","/api/ai/settings",{disclosureOn:!!fd.get("disclosureOn"),disclosureText:String(fd.get("disclosureText")||"").trim()});toast("Disclosure saved")}catch(err){toast(err.message)}rerender();return}
   if(f.id==="dncAdd"){e.preventDefault();const fd=Object.fromEntries(new FormData(f));try{await api("POST","/api/phone/dnc",fd);toast("Added to Do Not Call");f.reset()}catch(err){toast(err.message)}reloadPh();if(S.dnc)loadDnc();return}
