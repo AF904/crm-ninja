@@ -6,7 +6,7 @@ const C=window.CRM,esc=C.esc,toast=C.toast,api=C.api;
 const $q=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const S={me:null,dev:null,devState:"off",call:null,callRow:null,muted:false,incoming:null,wrap:null,poll:0,lastPoll:null,
  calls:null,cq:{},threads:null,thread:null,tnum:"",tq:"",report:null,rq:{},
- camps:null,camp:null,ctab:"general",queue:null,agent:null,agentT:0,mon:null,monT:0,monitoring:null,startT:0,timer:0};
+ camps:null,camp:null,ctab:"general",aiv:null,queue:null,agent:null,agentT:0,mon:null,monT:0,monitoring:null,startT:0,timer:0};
 const DISP=[["Connected","Connected"],["Interested","Interested"],["Not interested","Not interested"],["Left voicemail","Left voicemail"],["No answer","No answer"],["Busy","Busy"],["Wrong number","Wrong number"],["Call back","Call back"]];
 const PAUSES=["Break","Lunch","Meeting","Training","Admin work","Other"];
 const pretty=n=>{n=String(n||"");const m=n.match(/^\+1(\d{3})(\d{3})(\d{4})$/);return m?`(${m[1]}) ${m[2]}-${m[3]}`:n};
@@ -408,7 +408,7 @@ async function pCampaigns(P){
 async function pCampaign(P,id){
  if(!S.camp||S.camp.id!==id){P.innerHTML=`<p class="mute">Loading…</p>`;try{S.camp=await api("GET","/api/dialer/campaigns/"+id);S.queue=null}catch(e){P.innerHTML=esc(e.message);return}}
  const c=S.camp,st=c.stats,d=S.camps,tab=S.ctab;
- const T=[["general","General"],["leads",`Leads (${c.queued})`],["pacing","Pacing & abandons"],["amd","Answering machines"],["callerid","Caller ID"],["hours","Hours & retries"],["script","Script"],["disp","Dispositions"]];
+ const T=[["general","General"],["leads",`Leads (${c.queued})`],["pacing","Pacing & abandons"],["amd","Answering machines"],["callerid","Caller ID"],["hours","Hours & retries"],["script","Script"],["disp","Dispositions"],["ai","AI agent"]];
  const numsOf=d.numbers.filter(n=>!c.provider||n.provider===c.provider);
  const users=(C.users||[]);
  const body={
@@ -444,6 +444,7 @@ async function pCampaign(P,id){
   <label>Call again after<div class="chk">${[["no-answer","No answer"],["busy","Busy"],["machine","Answering machine"],["failed","Failed"],["abandoned","Abandoned"]].map(([v,n])=>`<label><input type="checkbox" data-retry value="${v}" ${(c.retry_on||[]).includes(v)?"checked":""}>${n}</label>`).join("")}</div></label>
   <label class="cb"><input type="checkbox" name="all_numbers" ${c.all_numbers?"checked":""}> Try every contact's number on the lead</label>`,
  script:`<label>What agents see while they talk<textarea name="script" rows="14" style="font-size:15px">${esc(c.script)}</textarea></label><p class="help">Fill-ins: {{contact.first_name}} {{contact.name}} {{lead.name}} {{agent.first_name}} {{lead.phone}} and any custom field as {{lead.field_key}}. Add a fallback with a bar: {{contact.first_name|there}}.</p>`,
+ ai:aiTab(c),
  disp:`<p class="mute">Shown as buttons after each call (keys 1–9). Pick what each one does to the lead.</p><div id="drows">${c.dispositions.map(dRow).join("")}</div><button type="button" class="ghost sm" data-dadd>+ Add disposition</button>`};
  P.innerHTML=`<section class="box"><div class="btns" style="align-items:center;margin-bottom:10px"><a href="#dialer/campaigns" class="ebtn">‹ Campaigns</a><h3 style="margin:0;flex:1">${esc(c.name)} <span class="st-pill st-${c.status}">${esc(c.status)}</span></h3>
  ${c.status==="running"?`<button class="ghost" data-cact="pause" data-cid="${c.id}">Pause</button>`:`<button class="pri" data-cact="start" data-cid="${c.id}">Start</button>`}${c.status!=="done"?`<button class="ghost" data-cact="finish" data-cid="${c.id}">Finish</button>`:""}<a class="ebtn" href="#dialer/monitor">Live monitor</a><button class="danger sm" data-dlcdel="${c.id}">Delete</button></div>
@@ -451,18 +452,37 @@ async function pCampaign(P,id){
  <div class="ce-tabs">${T.map(([k,n])=>`<button type="button" data-ctab="${k}" aria-pressed="${tab===k}">${n}</button>`).join("")}</div>
  <form id="ce" class="ce-form">${body[tab]}${tab!=="leads"?`<div class="btns"><button class="pri">Save</button></div>`:""}</form></section>`;
 }
+/* AI agent settings. Voices and samples come from Admin > AI calling (Mistral). */
+function aiTab(c){
+ if(!S.aiv){S.aiv={loading:true};api("GET","/api/ai/voices").then(x=>{S.aiv=x}).catch(e=>{S.aiv={voices:[],error:e.message}}).finally(()=>{if(S.ctab==="ai")C.render()})}
+ const v=S.aiv,vs=v.voices||[],dv=v.defaultVoice||{},owner=C.meInfo&&C.meInfo.role==="owner";
+ const has=vs.some(x=>x.id===c.ai_voice_id);
+ return `<p class="mute">An AI agent talks to the people who answer, in the voice you pick, and hands the call to a person when needed. Keys and the voice library are in <a href="#admin/ai" class="lnk">Admin > AI calling</a>. AI calls aren't placed yet: these settings are saved for when they are.</p>
+  <label class="cb"><input type="checkbox" name="ai_enabled" ${c.ai_enabled?"checked":""}> Use an AI agent on this campaign</label>
+  <label>Voice<div class="btns" style="align-items:center"><select name="ai_voice_id" style="flex:1 1 220px;width:auto">${v.loading?`<option value="${esc(c.ai_voice_id)}">Loading voices…</option>`:`<option value="">Default voice${dv.id?" ("+esc(dv.name||dv.id)+")":""}</option>${!has&&c.ai_voice_id?`<option value="${esc(c.ai_voice_id)}" selected>${esc(c.ai_voice_name||c.ai_voice_id)}</option>`:""}${vs.map(x=>`<option value="${esc(x.id)}" ${c.ai_voice_id===x.id?"selected":""}>${esc(x.name)}${(x.languages||[]).length?" · "+esc(x.languages.join(", ")):""}${x.gender?" · "+esc(x.gender):""}</option>`).join("")}`}</select><button type="button" class="ghost sm" data-aiplay>▶ Play</button></div></label>
+  ${v.error?`<p class="help">${esc(v.error)}</p>`:v.source==="presets"?`<p class="help">Showing the built-in voice list. ${esc(v.error||"")}</p>`:""}
+  <label>Opening line<textarea name="ai_opening_line" rows="2" placeholder="I'm calling about your fuel card account. Is now a good time?">${esc(c.ai_opening_line)}</textarea></label><p class="help">Said right after the AI disclosure line from Admin > AI calling.</p>
+  <label>Instructions for the AI<textarea name="ai_script" rows="10" style="font-size:15px" placeholder="You are calling for BillerBolt. Be brief and friendly. Ask if they… Never promise prices.">${esc(c.ai_script)}</textarea></label><p class="help">Fill-ins: {{contact.first_name}} {{contact.name}} {{lead.name}} {{lead.phone}} and any custom field as {{lead.field_key}}.</p>
+  <label>Goal<input name="ai_goal" value="${esc(c.ai_goal)}" placeholder="Book a callback with a sales rep"></label>
+  <label>Hand the call to a person<select name="ai_transfer_to">${[["agents","The next free agent on this campaign"],["number","A phone number"],["none","Don't transfer"]].map(([k,n])=>`<option value="${k}" ${c.ai_transfer_to===k?"selected":""}>${n}</option>`).join("")}</select></label>
+  <label>Transfer phone number<input name="ai_transfer_number" type="tel" value="${esc(c.ai_transfer_number)}" placeholder="Used when the choice above is a phone number"></label>
+  <label>Longest AI call (minutes)<input type="number" name="ai_max_minutes" min="1" max="60" value="${c.ai_max_minutes}"></label>
+  <label class="cb"><input type="checkbox" name="ai_consent_only" ${c.ai_consent_only?"checked":""}> Only call contacts with consent (suggested)</label>
+  <p class="help">Tick “Agreed to AI calls” on a contact to mark consent. In the US, AI voice calls to cell phones need prior express consent. ${owner?"":"Only the Owner can turn this off."}</p>`}
 const ACTS=[["done","Lead is finished"],["retry","Call again later"],["callback","Schedule a call back"],["next_number","Try the next number"],["dnc","Add to Do Not Call"]];
 function dRow(d){const act=d.dnc?"dnc":d.callback?"callback":d.next_number?"next_number":d.retry?"retry":"done";
  return `<div class="drow"><input data-dn value="${esc(d.n)}" aria-label="Name"><select data-da aria-label="Then">${ACTS.map(([v,n])=>`<option value="${v}" ${act===v?"selected":""}>${n}</option>`).join("")}</select><select data-ds aria-label="Move lead to stage"><option value="">Stage: no change</option>${(C.stages()||[]).map(s=>`<option value="${esc(s.k)}" ${d.stage===s.k?"selected":""}>Stage: ${esc(s.n)}</option>`).join("")}</select><button type="button" class="ghost sm" data-ddel aria-label="Remove">✕</button></div>`}
 function queueHtml(){const q=S.queue;return `<div class="scroll" style="max-height:420px;overflow:auto"><table class="stack"><thead><tr><th>Lead</th><th>Number</th><th>Status</th><th>Tries</th><th>Next</th><th>Last result</th><th></th></tr></thead><tbody>${q.rows.map(x=>`<tr><td data-l="Lead">${leadLink(x.leadId,x.leadName)}<br><small class="mute">${esc(x.contact)}</small></td><td data-l="Number">${esc(x.pretty)}</td><td data-l="Status">${esc(x.statusLabel)}</td><td data-l="Tries">${x.attempts}</td><td data-l="Next">${x.nextAt?dt(x.nextAt):""}</td><td data-l="Last">${esc(x.lastDisposition||x.lastResult)}</td><td><button type="button" class="ghost sm" data-qnow="${x.id}" title="Call next">⇧</button> <button type="button" class="ghost sm" data-qdel="${x.id}" aria-label="Remove">✕</button></td></tr>`).join("")||`<tr><td colspan="7" class="empty">Nothing here.</td></tr>`}</tbody></table></div>${q.total>q.rows.length?`<p class="mute" style="font-size:13px">Showing ${q.rows.length} of ${q.total}.</p>`:""}`}
 async function loadQueue(){const p=new URLSearchParams();if(S.qst)p.set("status",S.qst);if(S.qq)p.set("q",S.qq);try{S.queue=await api("GET",`/api/dialer/campaigns/${S.camp.id}/queue?`+p)}catch(e){S.queue={rows:[],total:0}}const b=$q("#qbox");if(b)b.innerHTML=queueHtml()}
 function readCampaign(f){const fd=new FormData(f),o={};const tab=S.ctab;
- const bools={general:["record"],pacing:["auto_ratio"],amd:["amd"],callerid:["local_presence"],hours:["calling_hours","all_numbers"]}[tab]||[];
+ const bools={general:["record"],pacing:["auto_ratio"],amd:["amd"],callerid:["local_presence"],hours:["calling_hours","all_numbers"],ai:["ai_enabled","ai_consent_only"]}[tab]||[];
  for(const [k,v] of fd.entries())o[k]=v;bools.forEach(k=>o[k]=!!fd.get(k));
  if(tab==="general"){o.agents=$$("[data-agent]:checked",f).map(x=>x.value);o.provider=+o.provider||null}
  if(tab==="callerid")o.caller_ids=$$("[data-cid-num]:checked",f).map(x=>+x.value);
  if(tab==="hours"){o.days=$$("[data-day]:checked",f).map(x=>+x.value);o.retry_on=$$("[data-retry]:checked",f).map(x=>x.value)}
  if(tab==="pacing"&&o.max_abandon_pct==="")o.max_abandon_pct=null;
+ if(tab==="ai"&&S.aiv&&S.aiv.loading){delete o.ai_voice_id}
+ else if(tab==="ai"){const sel=$q('[name="ai_voice_id"]',f);o.ai_voice_name=sel&&sel.value?sel.selectedOptions[0].textContent.split(" · ")[0]:"";o.ai_max_minutes=+o.ai_max_minutes||5}
  if(tab==="disp"){o.dispositions=$$(".drow",f).map((r,i)=>{const n=$q("[data-dn]",r).value.trim(),a=$q("[data-da]",r).value,st=$q("[data-ds]",r).value;if(!n)return null;const d={k:(n.toLowerCase().replace(/[^a-z0-9]+/g,"_")||"d"+i).slice(0,40),n};d[a]=true;if(a!=="done"&&a!=="retry"&&a!=="callback"&&a!=="next_number"&&a!=="dnc")d.done=true;if(a==="dnc")d.done=true;if(st)d.stage=st;return d}).filter(Boolean)}
  return o}
 
@@ -537,6 +557,7 @@ function bindPage(r){if(r._b)return;r._b=1;
    try{const r=await api("POST",`/api/dialer/campaigns/${ca.dataset.cid}/action`,{action:a});toast({start:"Campaign running. Agents can start dialing.",pause:"Paused",finish:"Finished",recycle:`${r.recycled} leads back in the queue`,reset:`${r.reset} leads reset`,clear:`${r.cleared} leads removed`}[a]||"Done")}catch(err){toast(err.message)}
    S.camps=null;if(S.camp&&S.camp.id===+ca.dataset.cid){S.camp=null;S.queue=null}C.render();return}
   const cd=t.closest("[data-dlcdel]");if(cd){if(!confirm("Delete this campaign and its queue? Call history is kept."))return;try{await api("DELETE","/api/dialer/campaigns/"+cd.dataset.cdel);toast("Deleted");S.camps=null;S.camp=null;location.hash="#dialer/campaigns"}catch(err){toast(err.message)}return}
+  const aip=t.closest("[data-aiplay]");if(aip&&S.ctab==="ai"){const sel=$q('#ce [name="ai_voice_id"]'),id=(sel&&sel.value)||((S.aiv||{}).defaultVoice||{}).id;if(!id){toast("Pick a voice, or set a default voice in Admin > AI calling.");return}if(window.AIVoice)AIVoice.play(id,aip);else toast("Voice samples need the full version.");return}
   const ct=t.closest("[data-ctab]");if(ct){S.ctab=ct.dataset.ctab;C.render();if(S.ctab==="leads"&&!S.queue)loadQueue();return}
   if(t.closest("[data-dlcadd]")){const g=$q("#cg").value;const v=C.views.find(x=>x.id===g);const ids=C.leads.filter(l=>!v||C.matches(l,{...C.blankF(),...v.filter})).map(l=>l.id);
    if(!ids.length){toast("That Lead Group has no leads");return}if(!confirm(`Add ${ids.length} lead${ids.length===1?"":"s"}${$q("#crep").checked?" and replace the queue":""}?`))return;

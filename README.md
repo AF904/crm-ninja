@@ -91,6 +91,7 @@ the dialer gets *Dialer campaigns and live monitor* and *All calls, texts and re
 - **Overview**: counts, email and phone health, whether the workers are running, database size.
 - **Users & access**: users, roles, teams and Admin access.
 - **Phone setup**: phone providers, numbers, calling settings, the Do Not Call list.
+- **AI calling** (Owners and Admins only): Mistral and Anthropic API keys, the voice library and the AI disclosure line.
 - **Audit log**: every change with who and when, a before/after view, and **Restore** for leads, tasks, activities, Lead Groups and settings.
 - **Data**: a browser for every table (users, records, mail accounts, templates, campaigns, messages, suppressions, calls, texts, dialer queue, agent sessions) with search, filters, edit, delete and CSV export.
 - **Settings**: links to the Settings page, plus the raw settings JSON for rare fixes.
@@ -145,6 +146,31 @@ hours, and the National Do Not Call Registry (load scrubbed numbers into the Do 
 CRTC Unsolicited Telecommunications Rules apply (5% abandon limit). CRM Ninja suggests these settings but doesn't
 force them.
 
+## AI calling (full version, in progress)
+
+An AI agent will talk to the people the dialer reaches, in a Mistral voice you pick, and hand calls to a person
+when needed. Phase 1 (settings and the voice picker) is built; the dialer doesn't place AI calls yet.
+
+- **Admin > AI calling** (Owners and Admins only):
+  - **Mistral** and **Anthropic** API keys. They're stored encrypted and never shown again (only the last 4 characters).
+    **Test** checks each key by listing the models it can use.
+  - **Voice library**: every Mistral voice your key can use (or a short built-in list if Mistral can't be reached).
+    **▶ Play sample** makes a short sample once and keeps it on the server, so playing it again costs nothing.
+    **Make default** picks the voice campaigns use unless they choose their own.
+  - **AI disclosure**: the AI says it's an AI in its first line (on by default, editable). `{{company}}` will be filled in with your company name from Email settings.
+- **Dialer > Campaigns > AI agent** (needs *Dialer* access): turn the AI agent on, pick a voice (with ▶ Play),
+  the opening line, instructions for the AI, the goal, who to hand calls to (the next free agent or a phone number),
+  the longest call, and **Only call contacts with consent** (on by default; only the Owner can turn it off).
+- **Consent**: tick **Agreed to AI calls** on a contact. In the US the FCC treats AI voices as "artificial voice" under
+  the TCPA, so AI calls to cell phones need prior express consent.
+
+Optional settings (`.env`):
+
+- `MISTRAL_TTS_MODEL`: the Mistral text-to-speech model for voice samples (default `voxtral-mini-tts-3-0`).
+- `AI_MEDIA_DIR`: where voice samples are cached (default `server/media/ai`; in Docker the `crmninja_media` volume).
+
+Costs: Mistral charges for each sample the first time it's made (a sentence or two). Testing a key is free.
+
 ## Roadmap
 
 1. Server, users, roles, permissions, audit log (done)
@@ -152,4 +178,5 @@ force them.
 3. Admin screen inside the CRM, with per-person Admin access (done)
 4. Phone: Twilio and voip.ms, browser calling, recording, voicemail, two-way texts, logged on the lead (done)
 5. Predictive, power and preview dialer with live monitor (done)
-6. Next: invites and two-step sign-in, more providers (Telnyx, SignalWire)
+6. AI calling, phase 1: API keys, voice library, AI agent settings on dialer campaigns (in progress)
+7. Next: invites and two-step sign-in, more providers (Telnyx, SignalWire)

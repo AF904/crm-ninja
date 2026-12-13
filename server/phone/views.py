@@ -583,7 +583,8 @@ def camp_json(c, full=False):
     if full:
         for f in ("caller_ids", "local_presence", "auto_ratio", "dial_ratio", "max_ratio", "max_abandon_pct", "abandon_wait_secs",
                   "abandon_message", "amd", "amd_action", "vm_drop_text", "vm_drop_url", "ring_timeout", "wrap_secs", "max_attempts",
-                  "retry_minutes", "retry_on", "all_numbers", "calling_hours", "hours_start", "hours_end", "days", "record", "script"):
+                  "retry_minutes", "retry_on", "all_numbers", "calling_hours", "hours_start", "hours_end", "days", "record", "script",
+                  *AI_FIELDS):
             out[f] = getattr(c, f)
         out["dispositions"] = D.dispositions(c)
     return out
@@ -594,6 +595,37 @@ CAMP_FIELDS = {"name": str, "mode": str, "caller_ids": list, "local_presence": b
                "vm_drop_url": str, "ring_timeout": int, "wrap_secs": int, "max_attempts": int, "retry_minutes": int, "retry_on": list,
                "all_numbers": bool, "calling_hours": bool, "hours_start": str, "hours_end": str, "days": list, "record": bool, "script": str,
                "dispositions": list, "lead_group": str, "lead_group_name": str}
+# AI agent settings (Admin > AI calling has the keys and voices). The dialer doesn't place AI calls yet.
+AI_FIELDS = {"ai_enabled": bool, "ai_voice_id": str, "ai_voice_name": str, "ai_opening_line": str, "ai_script": str, "ai_goal": str,
+             "ai_transfer_to": str, "ai_transfer_number": str, "ai_max_minutes": int, "ai_consent_only": bool}
+CAMP_FIELDS.update(AI_FIELDS)
+
+
+def _check_ai(request, c, d):
+    """Validate AI agent settings in a campaign save. Returns an error Response or None."""
+    if "ai_consent_only" in d and not d["ai_consent_only"] and c.ai_consent_only:
+        u = request.user
+        if not (u.role == User.Role.OWNER or u.is_superuser):
+            return err("Only the Owner can turn off \"Only call contacts with consent\".", 403)
+    if "ai_voice_id" in d and d["ai_voice_id"]:
+        from aicalls.providers import VOICE_ID
+        if not VOICE_ID.match(str(d["ai_voice_id"])):
+            return err("Pick a voice from the list.")
+    if "ai_transfer_to" in d and d["ai_transfer_to"] not in dict(DialerCampaign.AI_TRANSFER):
+        return err("Pick who the AI hands calls to.")
+    if "ai_max_minutes" in d:
+        try:
+            m = int(d["ai_max_minutes"])
+        except (TypeError, ValueError):
+            return err("Longest AI call must be a number of minutes.")
+        if not 1 <= m <= 60:
+            return err("Longest AI call must be between 1 and 60 minutes.")
+    if d.get("ai_transfer_number"):
+        n = S.norm(d["ai_transfer_number"])
+        if not n:
+            return err("The transfer phone number doesn't look right.")
+        d["ai_transfer_number"] = n
+    return None
 
 
 def can_agent(user, c):
@@ -644,7 +676,9 @@ def campaign(request, cid):
         audit(request, "delete", "dialer:campaign", c.pk, {"name": c.name})
         c.delete()
         return Response({"ok": True})
-    d = request.data
+    d = request.data.dict() if hasattr(request.data, "dict") else dict(request.data)
+    if (r := _check_ai(request, c, d)):
+        return r
     for k, typ in CAMP_FIELDS.items():
         if k in d:
             v = d[k]
@@ -662,8 +696,10 @@ def campaign(request, cid):
         c.agents.set(User.objects.filter(pk__in=[int(x) for x in d["agents"] if str(x).isdigit()]))
     if c.mode not in dict(DialerCampaign.MODES):
         return err("Pick a dialing mode.")
+    if c.ai_transfer_to == "number" and not c.ai_transfer_number:
+        return err("Enter the phone number the AI should transfer calls to.")
     c.save()
-    audit(request, "update", "dialer:campaign", c.pk, None, {k: v for k, v in d.items() if k != "script"})
+    audit(request, "update", "dialer:campaign", c.pk, None, {k: v for k, v in d.items() if k not in ("script", "ai_script")})
     return Response(camp_json(c, True) | {"stats": D.stats(c)})
 
 

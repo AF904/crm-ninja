@@ -32,6 +32,8 @@ services:
       PUBLIC_URL: "${PUBLIC_URL:-http://localhost:${CRM_PORT:-8090}}"
     ports:
       - "${CRM_PORT:-8090}:8000"
+    volumes:
+      - crmninja_media:/app/server/media  # cached AI voice samples
     depends_on:
       db:
         condition: service_healthy
@@ -75,3 +77,4 @@ services:
         condition: service_started
 volumes:
   crmninja_db:
+  crmninja_media:

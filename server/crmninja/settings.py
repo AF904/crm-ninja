@@ -63,6 +63,9 @@ EMAIL_JS = env("EMAIL_JS", default=str(BASE_DIR.parent / "email.js"))
 APP_DIR = env("APP_DIR", default=str(BASE_DIR.parent))  # where index.html, email.js, admin.js, phone.js and vendor/ live
 PHONE_SKIP_SIGNATURE = env.bool("PHONE_SKIP_SIGNATURE", default=False)
 FRONTEND_INDEX = env("FRONTEND_INDEX", default=str(BASE_DIR.parent / "index.html"))
+# AI calling: Mistral text-to-speech model, and where voice samples are cached
+MISTRAL_TTS_MODEL = env("MISTRAL_TTS_MODEL", default="voxtral-mini-tts-3-0")
+AI_MEDIA_DIR = env("AI_MEDIA_DIR", default=str(BASE_DIR / "media" / "ai"))
 
 # Behind HTTPS on a real server (set CRM_HTTPS=true, done by docker-compose.prod.yml)
 if env.bool("CRM_HTTPS", default=False):

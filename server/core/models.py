@@ -52,7 +52,6 @@ ADMIN_AREAS = [
     ("phone", "Phone setup (providers, numbers, phone settings, Do Not Call)"),
     ("calls", "All calls, texts and recordings"),
     ("dialer", "Dialer campaigns and live monitor"),
-    ("ai", "AI calling (Mistral and Anthropic API keys)"),
 ]
 
 

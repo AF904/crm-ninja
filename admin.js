@@ -3,15 +3,15 @@
 (()=>{
 const C=window.CRM,esc=C.esc,toast=C.toast,api=C.api;
 const $q=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
-const S={tab:"overview",ov:null,ph:null,tables:null,table:null,tkey:"",tq:"",toff:0,tf:{},audit:null,af:{},dnc:null,search:null,buyP:null,cfg:null,ai:null,busy:{}};
-const TABS=[["overview","Overview",null],["users","Users & access","users"],["phone","Phone setup","phone"],["ai","AI calling","ai"],["audit","Audit log","audit"],["data","Data","*"],["settings","Settings","settings"]];
+const S={tab:"overview",ov:null,ph:null,tables:null,table:null,tkey:"",tq:"",toff:0,tf:{},audit:null,af:{},dnc:null,search:null,buyP:null,cfg:null,ai:null,voices:null,busy:{}};
+const TABS=[["overview","Overview",null],["users","Users & access","users"],["phone","Phone setup","phone"],["ai","AI calling","!admin"],["audit","Audit log","audit"],["data","Data","*"],["settings","Settings","settings"]];
 const areas=()=>(C.meInfo&&C.meInfo.areas)||[];
-const has=a=>a==="*"?areas().some(x=>["records","email","phone","calls","dialer","users","audit","settings","ai"].includes(x)):!a||areas().includes(a);
+const has=a=>a==="!admin"?!!C.isAdmin:a==="*"?areas().some(x=>["records","email","phone","calls","dialer","users","audit","settings"].includes(x)):!a||areas().includes(a);
 const sub=()=>{const h=location.hash.slice(1).split("/");return TABS.some(t=>t[0]===h[1])?h[1]:"overview"};
 const dt=d=>d?new Date(d).toLocaleString([],{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"}):"";
 const ago=d=>{if(!d)return"never";const s=(Date.now()-new Date(d))/1000;return s<90?"just now":s<5400?Math.round(s/60)+" min ago":s<129600?Math.round(s/3600)+" h ago":Math.round(s/86400)+" days ago"};
 const bytes=n=>n>1e9?(n/1e9).toFixed(1)+" GB":n>1e6?(n/1e6).toFixed(1)+" MB":Math.round(n/1e3)+" KB";
-const AREA_INFO={users:"Users & teams",audit:"Audit log",records:"Raw records",settings:"CRM settings",email:"Email admin",phone:"Phone setup",calls:"All calls & texts",dialer:"Dialer & monitor",ai:"AI calling"};
+const AREA_INFO={users:"Users & teams",audit:"Audit log",records:"Raw records",settings:"CRM settings",email:"Email admin",phone:"Phone setup",calls:"All calls & texts",dialer:"Dialer & monitor"};
 
 document.head.insertAdjacentHTML("beforeend",`<style id="adm-css">
 body.v-admin .stats{display:none}
@@ -145,14 +145,38 @@ const AI_INFO={mistral:["Mistral","Get a key at console.mistral.ai under API Key
 function rAI(P){
  if(!S.ai){P.innerHTML=`<p class="mute">Loading…</p>`;load("ai",async()=>{S.ai=await api("GET","/api/ai/settings")});return}
  if(S.ai.error){P.innerHTML=`<p class="mute">${esc(S.ai.error)}</p>`;return}
+ if(!S.voices)loadVoices();
+ const a=S.ai,dv=a.defaultVoice||{};
  P.innerHTML=`<section class="box"><h3>AI calling</h3><p class="mute">Connect the AI services that run AI phone calls. Keys are saved encrypted and never shown again, only their last 4 characters.</p>
- <form class="adm-form" id="aiForm" autocomplete="off">${Object.entries(AI_INFO).map(([k,[n,help]])=>{const p=S.ai[k]||{};return `<div class="pcard"><h4>${n} ${p.hasKey?`<span class="pill">Key ${esc(p.masked)}</span>`:`<span class="pill">No key yet</span>`}</h4>
+ <form class="adm-form" id="aiForm" autocomplete="off">${Object.entries(AI_INFO).map(([k,[n,help]])=>{const p=a[k]||{};return `<div class="pcard"><h4>${n} ${p.hasKey?`<span class="pill">Key ${esc(p.masked)}</span>`:`<span class="pill">No key yet</span>`}</h4>
   <p class="mute" style="font-size:14px;margin:6px 0">${!p.hasKey?"Not connected.":!p.lastCheck?"Saved, not tested yet.":p.lastError?`<span class="warnc">Test failed</span> · checked ${ago(p.lastCheck)}`:`<span class="okc">Working</span> · checked ${ago(p.lastCheck)}`}</p>
   ${p.hasKey&&p.lastError?`<p class="err">⚠ ${esc(p.lastError)}</p>`:""}
   <label>${n} API key<input name="${k}Key" type="password" placeholder="${p.hasKey?"Saved. Type to replace.":"Paste your key"}" autocomplete="new-password" spellcheck="false"></label><span class="help">${esc(help)}</span>
-  <div class="btns"><button type="button" class="ghost sm" data-aitest="${k}" ${p.hasKey?"":"disabled"}>Test connection</button>${p.hasKey?`<button type="button" class="danger sm" data-aiclear="${k}">Remove key</button>`:""}</div></div>`}).join("")}
-  <div><button class="pri">Save keys</button> <span class="mute" style="font-size:13px">Leave a box empty to keep the saved key.</span></div></form></section>`;
+  <div class="btns"><button type="button" class="ghost sm" data-aitest="${k}" ${p.hasKey?"":"disabled"}>Test</button>${p.hasKey?`<button type="button" class="danger sm" data-aiclear="${k}">Remove key</button>`:""}</div></div>`}).join("")}
+  <div><button class="pri">Save keys</button> <span class="mute" style="font-size:13px">Leave a box empty to keep the saved key.</span></div></form></section>
+ <div class="set" style="margin-top:16px"><section class="box"><div class="btns" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Voice library</h3><button class="ghost sm" data-aivref>Refresh</button></div>
+  <p class="mute">Mistral voices for AI calls. Default: <b>${dv.id?esc(dv.name||dv.id):"none yet"}</b>. Campaigns can pick their own.</p>
+  <div id="aiVoices">${voicesHtml()}</div></section>
+ <section class="box"><h3>AI disclosure</h3><form class="adm-form" id="aiDisc">
+  <label class="cb"><input type="checkbox" name="disclosureOn" ${a.disclosureOn?"checked":""}> The AI says it's an AI in its first line (suggested)</label>
+  <label>First line<textarea name="disclosureText" maxlength="300" style="min-height:60px;font-family:inherit">${esc(a.disclosureText||"")}</textarea></label>
+  <p class="help mute" style="margin:0">Fill-in: {{company}} will be your company name from Email settings. The campaign's opening line comes after this. In the US, AI voice calls to cell phones need the person's prior consent.</p>
+  <div><button class="pri">Save disclosure</button></div></form></section></div>`;
 }
+function voicesHtml(){const v=S.voices;if(!v)return `<p class="mute">Loading voices…</p>`;if(v.loadError)return `<p class="err">⚠ ${esc(v.loadError)}</p>`;
+ const dv=(S.ai&&S.ai.defaultVoice||{}).id;
+ return `${v.source==="presets"?`<p class="warnc" style="font-size:14px">Showing the built-in list of Mistral voices. ${esc(v.error||"")}</p>`:""}
+ <div class="scroll" style="max-height:460px;overflow:auto"><table class="adm"><thead><tr><th>Voice</th><th>Language</th><th>Gender / style</th><th></th></tr></thead><tbody>
+ ${v.voices.map(x=>`<tr><td><b>${esc(x.name)}</b>${x.custom?` <span class="pill">Yours</span>`:""}<br><small class="mute">${esc(x.slug||x.id)}</small></td><td>${esc((x.languages||[]).join(", "))}</td><td>${esc([x.gender,...(x.tags||[])].filter(Boolean).join(" · "))}</td>
+ <td style="white-space:nowrap;text-align:right"><button class="ghost sm" data-aiplay="${esc(x.id)}" aria-label="Play a sample of ${esc(x.name)}">▶ Play sample</button> ${dv===x.id?`<span class="pill" style="border-color:var(--teal);color:var(--teal)">Default</span>`:`<button class="ghost sm" data-aidef="${esc(x.id)}" data-ainame="${esc(x.name)}">Make default</button>`}</td></tr>`).join("")||`<tr><td colspan="4" class="empty">No voices.</td></tr>`}</tbody></table></div>`}
+async function loadVoices(refresh){if(S.busy.voices)return;S.busy.voices=1;try{S.voices=await api("GET","/api/ai/voices"+(refresh?"?refresh=1":""))}catch(e){S.voices={loadError:e.message}}S.busy.voices=0;const el=$q("#aiVoices");if(el)el.innerHTML=voicesHtml()}
+/* Play a voice sample (made once on the server, then cached). Shared with the dialer's campaign editor. */
+let aiAudio=null;
+async function playVoice(id,btn){if(aiAudio){aiAudio.pause();aiAudio=null}const old=btn&&btn.textContent;if(btn){btn.disabled=true;btn.textContent="Loading…"}
+ try{const r=await fetch(`/api/ai/voices/${encodeURIComponent(id)}/sample`,{credentials:"same-origin"});if(!r.ok){let m="Error "+r.status;try{m=(await r.json()).detail||m}catch(e){}throw new Error(m)}
+  const url=URL.createObjectURL(await r.blob());aiAudio=new Audio(url);aiAudio.onended=()=>URL.revokeObjectURL(url);await aiAudio.play()}catch(e){toast(e.message)}
+ if(btn){btn.disabled=false;btn.textContent=old}}
+window.AIVoice={play:playVoice};
 const reloadAI=async()=>{try{S.ai=await api("GET","/api/ai/settings")}catch(e){}rerender()};
 
 /* ---------- audit ---------- */
@@ -263,8 +287,11 @@ function bind(r){
   if(t.closest("[data-dncload]")){loadDnc();return}
   const at=t.closest("[data-aitest]");if(at){at.disabled=true;const old=at.textContent;at.textContent="Testing…";
    try{const x=await api("POST","/api/ai/settings/test/"+at.dataset.aitest);toast(x.message||"Connected")}catch(err){toast(err.message)}at.disabled=false;at.textContent=old;reloadAI();return}
+  if(t.closest("[data-aivref]")){S.voices=null;$q("#aiVoices").innerHTML=voicesHtml();loadVoices(true);return}
+  const ap=t.closest("[data-aiplay]");if(ap){playVoice(ap.dataset.aiplay,ap);return}
+  const ad=t.closest("[data-aidef]");if(ad){try{const x=await api("POST","/api/ai/voices/default",{id:ad.dataset.aidef,name:ad.dataset.ainame});S.ai.defaultVoice=x.defaultVoice;toast(`${x.defaultVoice.name} is the default voice`)}catch(err){toast(err.message)}rerender();return}
   const ac=t.closest("[data-aiclear]");if(ac){const k=ac.dataset.aiclear,n=(AI_INFO[k]||[k])[0];if(!confirm(`Remove the ${n} API key? AI calls that need ${n} stop working until you add a key again.`))return;
-   try{await api("POST","/api/ai/settings",{["clear"+k[0].toUpperCase()+k.slice(1)]:true});toast(`${n} key removed`)}catch(err){toast(err.message)}reloadAI();return}
+   try{await api("POST","/api/ai/settings",{["clear"+k[0].toUpperCase()+k.slice(1)]:true});toast(`${n} key removed`);if(k==="mistral")S.voices=null}catch(err){toast(err.message)}reloadAI();return}
   const dd=t.closest("[data-dncdel]");if(dd){if(!confirm("Take this number off the Do Not Call list?"))return;try{await api("DELETE","/api/phone/dnc",{ids:[+dd.dataset.dncdel]});toast("Removed")}catch(err){toast(err.message)}loadDnc();return}
  });
  r.addEventListener("change",e=>{const t=e.target;
@@ -281,7 +308,8 @@ function bind(r){
    try{await api("PATCH","/api/phone/settings",body);toast("Calling settings saved")}catch(err){toast(err.message)}reloadPh();return}
   if(f.id==="aiForm"){e.preventDefault();const fd=new FormData(f),body={};Object.keys(AI_INFO).forEach(k=>{const v=String(fd.get(k+"Key")||"").trim();if(v)body[k+"Key"]=v});
    if(!Object.keys(body).length){toast("Paste a key to save it.");return}
-   try{S.ai=await api("POST","/api/ai/settings",body);toast("AI keys saved");f.reset()}catch(err){toast(err.message)}rerender();return}
+   try{S.ai=await api("POST","/api/ai/settings",body);toast("AI keys saved");f.reset();if(body.mistralKey){S.voices=null}}catch(err){toast(err.message)}rerender();return}
+  if(f.id==="aiDisc"){e.preventDefault();const fd=new FormData(f);try{S.ai=await api("POST","/api/ai/settings",{disclosureOn:!!fd.get("disclosureOn"),disclosureText:String(fd.get("disclosureText")||"").trim()});toast("Disclosure saved")}catch(err){toast(err.message)}rerender();return}
   if(f.id==="dncAdd"){e.preventDefault();const fd=Object.fromEntries(new FormData(f));try{await api("POST","/api/phone/dnc",fd);toast("Added to Do Not Call");f.reset()}catch(err){toast(err.message)}reloadPh();if(S.dnc)loadDnc();return}
   if(f.id==="dncImp"){e.preventDefault();try{const x=await api("POST","/api/phone/dnc",{csv:f.querySelector("textarea").value});toast(`Added ${x.added} number${x.added===1?"":"s"}`);f.reset()}catch(err){toast(err.message)}reloadPh();return}
   if(f.id==="cfgForm"){e.preventDefault();let data;try{data=JSON.parse(f.querySelector("textarea").value)}catch(err){toast("That isn't valid JSON: "+err.message);return}
@@ -321,6 +349,6 @@ async function exportCsv(){const t=S.table;if(!t)return;const all=[];let off=0;
  const csv=[["id",...t.cols.map(c=>c.n)].map(q).join(","),...all.map(r=>[r.id,...t.cols.map(c=>r.cells[c.k])].map(q).join(","))].join("\n");
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`${S.tkey}.csv`;a.click()}
 
-window.AdminUI={mount,refresh(){S.ov=S.ph=S.tables=S.audit=S.cfg=S.ai=null}};
+window.AdminUI={mount,refresh(){S.ov=S.ph=S.tables=S.audit=S.cfg=S.ai=S.voices=null}};
 if(C.view==="admin")C.render();
 })();

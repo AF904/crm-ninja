@@ -157,6 +157,19 @@ class DialerCampaign(models.Model):
     agents = models.ManyToManyField(USER, blank=True, related_name="dialer_campaigns", help_text="Empty: anyone with dialer access.")
     lead_group = models.CharField(max_length=80, blank=True)
     lead_group_name = models.CharField(max_length=150, blank=True)
+    # AI agent (Admin > AI calling has the keys and the voice library). Settings only for now;
+    # the dialer doesn't place AI calls yet.
+    AI_TRANSFER = [("agents", "The next free agent on this campaign"), ("number", "A phone number"), ("none", "Don't transfer")]
+    ai_enabled = models.BooleanField(default=False, help_text="An AI agent talks to people who answer.")
+    ai_voice_id = models.CharField(max_length=120, blank=True, help_text="Mistral voice. Empty: the default voice.")
+    ai_voice_name = models.CharField(max_length=120, blank=True)
+    ai_opening_line = models.TextField(blank=True, help_text="Said after the AI disclosure line.")
+    ai_script = models.TextField(blank=True, help_text="Instructions for the AI: who it is, what to say, what not to say.")
+    ai_goal = models.CharField(max_length=300, blank=True, help_text="What a good call ends with, e.g. book a callback.")
+    ai_transfer_to = models.CharField(max_length=8, choices=AI_TRANSFER, default="agents")
+    ai_transfer_number = models.CharField(max_length=20, blank=True)
+    ai_max_minutes = models.PositiveSmallIntegerField(default=5, help_text="The AI wraps up and hangs up after this long.")
+    ai_consent_only = models.BooleanField(default=True, help_text="Only call contacts marked as having agreed to AI calls (suggested; US law needs consent for AI calls to cell phones).")
     cur_ratio = models.FloatField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

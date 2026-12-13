@@ -1,12 +1,13 @@
-"""AI calling: the API keys for the AI services that power AI phone calls.
+"""AI calling: the API keys for the AI services that power AI phone calls, the default
+voice and the AI disclosure line. Campaign AI agent settings live on phone.DialerCampaign.
 
-Phase 1 holds the Mistral and Anthropic keys. Keys are encrypted at rest and the
-API never sends them back, only a masked hint like ••••abcd."""
+Keys are encrypted at rest and the API never sends them back, only a masked hint like ••••abcd."""
 from django.db import models
 
 from mail.crypto import decrypt, encrypt
 
 PROVIDERS = [("mistral", "Mistral"), ("anthropic", "Anthropic")]
+DEFAULT_DISCLOSURE = "Hi, this is an AI assistant calling on behalf of {{company}}."
 
 
 def mask(key):
@@ -24,6 +25,10 @@ class AISettings(models.Model):
     anthropic_api_key_enc = models.TextField(blank=True, help_text="Anthropic API key, encrypted.")
     anthropic_last_check = models.DateTimeField(null=True, blank=True)
     anthropic_last_error = models.TextField(blank=True)
+    default_voice_id = models.CharField(max_length=120, blank=True, help_text="Mistral voice used when a campaign doesn't pick one.")
+    default_voice_name = models.CharField(max_length=120, blank=True)
+    disclosure_on = models.BooleanField(default=True, help_text="Suggested: the AI says it's an AI in its first line.")
+    disclosure_text = models.CharField(max_length=300, blank=True, default=DEFAULT_DISCLOSURE)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

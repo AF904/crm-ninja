@@ -61,6 +61,9 @@ urlpatterns = [
     # AI calling
     path("api/ai/settings", av.ai_settings),
     path("api/ai/settings/test/<str:provider>", av.ai_test),
+    path("api/ai/voices", av.voices),
+    path("api/ai/voices/default", av.voice_default),
+    path("api/ai/voices/<str:voice_id>/sample", av.voice_sample),
     # Dialer
     path("api/dialer/campaigns", pv.campaigns),
     path("api/dialer/campaigns/<int:cid>", pv.campaign),
