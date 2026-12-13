@@ -66,6 +66,7 @@ nav a .ph-n{margin-left:6px}
 .ce-tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:12px}.ce-tabs button{background:transparent;border-radius:10px 10px 0 0;color:var(--mute)}.ce-tabs button[aria-pressed=true]{background:var(--panel2);color:var(--ink)}
 .ce-form{display:grid;gap:10px;max-width:760px}.ce-form label{display:grid;gap:4px;font-size:14px;color:var(--mute)}.ce-form label.cb{display:flex;gap:8px;align-items:center;color:var(--ink)}.ce-form label.cb input{width:18px;height:18px;min-height:18px}
 .ce-form .help{font-size:12px;color:var(--mute);margin-top:-4px}.ce-form .warn{background:#f7e46322;border-radius:10px;padding:8px 12px;font-size:14px;color:var(--ink)}
+.ai-switch{border:2px solid var(--line)}.ai-switch.on{border-color:#7ee08a;background:#7ee08a12}
 .drow{display:grid;grid-template-columns:minmax(120px,1fr) 170px 170px 40px;gap:6px;align-items:center;margin-bottom:6px}.drow input,.drow select{min-height:38px;font-size:14px;padding:4px 8px}
 @media(max-width:700px){.drow{grid-template-columns:1fr 1fr}}
 .bars2{display:grid;gap:6px}.bars2 .bar{grid-template-columns:minmax(100px,200px) minmax(0,1fr) auto}
@@ -457,10 +458,13 @@ function aiTab(c){
  if(!S.aiv){S.aiv={loading:true};api("GET","/api/ai/voices").then(x=>{S.aiv=x}).catch(e=>{S.aiv={voices:[],error:e.message}}).finally(()=>{if(S.ctab==="ai")C.render()})}
  const v=S.aiv,vs=v.voices||[],dv=v.defaultVoice||{},owner=C.meInfo&&C.meInfo.role==="owner";
  const has=vs.some(x=>x.id===c.ai_voice_id);
- return `<p class="mute">An AI agent talks to the people who answer, in the voice you pick, and hands the call to a person when needed. Keys and the voice library are in <a href="#admin/ai" class="lnk">Admin > AI calling</a>. To turn it on, set Dialing mode to <b>AI agent</b> in General. ${c.mode==="ai"?`<span class="okc">This campaign is in AI agent mode.</span>`:""}</p>
-  <div class="pcard" style="margin:8px 0 12px"><h4 style="margin:0 0 4px">Set it up by talking</h4><p class="help" style="margin:0 0 8px">The AI asks you about this campaign (goal, opening, what to say, transfers, results, hours, voice) and fills in these settings as you go. You check them, then click Apply.</p>
-   <div class="btns" style="align-items:center"><input type="tel" data-setupto placeholder="Your phone, e.g. 858-583-6130" value="${esc(localStorage.getItem("crm.aiSetupPhone")||"")}" style="flex:1 1 200px;width:auto" aria-label="Your phone number for the set-up call"><button type="button" class="pri sm" data-aisetup="call">📞 Call me</button><button type="button" class="ghost sm" data-aisetup="browser">🎙 Talk in the browser</button></div></div>
-  <div class="btns" style="margin:4px 0 10px"><button type="button" class="ghost sm" data-aitestc>📞 Call me with this script</button><button type="button" class="ghost sm" data-aipractice-c>🎙 Practice this script in the browser</button><span class="help mute" style="align-self:center">Save first: these use the saved settings. "Call me" rings the number in the box above, like a lead would hear it.</span></div>
+ const on=c.mode==="ai",ph=esc(localStorage.getItem("crm.aiSetupPhone")||"");
+ return `<div class="pcard ai-switch ${on?"on":""}"><label class="cb" style="font-size:18px;font-weight:800;color:var(--ink);gap:12px"><input type="checkbox" data-aion ${on?"checked":""} style="width:26px;height:26px"> AI agent makes the calls on this campaign</label>
+  <p class="help" style="margin:6px 0 0">${on?`<span class="okc">On.</span> When the campaign runs, the AI calls the leads, talks to whoever answers, and hands the call to a person when needed. No agents need to be signed in.`:`Off. People make the calls (${esc(({predictive:"predictive",power:"power",preview:"preview"})[c.mode]||c.mode)} mode). Tick the box to let the AI make them instead.`} Saved as soon as you click. Keys and the voice library are in <a href="#admin/ai" class="lnk">Admin > AI calling</a>.</p></div>
+  <div class="pcard" style="margin:12px 0"><h4 style="margin:0 0 4px">Test this campaign on your phone</h4><p class="help" style="margin:0 0 8px">The AI calls your number exactly like a lead would hear it: the disclosure line, the opening line, your instructions, the voice, and the transfer rules. Your changes below are saved first.</p>
+   <div class="btns" style="align-items:center"><input type="tel" data-setupto placeholder="Your phone, e.g. 858-583-6130" value="${ph}" style="flex:1 1 200px;width:auto" aria-label="Your phone number for test calls"><button type="button" class="pri" data-aitestc>📞 Call me as a lead</button><button type="button" class="ghost" data-aipractice-c>🎙 Try it in the browser</button></div></div>
+  <details class="pcard" style="margin:0 0 12px"><summary style="font-weight:800;cursor:pointer">Set it up by talking</summary><p class="help" style="margin:8px 0">The AI asks you about this campaign (goal, opening, what to say, transfers, results, hours, voice) and fills in these settings as you go. You check them, then click Apply. Uses the phone number above.</p>
+   <div class="btns"><button type="button" class="ghost sm" data-aisetup="call">📞 Call me to set it up</button><button type="button" class="ghost sm" data-aisetup="browser">🎙 Set it up in the browser</button></div></details>
   <label>Voice<div class="btns" style="align-items:center"><select name="ai_voice_id" style="flex:1 1 220px;width:auto">${v.loading?`<option value="${esc(c.ai_voice_id)}">Loading voices…</option>`:`<option value="">Default voice${dv.id?" ("+esc(dv.name||dv.id)+")":""}</option>${!has&&c.ai_voice_id?`<option value="${esc(c.ai_voice_id)}" selected>${esc(c.ai_voice_name||c.ai_voice_id)}</option>`:""}${vs.map(x=>`<option value="${esc(x.id)}" ${c.ai_voice_id===x.id?"selected":""}>${esc(x.name)}${(x.languages||[]).length?" · "+esc(x.languages.join(", ")):""}${x.gender?" · "+esc(x.gender):""}</option>`).join("")}`}</select><button type="button" class="ghost sm" data-aiplay>▶ Play</button></div></label>
   ${v.error?`<p class="help">${esc(v.error)}</p>`:v.source==="presets"?`<p class="help">Showing the built-in voice list. ${esc(v.error||"")}</p>`:""}
   <label>Opening line<textarea name="ai_opening_line" rows="2" placeholder="I'm calling about your fuel card account. Is now a good time?">${esc(c.ai_opening_line)}</textarea></label><p class="help">Said right after the AI disclosure line from Admin > AI calling.</p>
@@ -575,18 +579,23 @@ function bindPage(r){if(r._b)return;r._b=1;
   const dd=t.closest("[data-ddel]");if(dd){dd.closest(".drow").remove();return}
   const mo=t.closest("[data-mon]");if(mo){monitorStart(+mo.dataset.s,mo.dataset.mon);return}
   if(t.closest("[data-mstop]")){monitorStop();return}
-  if(t.closest("[data-aitestc]")&&S.camp){if(!window.AIPractice){toast("Still loading, try again");return}const to=(($q("[data-setupto]")||{}).value||"").trim();if(!to){toast("Enter your phone number in the box above");return}
-   localStorage.setItem("crm.aiSetupPhone",to);const c=S.camp;AIPractice.call({to,campaign:c.id,voiceId:c.ai_voice_id||"",voiceName:c.ai_voice_name||""},{title:"Test call: "+c.name});return}
+  if(t.closest("[data-aitestc]")&&S.camp){if(!window.AIPractice){toast("Still loading, try again");return}const to=(($q("[data-setupto]")||{}).value||"").trim();if(!to){toast("Enter your phone number first");$q("[data-setupto]").focus();return}
+   localStorage.setItem("crm.aiSetupPhone",to);const f=$q("#ce");if(f){try{S.camp=await api("PATCH","/api/dialer/campaigns/"+S.camp.id,readCampaign(f))}catch(err){toast(err.message);return}}const c=S.camp;AIPractice.call({to,campaign:c.id,voiceId:c.ai_voice_id||"",voiceName:c.ai_voice_name||""},{title:"Test call: "+c.name});return}
   const su=t.closest("[data-aisetup]");if(su&&S.camp){if(!window.AIPractice){toast("Still loading, try again");return}const camp=S.camp,again=()=>{if(S.camp&&S.camp.id===camp.id){S.camp=null;C.render()}};
    if(su.dataset.aisetup==="browser"){AIPractice.open({campaign:camp.id,setup:true,title:"Set up: "+camp.name,onApply:again});return}
    const to=($q("[data-setupto]")||{}).value||"";if(!to.trim()){toast("Enter your phone number");return}localStorage.setItem("crm.aiSetupPhone",to.trim());
    AIPractice.call({to:to.trim(),campaign:camp.id,setup:true,voiceId:camp.ai_voice_id||"",voiceName:camp.ai_voice_name||""},{title:"Set-up call: "+camp.name,onApply:again});return}
-  if(t.closest("[data-aipractice-c]")&&S.camp){if(window.AIPractice)AIPractice.open({campaign:S.camp.id,voice:S.camp.ai_voice_id,voiceName:S.camp.ai_voice_name,title:"Practice: "+S.camp.name});return}
+  if(t.closest("[data-aipractice-c]")&&S.camp){const f=$q("#ce");if(f){try{S.camp=await api("PATCH","/api/dialer/campaigns/"+S.camp.id,readCampaign(f))}catch(err){toast(err.message);return}}if(window.AIPractice)AIPractice.open({campaign:S.camp.id,voice:S.camp.ai_voice_id,voiceName:S.camp.ai_voice_name,title:"Practice: "+S.camp.name});return}
   const ai2=t.closest("[data-aitake],[data-aihang]");if(ai2){const take=ai2.hasAttribute("data-aitake"),id=ai2.dataset.aitake||ai2.dataset.aihang;if(!take&&!confirm("Hang up this AI call?"))return;
    try{await api("POST",`/api/ai/calls/${id}/${take?"takeover":"hangup"}`);toast(take?"The call is coming to your browser phone":"Hanging up")}catch(err){toast(err.message)}return}
   const fo=t.closest("[data-force]");if(fo){if(fo.dataset.force==="logout"&&!confirm("Sign this agent out of the dialer?"))return;try{await api("POST","/api/dialer/monitor/"+fo.dataset.s,{action:fo.dataset.force});toast("Done")}catch(err){toast(err.message)}return}
  });
  r.addEventListener("change",e=>{const t=e.target;
+  if(t.matches("[data-aion]")&&S.camp){const c=S.camp,on=t.checked;
+   if(on&&c.status==="running"&&!confirm("This campaign is running. From now on the AI makes its calls instead of your agents. Continue?")){t.checked=false;return}
+   if(on&&c.mode!=="ai")localStorage.setItem("crm.prevMode."+c.id,c.mode);
+   const mode=on?"ai":(localStorage.getItem("crm.prevMode."+c.id)||"predictive");
+   api("PATCH","/api/dialer/campaigns/"+c.id,{mode}).then(x=>{S.camp=x;S.camps=null;toast(on?"AI agent turned on for this campaign":"AI agent turned off: people make the calls");C.render()}).catch(err=>{t.checked=!on;toast(err.message)});return}
   if(t.matches("[data-apause]")&&t.value){astate({action:"pause",reason:t.value});return}
   if(t.id==="tq"){S.tq=t.value;loadThreads();return}
  });
