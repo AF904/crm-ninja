@@ -66,6 +66,9 @@ FRONTEND_INDEX = env("FRONTEND_INDEX", default=str(BASE_DIR.parent / "index.html
 # AI calling: Mistral text-to-speech model, and where voice samples are cached
 MISTRAL_TTS_MODEL = env("MISTRAL_TTS_MODEL", default="voxtral-mini-tts-3-0")
 AI_MEDIA_DIR = env("AI_MEDIA_DIR", default=str(BASE_DIR / "media" / "ai"))
+# Where browsers reach the voiceai service for the practice page. Empty: the same address as the CRM
+# (wss://<domain>/voice-ai/…, routed by Caddy). Local docker compose sets ws://localhost:8091.
+VOICEAI_PUBLIC_WS = env("VOICEAI_PUBLIC_WS", default="")
 
 # Behind HTTPS on a real server (set CRM_HTTPS=true, done by docker-compose.prod.yml)
 if env.bool("CRM_HTTPS", default=False):

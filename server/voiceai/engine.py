@@ -1,0 +1,477 @@
+"""One live AI conversation, the same for a phone call (Twilio) and the browser practice page.
+
+  caller audio -> Mistral realtime transcription (it also decides when the caller finished a turn)
+  finished turn -> Claude, streaming -> each piece of text goes straight into Mistral realtime speech
+  speech audio -> the transport (Twilio frames, or the browser)
+
+Latency: the speech session for the next reply is opened ahead of time, Claude's text is spoken as it
+arrives (flushed at each sentence end), and when transcription says the caller is probably done
+(turn.eager_end) the reply starts early; its audio is held until the turn really ends, and thrown
+away if the caller keeps talking (turn.resume) or said something different.
+
+Barge-in: if the caller starts talking while the AI is speaking, the transport is told to clear its
+audio, the reply in progress is cancelled, and the part already said is kept in the history, marked
+as cut off.
+
+A transport provides: send_audio(pcm), end_of_reply(mark), clear(), event(dict), hangup(),
+transfer(reason) -> (ok, message). It calls played(mark) when a reply finished playing."""
+import asyncio
+import logging
+import os
+import re
+import time
+
+from websockets.protocol import State
+
+from . import brain as B
+from . import store
+from .mistral_rt import MistralError, Speaker, Transcriber
+from .store import db
+
+log = logging.getLogger("voiceai.engine")
+SENTENCE_END = re.compile(r"[.!?…][\"')\]]?(\s|$)")
+TURN_GRACE = float(os.environ.get("AI_TURN_GRACE_SECS", "0.12"))  # wait for the last words' text after turn.end
+SPECULATE = os.environ.get("AI_SPECULATE", "1") not in ("0", "false", "no")
+SILENCE_SECS = 12
+SPEAKER_MAX_IDLE = 45  # a pre-opened speech session older than this is replaced
+
+
+def _norm(t):
+    return re.sub(r"[^a-z0-9 ]", "", (t or "").lower()).split()
+
+
+class Reply:
+    def __init__(self, text, speculative, t_end):
+        self.user_text = text
+        self.speculative = speculative
+        self.released = asyncio.Event()
+        if not speculative:
+            self.released.set()
+        self.t_end = t_end
+        self.msgs = None
+        self.said = ""
+        self.task = None
+        self.speaker = None
+        self.cancelled = False
+        self.final_added = False
+        self.tool_ids = []  # tool_use ids still waiting for a tool_result
+        self.audio_bytes = 0
+        self.timing = {}
+
+    def release(self, t_end):
+        self.speculative = False
+        self.t_end = t_end
+        self.released.set()
+
+
+class Conversation:
+    def __init__(self, cfg, transport, stt_encoding="pcm_mulaw", stt_rate=8000):
+        self.cfg = cfg
+        self.id = cfg["id"]
+        self.tx = transport
+        self.brain = B.Brain(cfg["anthropic_key"], cfg["system"], cfg["tools"])
+        self.stt = Transcriber(cfg["mistral_key"], self.on_stt, stt_encoding, stt_rate)
+        self.t0 = time.monotonic()
+        self.last_activity = self.t0
+        self.heard = ""
+        self.current = None  # the reply being generated or played
+        self.spec = None     # a reply started early (speculative)
+        self.pending_marks = set()
+        self.mark_n = 0
+        self.drained = asyncio.Event()
+        self.drained.set()
+        self.user_talking = False
+        self.nudged = False
+        self.ending = False
+        self.done = False
+        self.lines = []
+        self.result = {}
+        self.tts_chars = 0
+        self.tasks = set()
+        self._next = None
+        self._next_at = 0
+
+    def now(self):
+        return time.monotonic() - self.t0
+
+    def _spawn(self, coro):
+        t = asyncio.create_task(coro)
+        self.tasks.add(t)
+        t.add_done_callback(self.tasks.discard)
+        return t
+
+    # ---------------- start / stop ----------------
+    async def start(self):
+        self._prewarm()
+        await self.stt.start()
+        await self.tx.event({"type": "state", "state": "speaking"})
+        self.current = Reply("", False, self.now())
+        self.current.task = self._spawn(self._run(self.current, fixed=self.cfg["opening"]))
+        self._spawn(self._watch())
+
+    async def close(self, error=""):
+        if self.done:
+            return
+        self.done = True
+        for r in (self.current, self.spec):
+            if r:
+                r.cancelled = True
+                if r.task and r.task is not asyncio.current_task():
+                    r.task.cancel()
+                await self._close_speaker(r)
+        for t in list(self.tasks):
+            if t is not asyncio.current_task():
+                t.cancel()
+        await self.stt.close()
+        if self._next:
+            self._next.cancel()
+            try:
+                sp = await self._next
+                await sp.close()
+            except BaseException:
+                pass
+        usage = {**self.brain.usage, "tts_chars": self.tts_chars, "stt_secs": round(self.stt.seconds, 1)}
+        summary = self.result.get("summary") or ""
+        if not summary and any(x["who"] == "caller" for x in self.lines):
+            summary = await self.brain.summarize(B.transcript_text(self.lines))
+        await db(store.finish)(self.id, self.result.get("outcome", ""), summary, self.result.get("callback"), usage, error, bool(error))
+
+    # ---------------- speech sessions ----------------
+    def _prewarm(self):
+        self._next = asyncio.create_task(Speaker(self.cfg["mistral_key"], self.cfg["voice_id"], self.cfg["tts_model"]).open())
+        self._next_at = time.monotonic()
+
+    async def _speaker(self):
+        t, age = self._next, time.monotonic() - self._next_at
+        self._prewarm()
+        try:
+            sp = await t
+            if age < SPEAKER_MAX_IDLE and sp.ws.state == State.OPEN:
+                return sp
+            await sp.close()
+        except MistralError as e:
+            log.warning("pre-opened speech session failed: %s", e)
+        return await Speaker(self.cfg["mistral_key"], self.cfg["voice_id"], self.cfg["tts_model"]).open()
+
+    async def _close_speaker(self, r):
+        if r and r.speaker:
+            self.tts_chars += r.speaker.chars
+            sp, r.speaker = r.speaker, None
+            await sp.close()
+
+    # ---------------- caller side ----------------
+    async def audio_in(self, chunk):
+        if not self.done:
+            await self.stt.send(chunk)
+
+    async def text_in(self, text):
+        """Typed instead of spoken (practice page)."""
+        text = (text or "").strip()[:1000]
+        if not text or self.done or self.ending:
+            return
+        if self.busy():
+            await self.barge_in()
+        self.last_activity = time.monotonic()
+        await self._caller_said(text, self.now())
+
+    def busy(self):
+        return bool(self.current) or bool(self.pending_marks)
+
+    async def on_stt(self, t, m):
+        if self.done:
+            return
+        if t == "transcription.text.delta":
+            self.heard += m.get("text") or ""
+            self.last_activity = time.monotonic()
+            await self.tx.event({"type": "partial", "text": self.heard.strip()})
+        elif t == "turn.start":
+            self.user_talking, self.nudged = True, False
+            self.last_activity = time.monotonic()
+            if self.busy() and not self.ending:
+                await self.barge_in()
+            await self.tx.event({"type": "state", "state": "listening"})
+        elif t == "turn.eager_end":
+            if SPECULATE and not self.current and not self.spec and not self.ending and self.heard.strip():
+                self.spec = self._start(self.heard.strip(), speculative=True)
+        elif t == "turn.resume":
+            if self.spec:
+                await self._cancel(self.spec)
+                self.spec = None
+        elif t == "turn.end":
+            self.user_talking = False
+            self.last_activity = time.monotonic()
+            self._spawn(self._turn_ended(self.now()))
+        elif t == "error":
+            await db(store.set_error)(self.id, f"Speech-to-text: {m.get('error')}")
+
+    async def _turn_ended(self, t_end):
+        await asyncio.sleep(TURN_GRACE)
+        text, self.heard = self.heard.strip(), ""
+        if not text or self.ending:
+            if self.spec:
+                await self._cancel(self.spec)
+                self.spec = None
+            return
+        await self._caller_said(text, t_end)
+
+    async def _caller_said(self, text, t_end):
+        self._line("caller", text, t_end)
+        spec, self.spec = self.spec, None
+        if spec and not spec.cancelled and _norm(spec.user_text) == _norm(text) and not self.current:
+            self.brain.commit(spec.msgs)
+            self.current = spec
+            spec.release(t_end)
+            return
+        if spec:
+            await self._cancel(spec)
+        if self.current:
+            await self.barge_in()
+        self._start(text, speculative=False, t_end=t_end)
+
+    # ---------------- AI side ----------------
+    def _start(self, text, speculative, t_end=None, msgs=None):
+        r = Reply(text, speculative, self.now() if t_end is None else t_end)
+        r.msgs = msgs if msgs is not None else self.brain.with_user(text)
+        if not speculative:
+            self.brain.commit(r.msgs)
+            self.current = r
+        r.task = self._spawn(self._run(r))
+        return r
+
+    async def _run(self, r, fixed=None):
+        try:
+            r.speaker = await self._speaker()
+            pump = asyncio.create_task(self._pump(r))
+            final = None
+            try:
+                if fixed is not None:
+                    r.said = fixed
+                    await r.speaker.add(fixed)
+                    await r.speaker.flush()
+                    await r.speaker.end()
+                else:
+                    final = await self._think(r)
+                await pump
+            finally:
+                if not pump.done():
+                    pump.cancel()
+            if r.cancelled:
+                return
+            if r.said.strip():
+                self._line("ai", r.said.strip(), self.now())
+            await self._mark()
+            if r.timing:
+                r.timing["chars"] = len(r.said)
+                await db(store.add_timing)(self.id, r.timing)
+                await self.tx.event({"type": "timing", **r.timing})
+            if final is not None:
+                await self._after(r, final)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.exception("AI reply failed (call %s)", self.id)
+            if not r.cancelled and not self.ending:
+                await db(store.set_error)(self.id, f"{type(e).__name__}: {e}")
+                self._spawn(self.final_words("Sorry, I'm having a technical problem. Someone will get back to you. Goodbye.", outcome=self._retry_outcome()))
+        finally:
+            await self._close_speaker(r)
+            if self.current is r:
+                self.current = None
+                if not self.pending_marks:
+                    self.drained.set()
+
+    async def _think(self, r):
+        async def on_text(delta):
+            if r.cancelled:
+                return
+            if not r.said:
+                r.timing.setdefault("_llm", self.now())
+            r.said += delta
+            await r.speaker.add(delta)
+            # flush at sentence ends; the first time also at a comma, so the caller hears something sooner
+            if SENTENCE_END.search(delta) or (r.speaker.flushes == 0 and "," in delta and len(r.said) >= 25):
+                await r.speaker.flush()
+
+        final = await self.brain.reply(r.msgs, on_text)
+        if not r.said.strip():
+            # Claude only called a tool, or declined: say something sensible instead of silence.
+            names = [b.name for b in final.content if b.type == "tool_use"]
+            filler = ("One moment, I'll connect you." if "transfer_to_human" in names else
+                      "Thanks for your time. Goodbye." if names else "Sorry, could you say that again?")
+            r.said = filler
+            await r.speaker.add(filler)
+        await r.speaker.flush()
+        await r.speaker.end()
+        return final
+
+    async def _pump(self, r):
+        first = True
+        async for pcm in r.speaker.audio():
+            if r.cancelled:
+                return
+            if not r.released.is_set():
+                await r.released.wait()
+            if r.cancelled:
+                return
+            if first:
+                first = False
+                self.drained.clear()
+                await self.tx.event({"type": "state", "state": "speaking"})
+                if r.user_text:
+                    llm = r.timing.pop("_llm", None)
+                    r.timing.update({"turn": sum(1 for x in self.lines if x["who"] == "caller"), "llm_ms": max(0, round(((llm or self.now()) - r.t_end) * 1000)),
+                                     "audio_ms": max(0, round((self.now() - r.t_end) * 1000)), "early": llm is not None and llm < r.t_end})
+            r.audio_bytes += len(pcm)
+            await self.tx.send_audio(pcm)
+
+    async def _mark(self):
+        self.mark_n += 1
+        name = f"r{self.mark_n}"
+        self.pending_marks.add(name)
+        self.drained.clear()
+        await self.tx.end_of_reply(name)
+
+    def played(self, name):
+        self.pending_marks.discard(name)
+        if not self.pending_marks:
+            self.drained.set()
+            self.last_activity = time.monotonic()
+            self._spawn(self.tx.event({"type": "state", "state": "listening"}))
+
+    async def _after(self, r, final):
+        """Claude's reply has been spoken. Run its tools (end, Do Not Call, transfer) once the caller heard it."""
+        self.brain.add_assistant(final.content)
+        r.final_added = True
+        all_ids = [b.id for b in final.content if b.type == "tool_use"]
+        if not all_ids:
+            return
+        r.tool_ids = list(all_ids)
+        calls = B.tool_calls(final)
+        try:
+            await asyncio.wait_for(self.drained.wait(), timeout=r.audio_bytes / 4 / 24000 + 4)
+        except asyncio.TimeoutError:
+            pass
+        if r.cancelled:
+            return
+        results = []
+        for tid, name, inp in calls:
+            if name == "end_call":
+                self.result = {"outcome": inp.get("outcome", ""), "summary": inp.get("summary", ""),
+                               "callback": inp.get("callback_in_minutes") if isinstance(inp.get("callback_in_minutes"), int) else None}
+                self._spawn(self.end())
+                results.append({"type": "tool_result", "tool_use_id": tid, "content": "Call ended."})
+            elif name == "do_not_call":
+                await db(store.add_dnc)(self.id, str(inp.get("reason", ""))[:100])
+                self.result = {"outcome": self._dnc_outcome(), "summary": f"Asked not to be called again: {inp.get('reason', '')}".strip()}
+                self._spawn(self.end())
+                results.append({"type": "tool_result", "tool_use_id": tid, "content": "Added to Do Not Call. Call ended."})
+            elif name == "transfer_to_human":
+                ok, msg = await self.tx.transfer(str(inp.get("reason", ""))[:200])
+                self._line("note", "Transferring to a person" if ok else f"Transfer failed: {msg}", self.now())
+                results.append({"type": "tool_result", "tool_use_id": tid, "content": msg, **({} if ok else {"is_error": True})})
+                if ok:
+                    self.ending = True
+                    self.result.setdefault("summary", f"Transferred to a person: {inp.get('reason', '')}")
+        answered = {x["tool_use_id"] for x in results}
+        results += [{"type": "tool_result", "tool_use_id": i, "content": "Not run: the input was incomplete.", "is_error": True}
+                    for i in all_ids if i not in answered]
+        self.brain.add_tool_results(results)
+        r.tool_ids = []
+        if not self.ending and any(x.get("is_error") for x in results) and not self.done:
+            # a transfer that didn't happen: let Claude tell the caller and carry on
+            self.current = None
+            self._start("", speculative=False, msgs=list(self.brain.messages))
+
+    def _dnc_outcome(self):
+        for k, _ in self.cfg["outcomes"]:
+            if k == "dnc":
+                return k
+        return "dnc"
+
+    def _retry_outcome(self):
+        keys = [k for k, _ in self.cfg["outcomes"]]
+        return "callback" if "callback" in keys else ""
+
+    # ---------------- interruptions and endings ----------------
+    async def barge_in(self):
+        r, self.current = self.current, None
+        if r:
+            await self._cancel(r, keep=True)
+        self.pending_marks.clear()
+        self.drained.set()
+        await self.tx.clear()
+
+    async def _cancel(self, r, keep=False):
+        if r.cancelled:
+            return
+        r.cancelled = True
+        if r.task and r.task is not asyncio.current_task():
+            r.task.cancel()
+        await self._close_speaker(r)
+        if keep and r.released.is_set():
+            if r.final_added:
+                if r.tool_ids:
+                    self.brain.add_tool_results([{"type": "tool_result", "tool_use_id": i, "is_error": True,
+                                                  "content": "Not run: the caller started talking before this happened."} for i in r.tool_ids])
+                    r.tool_ids = []
+            elif r.said.strip():
+                self.brain.add_cut_reply(r.said)
+                self._line("ai", r.said.strip(), self.now(), cut=True)
+
+    async def end(self):
+        """Hang up once the goodbye has played."""
+        self.ending = True
+        try:
+            await asyncio.wait_for(self.drained.wait(), timeout=15)
+        except asyncio.TimeoutError:
+            pass
+        await asyncio.sleep(0.3)
+        await self.tx.hangup()
+
+    async def final_words(self, text, outcome=""):
+        if self.ending or self.done:
+            return
+        self.ending = True
+        if self.current:
+            await self.barge_in()
+        if outcome and not self.result.get("outcome"):
+            self.result["outcome"] = outcome
+        r = Reply("", False, self.now())
+        self.current = r
+        r.task = asyncio.current_task()
+        await self._run(r, fixed=text)
+        await self.end()
+
+    async def _say(self, text):
+        r = Reply("", False, self.now())
+        self.current = r
+        r.task = self._spawn(self._run(r, fixed=text))
+
+    async def _watch(self):
+        max_secs = self.cfg["max_secs"]
+        warned = False
+        while not self.done and not self.ending:
+            await asyncio.sleep(1)
+            el = self.now()
+            if not warned and el > max_secs - 30:
+                warned = True
+                self.brain.note("Time is nearly up. Wrap up politely in this reply: say goodbye and use end_call.")
+            if el > max_secs + 20:
+                self._spawn(self.final_words("I'm sorry, I have to let you go now. Thanks for your time. Goodbye.", outcome=self._retry_outcome()))
+                return
+            idle = time.monotonic() - self.last_activity
+            if self.busy() or self.user_talking or self.spec or idle < SILENCE_SECS:
+                continue
+            if not self.nudged:
+                self.nudged = True
+                self.last_activity = time.monotonic()
+                await self._say("Are you still there?")
+            else:
+                self._spawn(self.final_words("It sounds like this isn't a good time. I'll let you go. Goodbye.", outcome=self._retry_outcome()))
+                return
+
+    def _line(self, who, text, t, cut=False):
+        line = {"who": who, "text": text, "t": round(t, 1), **({"cut": True} if cut else {})}
+        self.lines.append(line)
+        self._spawn(db(store.add_line)(self.id, who, text, t, cut))
+        self._spawn(self.tx.event({"type": "line", **line}))

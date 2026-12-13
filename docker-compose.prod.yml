@@ -10,6 +10,12 @@ services:
       DJANGO_CSRF_TRUSTED_ORIGINS: "https://${CRM_DOMAIN}"
       PUBLIC_URL: "https://${CRM_DOMAIN}"
       CRM_HTTPS: "true"
+      VOICEAI_PUBLIC_WS: ""  # same address as the CRM: wss://<domain>/voice-ai/... through Caddy
+  voiceai:
+    ports: !reset []
+    environment:
+      DJANGO_CSRF_TRUSTED_ORIGINS: "https://${CRM_DOMAIN}"
+      PUBLIC_URL: "https://${CRM_DOMAIN}"
   worker:
     environment:
       PUBLIC_URL: "https://${CRM_DOMAIN}"
@@ -33,6 +39,7 @@ services:
       - caddy_config:/config
     depends_on:
       - web
+      - voiceai
 volumes:
   caddy_data:
   caddy_config:

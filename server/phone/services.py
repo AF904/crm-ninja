@@ -146,6 +146,16 @@ def lead_phones(data, all_numbers=True):
     return out
 
 
+def ai_consent(lead_id, phone):
+    """Did the contact with this number tick "Agreed to AI calls" on the lead?"""
+    rec = Record.objects.filter(collection="leads", rid=lead_id).first() if lead_id and phone else None
+    country = PhoneSettings.load().default_country or "US"
+    for c in ((rec.data or {}).get("contacts") or []) if rec else []:
+        if isinstance(c, dict) and c.get("consent") and phone in [norm(x, country) for x in [c.get("phone")] + list(c.get("otherPhones") or [])]:
+            return True
+    return False
+
+
 # ---------------- timeline ----------------
 def log_activity(lead_id, type_, text, outcome="", user=None, extra=None, touch=True):
     """Add an entry to the lead's activity timeline (the same one the CRM screen shows)."""

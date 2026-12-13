@@ -43,6 +43,9 @@ def settings_json(s):
     out["defaultVoice"] = {"id": s.default_voice_id, "name": s.default_voice_name}
     out["disclosureOn"] = s.disclosure_on
     out["disclosureText"] = s.disclosure_text
+    out["wsBase"] = ws_public()
+    from phone.models import PhoneProvider
+    out["canTestCall"] = PhoneProvider.objects.filter(kind="twilio", enabled=True).exists()
     return out
 
 
@@ -132,6 +135,141 @@ def voice_default(request):
     s.save(update_fields=["default_voice_id", "default_voice_name", "updated_at"])
     audit(request, "update", "ai:settings", "main", {"defaultVoice": before}, {"defaultVoice": {"id": s.default_voice_id, "name": s.default_voice_name}})
     return Response({"defaultVoice": {"id": s.default_voice_id, "name": s.default_voice_name}})
+
+
+def ai_call_json(a, full=False):
+    out = {"id": a.id, "kind": a.kind, "kindLabel": a.get_kind_display(), "status": a.status, "statusLabel": a.get_status_display(),
+           "callId": a.call_id, "campaign": a.campaign.name if a.campaign_id else "", "campaignId": a.campaign_id,
+           "leadId": a.lead_id, "leadName": a.lead_name, "contact": a.contact_name, "phone": a.phone, "voice": a.voice_name or a.voice_id,
+           "outcome": a.outcome, "outcomeName": a.outcome_name, "summary": a.summary, "transferred": a.transferred,
+           "startedAt": iso(a.started_at), "answeredAt": iso(a.answered_at), "endedAt": iso(a.ended_at), "error": a.error,
+           "callStatus": a.call.status if a.call_id else "", "cost": a.cost}
+    if full:
+        out.update(transcript=a.transcript, usage=a.usage, timings=a.timings, callbackAt=iso(a.callback_at))
+    else:
+        out["last"] = (a.transcript or [])[-2:]
+    return out
+
+
+def ai_call_access(request, a):
+    u = request.user
+    return u.is_admin_role or u.has_area("dialer") or u.has_area("calls") or a.user_id == u.pk
+
+
+def ws_public():
+    """Where the browser connects for the practice page."""
+    from django.conf import settings
+    from voiceai.store import ws_base
+    return (settings.VOICEAI_PUBLIC_WS or ws_base()).rstrip("/")
+
+
+@api_view(["POST"])
+def test_call(request):
+    """Place one AI call to a number (your cell). Body: {to, campaign?, voiceId?, voiceName?}."""
+    if (r := admin_only(request)):
+        return r
+    from phone import providers as PP
+    from phone import services as S
+    from phone.models import Call, DialerCampaign, PhoneNumber, PhoneSettings
+    from .models import AICall
+    s = AISettings.load()
+    if not (s.mistral_api_key and s.anthropic_api_key):
+        return err("Add both the Mistral and Anthropic API keys first.")
+    to = S.norm(request.data.get("to"))
+    if not to:
+        return err("Enter the phone number to call, e.g. your cell.")
+    st = PhoneSettings.load()
+    if st.dnc_check and S.is_dnc(to):
+        return err(f"{S.pretty(to)} is on the Do Not Call list.")
+    p = next((x for x in [S.default_provider("dialer")] if x and x.kind == "twilio"), None)
+    if not p:
+        from phone.models import PhoneProvider
+        p = PhoneProvider.objects.filter(kind="twilio", enabled=True).first()
+    if not p:
+        return err("Test calls need a Twilio provider (Admin > Phone setup). Without one, use Practice in the browser below.")
+    cid = request.data.get("campaign")
+    c = DialerCampaign.objects.filter(pk=cid).first() if cid else None
+    frm = S.caller_id_for(request.user, p, to) or (PhoneNumber.objects.filter(provider=p, voice=True).values_list("number", flat=True).first() or "")
+    if not frm:
+        return err("No Twilio number to call from. Add one under Admin > Phone setup.")
+    lead_id, lead_name, contact = S.match_lead(to)
+    call = Call.objects.create(provider=p, direction="out", kind="ai", from_number=frm, to_number=to, user=request.user,
+                               lead_id=lead_id, lead_name=lead_name, contact_name=contact, status="queued", campaign=None)
+    vid = str(request.data.get("voiceId") or "").strip()
+    if vid and not P.VOICE_ID.match(vid):
+        return err("That isn't a voice id.")
+    a = AICall.objects.create(kind="test", call=call, campaign=c, user=request.user, lead_id=lead_id, lead_name=lead_name,
+                              contact_name=contact, phone=to, voice_id=vid, voice_name=str(request.data.get("voiceName") or "")[:120])
+    try:
+        call.sid = PP.checked(p, lambda ad: ad.call(frm, to, PP.hook(p, "ai", call=call.pk), PP.hook(p, "status", call=call.pk),
+                                                   timeout=30, record=st.record_calls, rec_url=PP.hook(p, "recording", call=call.pk)))
+        call.save(update_fields=["sid"])
+    except PP.ProviderError as e:
+        call.status, call.error, call.ended_at = "failed", str(e)[:500], timezone.now()
+        call.save(update_fields=["status", "error", "ended_at"])
+        a.status, a.error, a.ended_at = "failed", str(e)[:1000], timezone.now()
+        a.save(update_fields=["status", "error", "ended_at"])
+        return err(str(e))
+    audit(request, "create", "ai:test-call", a.pk, None, {"to": to, "campaign": c.name if c else ""})
+    return Response(ai_call_json(a, True))
+
+
+@api_view(["GET"])
+def ai_calls(request):
+    """Recent AI calls. ?kind=test|dialer|practice&live=1&campaign=<id>"""
+    from .models import AICall
+    u = request.user
+    qs = AICall.objects.select_related("campaign", "call")
+    if not (u.is_admin_role or u.has_area("dialer") or u.has_area("calls")):
+        qs = qs.filter(user=u)
+    g = request.GET
+    if g.get("kind"):
+        qs = qs.filter(kind=g["kind"])
+    if g.get("campaign"):
+        qs = qs.filter(campaign_id=g["campaign"])
+    if g.get("live") == "1":
+        qs = qs.filter(ended_at__isnull=True, started_at__gte=timezone.now() - timezone.timedelta(hours=2))
+    return Response({"calls": [ai_call_json(a) for a in qs[:50]], "wsBase": ws_public()})
+
+
+@api_view(["GET"])
+def ai_call(request, aid):
+    from .models import AICall
+    a = AICall.objects.select_related("campaign", "call").filter(pk=aid).first()
+    if not a or not ai_call_access(request, a):
+        return err("Not found", 404)
+    return Response(ai_call_json(a, True))
+
+
+@api_view(["POST"])
+def ai_call_action(request, aid, action):
+    """hangup: end a live AI call. takeover: send it to my browser phone (Twilio calls only)."""
+    from phone import providers as PP
+    from .models import AICall
+    a = AICall.objects.select_related("call", "call__provider").filter(pk=aid).first()
+    u = request.user
+    if not a or not ai_call_access(request, a):
+        return err("Not found", 404)
+    if not (u.is_admin_role or u.has_area("dialer") or a.user_id == u.pk):
+        return err("You can't change this call.", 403)
+    if a.ended_at:
+        return err("This call has ended.")
+    call = a.call
+    if not call or not call.sid or not call.provider or call.provider.kind != "twilio":
+        return err("Only live phone calls can be hung up or taken over here.")
+    if action == "hangup":
+        PP.get(call.provider).hangup(call.sid)
+    elif action == "takeover":
+        a.transfer_to, a.transferred, a.status = f"client:{u.pk}", True, "transferring"
+        a.save(update_fields=["transfer_to", "transferred", "status"])
+        try:
+            PP.get(call.provider).redirect(call.sid, PP.hook(call.provider, "ai-transfer", call=call.pk))
+        except PP.ProviderError as e:
+            return err(str(e))
+    else:
+        return err("Unknown action", 404)
+    audit(request, action, "ai:call", a.pk, None, {"phone": a.phone})
+    return Response({"ok": True})
 
 
 @api_view(["GET"])

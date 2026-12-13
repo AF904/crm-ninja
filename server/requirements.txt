@@ -7,3 +7,9 @@ whitenoise==6.7.0
 cryptography==44.0.0
 twilio==9.14.0
 phonenumbers==9.0.45
+# AI calling (the voiceai service: live phone audio <-> Mistral speech + Claude)
+anthropic==2.20.0
+starlette==1.10.0
+uvicorn[standard]==0.56.0
+websockets==17.4
+numpy==2.5.5
