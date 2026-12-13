@@ -125,6 +125,7 @@ th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-a
 th{color:var(--mute);font-weight:600;font-size:14px;white-space:nowrap}
 th button{background:none;min-height:32px;padding:0;color:inherit;font-weight:600}
 td select{min-height:34px;padding:2px 6px;font-size:14px;width:auto;max-width:150px}
+input.bad-phone{outline:2px solid #ff8c78;outline-offset:-2px}
 a.tel{color:var(--teal);text-decoration:none;font-weight:600;white-space:nowrap;border-radius:6px;padding:2px 4px;margin:-2px -4px}a.tel:hover,a.tel:focus-visible{background:#4fc1c622;text-decoration:underline}
 .ltab{table-layout:fixed}.ltab th,.ltab td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ltab td select{max-width:100%}
 .ltab th{position:relative;user-select:none}.ltab th[data-col]{cursor:grab}.ltab th button{max-width:100%;overflow:hidden;text-overflow:ellipsis}
@@ -493,7 +494,7 @@ const dShort=t=>t?new Date(t).toLocaleDateString([], {month:"short",day:"numeric
 function cellHTML(l,k){const p=primary(l);
  switch(k){
   case"name":return `<a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a>${contactsOf(l).length>1?` <span class="mute" style="font-size:13px">+${contactsOf(l).length-1}</span>`:""}`;
-  case"contact":return esc(p.name||"");case"title":return esc(p.title||"");case"phone":{const ph=(p.phone||"").replace(/[^\d+]/g,"");return ph?`<a class="tel" href="tel:${esc(ph)}" data-lid="${esc(l.id)}" data-cname="${esc(p.name||"")}" title="Call ${esc(p.name||p.phone)}">📞 ${esc(p.phone)}</a>`:esc(p.phone||"")}case"email":return esc(p.email||"");
+  case"contact":return esc(p.name||"");case"title":return esc(p.title||"");case"phone":{const ph=(p.phone||"").replace(/[^\d+]/g,"");return ph?`<a class="tel" href="tel:${esc(ph)}" data-lid="${esc(l.id)}" data-cname="${esc(p.name||"")}" title="Call ${esc(p.name||showPhone(p.phone))}">📞 ${esc(showPhone(p.phone))}</a>`:esc(p.phone||"")}case"email":return esc(p.email||"");
   case"stage":return `<select data-istage="${esc(l.id)}" aria-label="Stage">${stageOpts(stg(l.stage).k)}</select>`;
   case"value":return l.value?money(l.value):"";
   case"owner":return `<select data-iowner="${esc(l.id)}" aria-label="Owner">${ownerOpts(l.owner||"")}</select>`;
@@ -635,17 +636,27 @@ function renderSettings(M){
  </section></div>`;
 }
 
+/* Phone numbers: type 8585836130, 858-583-6130, (858) 583-6130 or +1 858… and it's saved as +18585836130.
+   Numbers starting with + (other countries) are kept as typed; anything that isn't a whole number is left as typed and flagged. */
+function fixPhone(v){const s=String(v||"").trim();if(!s)return "";const d=s.replace(/\D/g,"");
+ if(s.startsWith("+"))return d.length>=8?"+"+d:s;if(d.length===10)return "+1"+d;if(d.length===11&&d[0]==="1")return "+"+d;return s}
+function showPhone(v){const s=fixPhone(v);const m=/^\+1(\d{3})(\d{3})(\d{4})$/.exec(s);return m?`(${m[1]}) ${m[2]}-${m[3]}`:s}
+function phoneOk(v){return !v||/^\+\d{8,15}$/.test(fixPhone(v))}
 /* drawer */
-function contactRow(c,i){const cu=c.custom||{};return `<div class="crow" data-ci="${i}"><input placeholder="Name" value="${esc(c.name||"")}" data-cf="name" aria-label="Contact name"><input placeholder="Title" value="${esc(c.title||"")}" data-cf="title" aria-label="Title"><input placeholder="Phone" type="tel" value="${esc(c.phone||"")}" data-cf="phone" aria-label="Phone"><input placeholder="Email" type="email" value="${esc(c.email||"")}" data-cf="email" aria-label="Email">
- <label>Other phones<input value="${esc((c.otherPhones||[]).join(", "))}" data-cl="otherPhones" placeholder="comma separated"></label><label>Other emails<input value="${esc((c.otherEmails||[]).join(", "))}" data-cl="otherEmails"></label><label>Links<input value="${esc((c.urls||[]).join(", "))}" data-cl="urls" placeholder="website, social"></label>
+function contactRow(c,i){const cu=c.custom||{};return `<div class="crow" data-ci="${i}"><input placeholder="Name" value="${esc(c.name||"")}" data-cf="name" aria-label="Contact name"><input placeholder="Title" value="${esc(c.title||"")}" data-cf="title" aria-label="Title"><input placeholder="Phone" type="tel" value="${esc(showPhone(c.phone))}" data-cf="phone" aria-label="Phone"${phoneOk(c.phone)?"":` class="bad-phone" title="This doesn't look like a whole phone number"`}><input placeholder="Email" type="email" value="${esc(c.email||"")}" data-cf="email" aria-label="Email">
+ <label>Other phones<input value="${esc((c.otherPhones||[]).map(showPhone).join(", "))}" data-cl="otherPhones" placeholder="comma separated"></label><label>Other emails<input value="${esc((c.otherEmails||[]).join(", "))}" data-cl="otherEmails"></label><label>Links<input value="${esc((c.urls||[]).join(", "))}" data-cl="urls" placeholder="website, social"></label>
  ${cfields().filter(f=>visibleF(f,cu[f.k])).map(f=>{const dis=canEditF(f)?"":" disabled";return `<label>${esc(f.n)}${lockTag(f)}${f.type==="select"?`<select data-ccf="${esc(f.k)}"${dis}><option value=""></option>${(f.options||[]).map(o=>`<option ${o===cu[f.k]?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input value="${esc(cu[f.k]??"")}" data-ccf="${esc(f.k)}"${dis}>`}</label>`}).join("")}
  ${serverMode?`<label style="display:flex;gap:6px;align-items:center;font-size:13px" title="Prior consent to AI and automated calls (needed in the US for AI calls to cell phones)"><input type="checkbox" data-cb="consent" ${c.consent?"checked":""} style="width:18px;height:18px;min-height:18px">Agreed to AI calls</label>`:""}
  <div class="acts reach">${reach(c)}<button type="button" class="sm ghost" data-crm="${i}" style="margin-left:auto">Remove</button></div></div>`}
-function reach(c){const ph=(c.phone||"").replace(/[^\d+]/g,"");return (ph?`<a href="tel:${esc(ph)}" data-log="call">Call</a><a href="sms:${esc(ph)}" data-log="sms">Text</a>`:"")+(c.email?`<a href="mailto:${esc(c.email)}" data-log="email">Email</a>`:"")+(ph?`<a class="tel" href="tel:${esc(ph)}" data-log="call" title="Call this number" style="font-size:14px">📞 ${esc(c.phone)}</a>`:"")+(c.email?`<span class="mute" style="font-size:13px">${esc(c.email)}</span>`:"")}
+function reach(c){const ph=(c.phone||"").replace(/[^\d+]/g,"");return (ph?`<a href="tel:${esc(ph)}" data-log="call">Call</a><a href="sms:${esc(ph)}" data-log="sms">Text</a>`:"")+(c.email?`<a href="mailto:${esc(c.email)}" data-log="email">Email</a>`:"")+(ph?`<a class="tel" href="tel:${esc(ph)}" data-log="call" title="Call this number" style="font-size:14px">📞 ${esc(showPhone(c.phone))}</a>`:"")+(c.email?`<span class="mute" style="font-size:13px">${esc(c.email)}</span>`:"")}
 function origContacts(){const l=cur?leads.find(x=>x.id===cur.id)||cur:null;return l?contactsOf(l):[]}
 function readContactRow(r){const base=r.dataset.ci!=="new"?origContacts()[+r.dataset.ci]||{}:{};const o={...base,custom:{...(base.custom||{})}};
- r.querySelectorAll("[data-cf]").forEach(i=>o[i.dataset.cf]=i.value.trim());r.querySelectorAll("[data-cl]").forEach(i=>o[i.dataset.cl]=i.value.split(",").map(s=>s.trim()).filter(Boolean));r.querySelectorAll("[data-cb]").forEach(i=>{if(i.checked)o[i.dataset.cb]=true;else delete o[i.dataset.cb]});
+ r.querySelectorAll("[data-cf]").forEach(i=>o[i.dataset.cf]=i.value.trim());r.querySelectorAll("[data-cl]").forEach(i=>o[i.dataset.cl]=i.value.split(",").map(s=>s.trim()).filter(Boolean));
+ o.phone=fixPhone(o.phone);if(o.otherPhones)o.otherPhones=o.otherPhones.map(fixPhone);r.querySelectorAll("[data-cb]").forEach(i=>{if(i.checked)o[i.dataset.cb]=true;else delete o[i.dataset.cb]});
  r.querySelectorAll("[data-ccf]").forEach(i=>{const v=i.value.trim();if(v)o.custom[i.dataset.ccf]=v;else delete o.custom[i.dataset.ccf]});return o}
+document.addEventListener("change",e=>{const i=e.target;if(!(i.matches&&i.matches('#fContacts input[data-cf="phone"],#fContacts input[data-cl="otherPhones"]')))return;
+ const parts=i.dataset.cf?[i.value]:i.value.split(",");const ok=parts.every(x=>phoneOk(x.trim()));
+ if(ok)i.value=parts.map(x=>showPhone(fixPhone(x.trim()))).filter(Boolean).join(", ");i.classList.toggle("bad-phone",!ok);i.title=ok?"":"This doesn't look like a whole phone number"});
 function readContacts(){return [...document.querySelectorAll("#fContacts .crow")].map(readContactRow).filter(c=>c.name||c.phone||c.email||c.title||(c.otherPhones||[]).length||(c.otherEmails||[]).length||Object.keys(c.custom||{}).length)}
 let showAllNow=false,actF="all";
 const RANKS={viewer:0,rep:1,manager:2,admin:3,owner:3},NEEDS={"":0,everyone:0,manager:2,admin:3};
