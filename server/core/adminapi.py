@@ -50,6 +50,7 @@ TABLES = [
     ("dialer_campaigns", "phone.DialerCampaign", "dialer", "Dialer", "Dialer campaigns", ["name", "mode", "status", "dial_ratio", "max_abandon_pct", "updated_at"], ["name"], ["name", "status"], True),
     ("dialer_leads", "phone.DialerLead", "dialer", "Dialer", "Dialer queue", ["campaign", "lead_name", "phone", "status", "attempts", "next_at", "last_disposition"], ["lead_name", "phone", "lead_id"], ["status", "next_at"], True),
     ("agent_sessions", "phone.AgentSession", "dialer", "Dialer", "Agent sessions", ["user", "campaign", "state", "since", "calls", "talk_secs"], [], ["state"], True),
+    ("ai_settings", "aicalls.AISettings", "ai", "AI calling", "AI calling settings", ["key", "mistral_last_check", "anthropic_last_check", "updated_at"], [], [], False),
 ]
 TBL = {t[0]: t for t in TABLES}
 SECRET_HINTS = ("_enc", "password", "secret", "token")

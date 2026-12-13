@@ -6,6 +6,7 @@ from mail import views as mv
 from core import adminapi as aa
 from phone import views as pv
 from phone import webhooks as wh
+from aicalls import views as av
 
 admin.site.site_header = "CRM Ninja admin"
 admin.site.site_title = "CRM Ninja"
@@ -57,6 +58,9 @@ urlpatterns = [
     path("api/phone/settings", pv.phone_settings),
     path("api/phone/dnc", pv.dnc),
     path("api/phone/report", pv.report),
+    # AI calling
+    path("api/ai/settings", av.ai_settings),
+    path("api/ai/settings/test/<str:provider>", av.ai_test),
     # Dialer
     path("api/dialer/campaigns", pv.campaigns),
     path("api/dialer/campaigns/<int:cid>", pv.campaign),

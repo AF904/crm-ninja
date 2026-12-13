@@ -14,7 +14,7 @@ CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=["http://
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
-    "rest_framework", "core", "mail", "phone",
+    "rest_framework", "core", "mail", "phone", "aicalls",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

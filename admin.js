@@ -1,17 +1,17 @@
-/* CRM Ninja Admin: overview, users & access, phone setup (Twilio, voip.ms), audit log with restore,
+/* CRM Ninja Admin: overview, users & access, phone setup (Twilio, voip.ms), AI calling keys, audit log with restore,
    a data browser for every table, and raw settings. Loaded by index.html in the full (server) version. */
 (()=>{
 const C=window.CRM,esc=C.esc,toast=C.toast,api=C.api;
 const $q=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
-const S={tab:"overview",ov:null,ph:null,tables:null,table:null,tkey:"",tq:"",toff:0,tf:{},audit:null,af:{},dnc:null,search:null,buyP:null,cfg:null,busy:{}};
-const TABS=[["overview","Overview",null],["users","Users & access","users"],["phone","Phone setup","phone"],["audit","Audit log","audit"],["data","Data","*"],["settings","Settings","settings"]];
+const S={tab:"overview",ov:null,ph:null,tables:null,table:null,tkey:"",tq:"",toff:0,tf:{},audit:null,af:{},dnc:null,search:null,buyP:null,cfg:null,ai:null,busy:{}};
+const TABS=[["overview","Overview",null],["users","Users & access","users"],["phone","Phone setup","phone"],["ai","AI calling","ai"],["audit","Audit log","audit"],["data","Data","*"],["settings","Settings","settings"]];
 const areas=()=>(C.meInfo&&C.meInfo.areas)||[];
-const has=a=>a==="*"?areas().some(x=>["records","email","phone","calls","dialer","users","audit","settings"].includes(x)):!a||areas().includes(a);
+const has=a=>a==="*"?areas().some(x=>["records","email","phone","calls","dialer","users","audit","settings","ai"].includes(x)):!a||areas().includes(a);
 const sub=()=>{const h=location.hash.slice(1).split("/");return TABS.some(t=>t[0]===h[1])?h[1]:"overview"};
 const dt=d=>d?new Date(d).toLocaleString([],{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"}):"";
 const ago=d=>{if(!d)return"never";const s=(Date.now()-new Date(d))/1000;return s<90?"just now":s<5400?Math.round(s/60)+" min ago":s<129600?Math.round(s/3600)+" h ago":Math.round(s/86400)+" days ago"};
 const bytes=n=>n>1e9?(n/1e9).toFixed(1)+" GB":n>1e6?(n/1e6).toFixed(1)+" MB":Math.round(n/1e3)+" KB";
-const AREA_INFO={users:"Users & teams",audit:"Audit log",records:"Raw records",settings:"CRM settings",email:"Email admin",phone:"Phone setup",calls:"All calls & texts",dialer:"Dialer & monitor"};
+const AREA_INFO={users:"Users & teams",audit:"Audit log",records:"Raw records",settings:"CRM settings",email:"Email admin",phone:"Phone setup",calls:"All calls & texts",dialer:"Dialer & monitor",ai:"AI calling"};
 
 document.head.insertAdjacentHTML("beforeend",`<style id="adm-css">
 body.v-admin .stats{display:none}
@@ -70,7 +70,7 @@ function mount(M){
  root=$q("#adm-root");bind(root);
  const P=$q("#adm-p");
  if(S.tab==="users")return C.renderUsers(P);
- ({overview:rOverview,phone:rPhone,audit:rAudit,data:rData,settings:rSettings}[S.tab]||rOverview)(P);
+ ({overview:rOverview,phone:rPhone,ai:rAI,audit:rAudit,data:rData,settings:rSettings}[S.tab]||rOverview)(P);
 }
 function rerender(){if(C.view==="admin")C.render()}
 
@@ -139,6 +139,21 @@ function providerForm(p){
  ${p?`<label>Calls started per second (dialer)<input type="number" name="cps" step="0.5" min="0.2" max="50" value="${p.cps}"></label><label class="cb"><input type="checkbox" name="enabled" ${p.enabled?"checked":""}> Turned on</label>`:`<label class="cb"><input type="checkbox" name="route" checked> Send incoming calls and texts on my numbers to the CRM</label>`}
  <div class="btns"><button class="pri">${p?"Save":"Connect"}</button><button type="button" class="ghost" data-admclose>Cancel</button></div><p class="mute" id="provMsg"></p></form>`;
 }
+
+/* ---------- AI calling ---------- */
+const AI_INFO={mistral:["Mistral","Get a key at console.mistral.ai under API Keys."],anthropic:["Anthropic","Get a key at console.anthropic.com under API Keys."]};
+function rAI(P){
+ if(!S.ai){P.innerHTML=`<p class="mute">Loading…</p>`;load("ai",async()=>{S.ai=await api("GET","/api/ai/settings")});return}
+ if(S.ai.error){P.innerHTML=`<p class="mute">${esc(S.ai.error)}</p>`;return}
+ P.innerHTML=`<section class="box"><h3>AI calling</h3><p class="mute">Connect the AI services that run AI phone calls. Keys are saved encrypted and never shown again, only their last 4 characters.</p>
+ <form class="adm-form" id="aiForm" autocomplete="off">${Object.entries(AI_INFO).map(([k,[n,help]])=>{const p=S.ai[k]||{};return `<div class="pcard"><h4>${n} ${p.hasKey?`<span class="pill">Key ${esc(p.masked)}</span>`:`<span class="pill">No key yet</span>`}</h4>
+  <p class="mute" style="font-size:14px;margin:6px 0">${!p.hasKey?"Not connected.":!p.lastCheck?"Saved, not tested yet.":p.lastError?`<span class="warnc">Test failed</span> · checked ${ago(p.lastCheck)}`:`<span class="okc">Working</span> · checked ${ago(p.lastCheck)}`}</p>
+  ${p.hasKey&&p.lastError?`<p class="err">⚠ ${esc(p.lastError)}</p>`:""}
+  <label>${n} API key<input name="${k}Key" type="password" placeholder="${p.hasKey?"Saved. Type to replace.":"Paste your key"}" autocomplete="new-password" spellcheck="false"></label><span class="help">${esc(help)}</span>
+  <div class="btns"><button type="button" class="ghost sm" data-aitest="${k}" ${p.hasKey?"":"disabled"}>Test connection</button>${p.hasKey?`<button type="button" class="danger sm" data-aiclear="${k}">Remove key</button>`:""}</div></div>`}).join("")}
+  <div><button class="pri">Save keys</button> <span class="mute" style="font-size:13px">Leave a box empty to keep the saved key.</span></div></form></section>`;
+}
+const reloadAI=async()=>{try{S.ai=await api("GET","/api/ai/settings")}catch(e){}rerender()};
 
 /* ---------- audit ---------- */
 function rAudit(P){
@@ -221,7 +236,7 @@ function rSettings(P){
 }
 
 /* ---------- shared ---------- */
-async function load(k,fn){if(S.busy[k])return;S.busy[k]=1;try{await fn()}catch(e){({ov:()=>S.ov={error:e.message},ph:()=>S.ph={error:e.message},tables:()=>S.tables={error:e.message},cfg:()=>S.cfg={data:{},error:e.message}}[k]||(()=>{}))()}S.busy[k]=0;rerender()}
+async function load(k,fn){if(S.busy[k])return;S.busy[k]=1;try{await fn()}catch(e){({ov:()=>S.ov={error:e.message},ph:()=>S.ph={error:e.message},tables:()=>S.tables={error:e.message},cfg:()=>S.cfg={data:{},error:e.message},ai:()=>S.ai={error:e.message}}[k]||(()=>{}))()}S.busy[k]=0;rerender()}
 const reloadPh=async()=>{try{S.ph=await api("GET","/api/phone/admin")}catch(e){}rerender();if(window.PhoneUI&&PhoneUI.refresh)PhoneUI.refresh()};
 
 function bind(r){
@@ -246,6 +261,10 @@ function bind(r){
    try{await api("PATCH","/api/phone/numbers/"+ns.dataset.nsave,body);toast("Number saved")}catch(err){toast(err.message)}reloadPh();return}
   const nd=t.closest("[data-ndel]");if(nd){if(!confirm("Remove this number from the CRM? It stays in your provider account."))return;try{await api("DELETE","/api/phone/numbers/"+nd.dataset.ndel);toast("Removed")}catch(err){toast(err.message)}reloadPh();return}
   if(t.closest("[data-dncload]")){loadDnc();return}
+  const at=t.closest("[data-aitest]");if(at){at.disabled=true;const old=at.textContent;at.textContent="Testing…";
+   try{const x=await api("POST","/api/ai/settings/test/"+at.dataset.aitest);toast(x.message||"Connected")}catch(err){toast(err.message)}at.disabled=false;at.textContent=old;reloadAI();return}
+  const ac=t.closest("[data-aiclear]");if(ac){const k=ac.dataset.aiclear,n=(AI_INFO[k]||[k])[0];if(!confirm(`Remove the ${n} API key? AI calls that need ${n} stop working until you add a key again.`))return;
+   try{await api("POST","/api/ai/settings",{["clear"+k[0].toUpperCase()+k.slice(1)]:true});toast(`${n} key removed`)}catch(err){toast(err.message)}reloadAI();return}
   const dd=t.closest("[data-dncdel]");if(dd){if(!confirm("Take this number off the Do Not Call list?"))return;try{await api("DELETE","/api/phone/dnc",{ids:[+dd.dataset.dncdel]});toast("Removed")}catch(err){toast(err.message)}loadDnc();return}
  });
  r.addEventListener("change",e=>{const t=e.target;
@@ -260,6 +279,9 @@ function bind(r){
    ["recording_notice","voicemail_greeting","default_country","hours_start","hours_end","sms_opt_out_text"].forEach(k=>body[k]=fd.get(k));["ring_secs","sms_per_minute"].forEach(k=>body[k]=+fd.get(k));
    ["record_calls","calling_hours","dnc_check"].forEach(k=>body[k]=!!fd.get(k));body.default_country=String(body.default_country||"US").toUpperCase();
    try{await api("PATCH","/api/phone/settings",body);toast("Calling settings saved")}catch(err){toast(err.message)}reloadPh();return}
+  if(f.id==="aiForm"){e.preventDefault();const fd=new FormData(f),body={};Object.keys(AI_INFO).forEach(k=>{const v=String(fd.get(k+"Key")||"").trim();if(v)body[k+"Key"]=v});
+   if(!Object.keys(body).length){toast("Paste a key to save it.");return}
+   try{S.ai=await api("POST","/api/ai/settings",body);toast("AI keys saved");f.reset()}catch(err){toast(err.message)}rerender();return}
   if(f.id==="dncAdd"){e.preventDefault();const fd=Object.fromEntries(new FormData(f));try{await api("POST","/api/phone/dnc",fd);toast("Added to Do Not Call");f.reset()}catch(err){toast(err.message)}reloadPh();if(S.dnc)loadDnc();return}
   if(f.id==="dncImp"){e.preventDefault();try{const x=await api("POST","/api/phone/dnc",{csv:f.querySelector("textarea").value});toast(`Added ${x.added} number${x.added===1?"":"s"}`);f.reset()}catch(err){toast(err.message)}reloadPh();return}
   if(f.id==="cfgForm"){e.preventDefault();let data;try{data=JSON.parse(f.querySelector("textarea").value)}catch(err){toast("That isn't valid JSON: "+err.message);return}
@@ -299,6 +321,6 @@ async function exportCsv(){const t=S.table;if(!t)return;const all=[];let off=0;
  const csv=[["id",...t.cols.map(c=>c.n)].map(q).join(","),...all.map(r=>[r.id,...t.cols.map(c=>r.cells[c.k])].map(q).join(","))].join("\n");
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`${S.tkey}.csv`;a.click()}
 
-window.AdminUI={mount,refresh(){S.ov=S.ph=S.tables=S.audit=S.cfg=null}};
+window.AdminUI={mount,refresh(){S.ov=S.ph=S.tables=S.audit=S.cfg=S.ai=null}};
 if(C.view==="admin")C.render();
 })();
