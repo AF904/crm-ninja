@@ -160,7 +160,7 @@ function rAI(P){
   <div id="aiVoices">${voicesHtml()}</div></section>
  <section class="box"><h3>AI disclosure</h3><form class="adm-form" id="aiDisc">
   <label class="cb"><input type="checkbox" name="disclosureOn" ${a.disclosureOn?"checked":""}> The AI says it's an AI in its first line (suggested)</label>
-  <label>First line<textarea name="disclosureText" maxlength="300" style="min-height:60px;font-family:inherit">${esc(a.disclosureText||"")}</textarea></label>
+  <label>First line${a.disclosureOn?"":` <span class="mute" style="font-weight:400">(not used while the box above is unticked)</span>`}<textarea name="disclosureText" maxlength="300" style="min-height:60px;font-family:inherit">${esc(a.disclosureText||"")}</textarea></label>
   ${a.company?"":`<p class="warnc" style="font-size:14px;margin:0">Your company name isn't set, so {{company}} is left out ("calling on behalf of …" is skipped). Set it in Email > Accounts &amp; settings > Team email settings > Company name.</p>`}
   <p class="help mute" style="margin:0">Fill-in: {{company}} will be your company name from Email settings. The campaign's opening line comes after this. In the US, AI voice calls to cell phones need the person's prior consent.</p>
   <div><button class="pri">Save disclosure</button></div></form></section></div>

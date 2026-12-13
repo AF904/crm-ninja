@@ -115,7 +115,7 @@ def setup(aicall_id, claim=True):
     voice = a.voice_id or (c.ai_voice_id if c else "") or s.default_voice_id or FALLBACK_VOICE
     info = {"company": company, "contact_name": ctx["contact.name"], "lead_name": ctx["lead.name"] or a.lead_name,
             "local_time": _local_time(a.phone) if a.kind != "practice" else "", "goal": goal, "opening": first,
-            "max_minutes": (c.ai_max_minutes if c else 3) or 5, "script": script, "can_transfer": can_transfer}
+            "max_minutes": (c.ai_max_minutes if c else 3) or 5, "disclose": bool(s.disclosure_on), "script": script, "can_transfer": can_transfer}
     return {"id": a.pk, "kind": a.kind, "mistral_key": s.mistral_api_key, "anthropic_key": s.anthropic_api_key,
             "voice_id": voice, "tts_model": settings.MISTRAL_TTS_MODEL, "opening": first, "outcomes": outcomes,
             "can_transfer": can_transfer, "max_secs": int(info["max_minutes"]) * 60,

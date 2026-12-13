@@ -591,7 +591,9 @@ def practice_ai_call(call, secs):
     keys = [d for d in dispositions(c) if d.get("k")]
     d = random.choice(keys) if keys else {"k": "done", "n": "Done"}
     name = call.contact_name.split()[0] if call.contact_name else "there"
-    lines = [{"who": "ai", "text": f"Hi {name}, this is an AI assistant calling. (Practice call: nobody was really called.)", "t": 0.5},
+    from aicalls.models import AISettings
+    hi = f"Hi {name}, this is an AI assistant calling." if AISettings.load().disclosure_on else f"Hi {name}, do you have a minute?"
+    lines = [{"who": "ai", "text": hi + " (Practice call: nobody was really called.)", "t": 0.5},
              {"who": "caller", "text": "Okay, go ahead.", "t": 4.0},
              {"who": "ai", "text": "Thanks! That's all for this practice call. Goodbye.", "t": 6.0}]
     a = AICall.objects.create(kind="dialer", call=call, campaign=c, lead_id=call.lead_id, lead_name=call.lead_name, contact_name=call.contact_name,
