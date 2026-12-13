@@ -250,7 +250,9 @@ async function aipPractice(opts){opts=opts||{};AIP.kind="practice";AIP.typed=0;A
  ws.onclose=e=>{if(e.code===1008&&!AIP.lines.length)AIP.error=AIP.error||"Couldn't start: sign in again, and open the CRM from its usual address.";AIP.ended=true;if(AIP.state!=="ended")AIP.state="ended";aipStopMic();setTimeout(aipDraw,50);setTimeout(()=>{if(AIP.id&&AIP.ended)api("GET","/api/ai/calls/"+AIP.id).then(a=>{AIP.summary=a.summary;AIP.outcome=a.outcomeName;AIP.cost=a.cost&&a.cost.total;aipDraw()}).catch(()=>{})},4000)};
  ws.onerror=()=>{AIP.error=AIP.error||"Couldn't reach the AI calling service."}}
 function aipPlay(buf){const n=Math.floor(buf.byteLength/4);if(!n||!AIP.ctx)return;const f=new Float32Array(buf,0,n),b=AIP.ctx.createBuffer(1,n,24000);b.copyToChannel(f,0);
- const s=AIP.ctx.createBufferSource();s.buffer=b;s.connect(AIP.ctx.destination);const t=Math.max(AIP.play,AIP.ctx.currentTime+0.05);s.start(t);AIP.play=t+b.duration;AIP.srcs.push(s);s.onended=()=>{AIP.srcs=AIP.srcs.filter(x=>x!==s)}}
+ const s=AIP.ctx.createBufferSource();s.buffer=b;s.connect(AIP.ctx.destination);
+ // a short buffer at the start of each reply (and after a hiccup) so network jitter doesn't make gaps
+ const now=AIP.ctx.currentTime,t=AIP.play>now+0.02?AIP.play:now+0.25;s.start(t);AIP.play=t+b.duration;AIP.srcs.push(s);s.onended=()=>{AIP.srcs=AIP.srcs.filter(x=>x!==s)}}
 function aipStopAudio(){AIP.srcs.forEach(s=>{try{s.stop()}catch(e){}});AIP.srcs=[];AIP.play=0}
 function aipStopMic(){if(AIP.mic){AIP.mic.getTracks().forEach(t=>t.stop());AIP.mic=null}if(AIP.node){AIP.node.disconnect();AIP.node=null}}
 function aipEndPractice(){if(AIP.ws&&AIP.ws.readyState<2){try{AIP.ws.send(JSON.stringify({type:"hangup"}))}catch(e){}AIP.ws.close()}aipStopMic();aipStopAudio();if(AIP.ctx){const c=AIP.ctx;AIP.ctx=null;setTimeout(()=>c.close().catch(()=>{}),300)}}

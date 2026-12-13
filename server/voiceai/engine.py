@@ -40,6 +40,22 @@ def _norm(t):
     return re.sub(r"[^a-z0-9 ]", "", (t or "").lower()).split()
 
 
+# Sounds people make while listening. Said over the AI, they don't interrupt it.
+BACKCHANNEL = {"mm", "mmm", "mhm", "mmhmm", "hm", "hmm", "uh", "um", "huh", "uhhuh", "ah", "oh", "ok", "okay", "yeah", "yep", "right",
+               "sure", "alright", "aha", "i", "see"}
+# Short words that do mean "stop talking".
+STOP_WORDS = {"stop", "wait", "hold", "sorry", "excuse", "hello", "hey", "no", "nope", "pardon", "what"}
+
+
+def is_echo(words, ai_words):
+    """The AI's own voice coming back through the caller's speaker or phone."""
+    return bool(words) and sum(w in ai_words for w in words) >= max(1, 0.7 * len(words))
+
+
+def is_backchannel(words):
+    return bool(words) and all(w in BACKCHANNEL for w in words)
+
+
 class Reply:
     def __init__(self, text, speculative, t_end):
         self.user_text = text
@@ -85,6 +101,7 @@ class Conversation:
         self.ending = False
         self.done = False
         self.lines = []
+        self.ai_recent = ""  # what the AI said lately, to recognise its own echo
         self.result = {}
         self.tts_chars = 0
         self.tasks = set()
@@ -184,12 +201,15 @@ class Conversation:
             self.heard += m.get("text") or ""
             self.last_activity = time.monotonic()
             await self.tx.event({"type": "partial", "text": self.heard.strip()})
+            # Interrupt the AI only for real words: not noise, not "mm-hmm", not its own voice echoing back.
+            if self.busy() and not self.ending and self.wants_floor(self.heard):
+                await self.barge_in()
+                await self.tx.event({"type": "state", "state": "listening"})
         elif t == "turn.start":
             self.user_talking, self.nudged = True, False
             self.last_activity = time.monotonic()
-            if self.busy() and not self.ending:
-                await self.barge_in()
-            await self.tx.event({"type": "state", "state": "listening"})
+            if not self.busy():
+                await self.tx.event({"type": "state", "state": "listening"})
         elif t == "turn.eager_end":
             if SPECULATE and not self.current and not self.spec and not self.ending and self.heard.strip():
                 self.spec = self._start(self.heard.strip(), speculative=True)
@@ -204,9 +224,21 @@ class Conversation:
         elif t == "error":
             await db(store.set_error)(self.id, f"Speech-to-text: {m.get('error')}")
 
+    def _ai_words(self):
+        said = self.current.said if self.current else ""
+        return set(_norm(self.ai_recent + " " + said))
+
+    def wants_floor(self, heard):
+        words = _norm(heard)
+        if not words or is_echo(words, self._ai_words()) or is_backchannel(words):
+            return False
+        return len(words) >= 2 or words[0] in STOP_WORDS
+
     async def _turn_ended(self, t_end):
         await asyncio.sleep(TURN_GRACE)
         text, self.heard = self.heard.strip(), ""
+        if text and self.busy() and not self.wants_floor(text) and (is_echo(_norm(text), self._ai_words()) or is_backchannel(_norm(text))):
+            text = ""  # an echo or an "uh-huh" while the AI talks: not a turn
         if not text or self.ending:
             if self.spec:
                 await self._cancel(self.spec)
@@ -224,7 +256,7 @@ class Conversation:
             return
         if spec:
             await self._cancel(spec)
-        if self.current:
+        if self.current or self.pending_marks:
             await self.barge_in()
         self._start(text, speculative=False, t_end=t_end)
 
@@ -481,6 +513,8 @@ class Conversation:
                 return
 
     def _line(self, who, text, t, cut=False):
+        if who == "ai":
+            self.ai_recent = text  # only the latest reply can still be echoing
         line = {"who": who, "text": text, "t": round(t, 1), **({"cut": True} if cut else {})}
         self.lines.append(line)
         self._spawn(db(store.add_line)(self.id, who, text, t, cut))

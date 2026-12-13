@@ -170,14 +170,21 @@ class PracticeTransport:
     def __init__(self, out):
         self.out = out
         self.conv = None
+        self.rest = b""
 
     async def send_audio(self, pcm):
-        await self.out.bytes(pcm)
+        # whole float32 samples only: a chunk that splits a sample would garble everything after it
+        data = self.rest + pcm
+        cut = len(data) - len(data) % 4
+        self.rest = data[cut:]
+        if cut:
+            await self.out.bytes(data[:cut])
 
     async def end_of_reply(self, mark):
         await self.out.text({"type": "mark", "mark": mark})
 
     async def clear(self):
+        self.rest = b""
         await self.out.text({"type": "clear"})
 
     async def event(self, data):

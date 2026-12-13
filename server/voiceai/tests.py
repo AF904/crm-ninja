@@ -552,6 +552,7 @@ class EngineTests(SimpleTestCase):
                     break
                 await asyncio.sleep(0.01)
             await conv.on_stt("turn.start", {})  # the caller talks over it
+            await conv.on_stt("transcription.text.delta", {"text": "Wait, hold on"})
             await asyncio.sleep(0.05)
 
         conv, tx, _ = self.run_conv([("We help fleets save money on fuel with a simple card that works everywhere.", [])], script)
@@ -684,3 +685,33 @@ class SetupEngineTests(EngineTests):
         self.assertEqual([x["type"] for x in turn["content"]], ["tool_result", "text"])
         self.assertTrue(tx.hung)
         self.assertEqual(conv.result["summary"], "Goal and script set.")
+
+
+class InterruptionTests(EngineTests):
+    def test_echo_and_uh_huh_do_not_cut_the_ai_off(self):
+        async def script(conv, tx):
+            await self.settle(conv, tx, 1)
+            await self.say(conv, "Tell me more.")
+            for _ in range(100):
+                if conv.current and conv.current.said:
+                    break
+                await asyncio.sleep(0.01)
+            await conv.on_stt("turn.start", {})
+            await conv.on_stt("transcription.text.delta", {"text": "We help fleets"})  # its own voice through the speaker
+            await conv.on_stt("transcription.text.delta", {"text": " mm-hmm"})
+            self.assertEqual(tx.cleared, 0)
+            conv.heard = ""
+            await conv.on_stt("transcription.text.delta", {"text": "Mm-hmm."})
+            await conv.on_stt("turn.end", {})
+            await self.settle(conv, tx, 2)
+
+        conv, tx, _ = self.run_conv([("We help fleets save money on fuel with a simple card that works everywhere.", [])], script)
+        self.assertEqual(tx.cleared, 0)
+        self.assertEqual([x["who"] for x in conv.lines], ["ai", "caller", "ai"])  # the uh-huh wasn't taken as a turn
+
+    def test_rules(self):
+        ai = set(E._norm("We help fleets save money on fuel"))
+        self.assertTrue(E.is_echo(E._norm("help fleets save"), ai))
+        self.assertFalse(E.is_echo(E._norm("how much does it cost"), ai))
+        self.assertTrue(E.is_backchannel(E._norm("Uh-huh, okay.")))
+        self.assertFalse(E.is_backchannel(E._norm("okay but how much")))
