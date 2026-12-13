@@ -151,7 +151,7 @@ function rAI(P){
  <form class="adm-form" id="aiForm" autocomplete="off">${Object.entries(AI_INFO).map(([k,[n,help]])=>{const p=a[k]||{};return `<div class="pcard"><h4>${n} ${p.hasKey?`<span class="pill">Key ${esc(p.masked)}</span>`:`<span class="pill">No key yet</span>`}</h4>
   <p class="mute" style="font-size:14px;margin:6px 0">${!p.hasKey?"Not connected.":!p.lastCheck?"Saved, not tested yet.":p.lastError?`<span class="warnc">Test failed</span> · checked ${ago(p.lastCheck)}`:`<span class="okc">Working</span> · checked ${ago(p.lastCheck)}`}</p>
   ${p.hasKey&&p.lastError?`<p class="err">⚠ ${esc(p.lastError)}</p>`:""}
-  <label>${n} API key<input name="${k}Key" type="password" placeholder="${p.hasKey?"Saved. Type to replace.":"Paste your key"}" autocomplete="new-password" spellcheck="false"></label><span class="help">${esc(help)}</span>
+  <label>${n} API key<input name="${k}Key" type="password" placeholder="${p.hasKey?"Saved. Type to replace.":"Paste your key"}" autocomplete="new-password" spellcheck="false"></label><p class="help mute" style="margin:0">${esc(help)}</p>
   <div class="btns"><button type="button" class="ghost sm" data-aitest="${k}" ${p.hasKey?"":"disabled"}>Test</button>${p.hasKey?`<button type="button" class="danger sm" data-aiclear="${k}">Remove key</button>`:""}</div></div>`}).join("")}
   <div><button class="pri">Save keys</button> <span class="mute" style="font-size:13px">Leave a box empty to keep the saved key.</span></div></form></section>
  <div class="set" style="margin-top:16px"><section class="box"><div class="btns" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Voice library</h3><button class="ghost sm" data-aivref>Refresh</button></div>
