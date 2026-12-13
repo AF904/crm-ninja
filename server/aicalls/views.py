@@ -145,7 +145,7 @@ def ai_call_json(a, full=False):
            "startedAt": iso(a.started_at), "answeredAt": iso(a.answered_at), "endedAt": iso(a.ended_at), "error": a.error,
            "callStatus": a.call.status if a.call_id else "", "cost": a.cost}
     if full:
-        out.update(transcript=a.transcript, usage=a.usage, timings=a.timings, callbackAt=iso(a.callback_at))
+        out.update(transcript=a.transcript, usage=a.usage, timings=a.timings, callbackAt=iso(a.callback_at), proposed=a.proposed)
     else:
         out["last"] = (a.transcript or [])[-2:]
     return out
@@ -165,8 +165,16 @@ def ws_public():
 
 @api_view(["POST"])
 def test_call(request):
-    """Place one AI call to a number (your cell). Body: {to, campaign?, voiceId?, voiceName?}."""
-    if (r := admin_only(request)):
+    """Place one AI call to a number (your cell). Body: {to, campaign?, voiceId?, voiceName?, setup?}.
+    setup: true makes it a set-up call, where the AI interviews you to fill in the campaign's AI settings (needs Dialer access)."""
+    setup = bool(request.data.get("setup"))
+    if setup:
+        u = request.user
+        if not (u.is_admin_role or u.has_area("dialer")):
+            return err("You need Dialer access to set up campaigns.", 403)
+        if not request.data.get("campaign"):
+            return err("Pick a campaign first.")
+    elif (r := admin_only(request)):
         return r
     from phone import providers as PP
     from phone import services as S
@@ -198,7 +206,7 @@ def test_call(request):
     vid = str(request.data.get("voiceId") or "").strip()
     if vid and not P.VOICE_ID.match(vid):
         return err("That isn't a voice id.")
-    a = AICall.objects.create(kind="test", call=call, campaign=c, user=request.user, lead_id=lead_id, lead_name=lead_name,
+    a = AICall.objects.create(kind="setup" if setup else "test", call=call, campaign=c, user=request.user, lead_id=lead_id, lead_name=lead_name,
                               contact_name=contact, phone=to, voice_id=vid, voice_name=str(request.data.get("voiceName") or "")[:120])
     try:
         call.sid = PP.checked(p, lambda ad: ad.call(frm, to, PP.hook(p, "ai", call=call.pk), PP.hook(p, "status", call=call.pk),
@@ -246,12 +254,22 @@ def ai_call_action(request, aid, action):
     """hangup: end a live AI call. takeover: send it to my browser phone (Twilio calls only)."""
     from phone import providers as PP
     from .models import AICall
-    a = AICall.objects.select_related("call", "call__provider").filter(pk=aid).first()
+    a = AICall.objects.select_related("call", "call__provider", "campaign").filter(pk=aid).first()
     u = request.user
     if not a or not ai_call_access(request, a):
         return err("Not found", 404)
     if not (u.is_admin_role or u.has_area("dialer") or a.user_id == u.pk):
         return err("You can't change this call.", 403)
+    if action == "apply":
+        # a set-up call's proposals go through every check the campaign form has
+        if a.kind != "setup" or not a.campaign:
+            return err("Only set-up calls have settings to apply.")
+        if not (u.is_admin_role or u.has_area("dialer")):
+            return err("You need Dialer access to change campaigns.", 403)
+        if not a.proposed:
+            return err("Nothing has been agreed yet.")
+        from phone.views import save_campaign
+        return save_campaign(request, a.campaign, dict(a.proposed))
     if a.ended_at:
         return err("This call has ended.")
     call = a.call

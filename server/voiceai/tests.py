@@ -471,6 +471,7 @@ class EngineTests(SimpleTestCase):
         def fake_db(fn):
             async def run(*a, **kw):
                 saved.append((fn.__name__, a, kw))
+                return {"propose": (True, "Written down."), "proposed": {}}.get(fn.__name__)
             return run
 
         async def reply(brain, msgs, on_text):
@@ -583,3 +584,103 @@ class EngineTests(SimpleTestCase):
         self.assertFalse(tx.hung)
         self.assertTrue(any(x.get("is_error") for m in conv.brain.messages if m["role"] == "user" and isinstance(m["content"], list) for x in m["content"]))
         self.assertIn("call you back", conv.lines[-1]["text"])
+
+
+@override_settings(PUBLIC_URL="https://crm.example.com", VOICEAI_PUBLIC_WS="")
+class SetupCallTests(TestCase):
+    """The AI interviews the campaign owner and proposes settings; Apply saves them with the campaign form's checks."""
+
+    def setUp(self):
+        make_world(self)
+        self.c = APIClient()
+        self.a = AICall.objects.create(kind="setup", campaign=self.camp, user=self.dialer_mgr)
+
+    def test_propose_checks_each_setting(self):
+        ok, msg = store.propose(self.a.pk, {
+            "ai_goal": "Book a demo", "ai_script": "You are calling fuel stations.", "ai_transfer_to": "number",
+            "ai_transfer_number": "858-583-6130", "ai_max_minutes": 4, "hours_start": "9:00", "days": [0, 1, 2, 3, 4],
+            "dispositions": [{"name": "Demo booked", "then": "done"}, {"name": "Call back", "then": "callback"}, {"name": "Remove me", "then": "dnc"}],
+            "ai_voice_id": "v1"}, {"v1": "Jane"})
+        self.assertTrue(ok, msg)
+        p = AICall.objects.get(pk=self.a.pk).proposed
+        self.assertEqual((p["ai_transfer_number"], p["hours_start"], p["ai_voice_name"]), ("+18585836130", "09:00", "Jane"))
+        self.assertEqual([d["k"] for d in p["dispositions"]], ["demo_booked", "call_back", "remove_me"])
+        self.assertTrue(p["dispositions"][2]["dnc"] and p["dispositions"][2]["done"])
+        ok, msg = store.propose(self.a.pk, {"ai_max_minutes": 99, "hours_end": "25:00", "ai_voice_id": "nope", "ai_goal": "Sell"}, {"v1": "Jane"})
+        self.assertFalse(ok)
+        self.assertIn("ai_max_minutes", msg)
+        p = AICall.objects.get(pk=self.a.pk).proposed
+        self.assertEqual((p["ai_goal"], p["ai_max_minutes"]), ("Sell", 4))  # valid parts kept, bad parts not saved
+
+    def test_setup_config(self):
+        with mock.patch("aicalls.providers.voices", return_value=([{"id": "v1", "name": "Jane", "languages": ["en_us"], "gender": "female"}], "mistral", "")):
+            cfg = store.setup(self.a.pk)
+        self.assertEqual(cfg["kind"], "setup")
+        self.assertEqual([t["name"] for t in cfg["tools"]], ["save_settings", "finish_setup"])
+        self.assertIn("AI test", cfg["system"])
+        self.assertIn("v1: Jane", cfg["system"])
+        self.assertIn("what are these calls for", cfg["opening"])
+        self.assertEqual(cfg["voice_ids"], {"v1": "Jane"})
+
+    def test_apply_uses_campaign_checks_and_permissions(self):
+        store.propose(self.a.pk, {"ai_goal": "Book a demo", "ai_concurrent": 4, "dispositions": [{"name": "Interested", "then": "done"}]})
+        url = f"/api/ai/calls/{self.a.pk}/apply"
+        self.c.force_authenticate(self.rep)
+        self.assertEqual(self.c.post(url).status_code, 404)
+        self.c.force_authenticate(self.dialer_mgr)
+        r = self.c.post(url)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.camp.refresh_from_db()
+        self.assertEqual((self.camp.ai_goal, self.camp.ai_concurrent), ("Book a demo", 4))
+        self.assertEqual([d["n"] for d in D.dispositions(self.camp)], ["Interested"])
+        # a bad combination is refused by the same checks as the form
+        AICall.objects.filter(pk=self.a.pk).update(proposed={"ai_transfer_to": "number", "ai_transfer_number": ""})
+        self.camp.ai_transfer_number = ""
+        self.camp.save()
+        self.assertEqual(self.c.post(url).status_code, 400)
+
+    def test_setup_phone_call_needs_dialer_access_and_a_campaign(self):
+        self.c.force_authenticate(self.rep)
+        self.assertEqual(self.c.post("/api/ai/test-call", {"to": "8585836130", "setup": True, "campaign": self.camp.pk}, format="json").status_code, 403)
+        self.c.force_authenticate(self.dialer_mgr)
+        self.assertEqual(self.c.post("/api/ai/test-call", {"to": "8585836130", "setup": True}, format="json").status_code, 400)
+        with mock.patch("phone.providers.Twilio.call", return_value="CA-setup"):
+            r = self.c.post("/api/ai/test-call", {"to": "858-583-6130", "setup": True, "campaign": self.camp.pk}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        a = AICall.objects.get(pk=r.json()["id"])
+        self.assertEqual((a.kind, a.campaign_id, a.phone), ("setup", self.camp.pk, "+18585836130"))
+
+    def test_prompt_lists_every_setting(self):
+        p = B.setup_prompt({"campaign": "Fuel", "current": {"ai_goal": "Book a demo", "dispositions": [{"n": "Interested"}]}})
+        for label in B.FIELD_NAMES.values():
+            self.assertIn(label, p)
+        self.assertIn("Book a demo", p)
+        self.assertEqual(set(B.SETUP_FIELDS), set(B.FIELD_NAMES))
+
+
+class SetupEngineTests(EngineTests):
+    def test_save_settings_keeps_the_conversation_going(self):
+        async def script(conv, tx):
+            await self.settle(conv, tx, 1)
+            await self.say(conv, "We sell fuel cards to gas stations.")
+            await self.settle(conv, tx, 2)
+            await asyncio.sleep(0.1)
+            await self.say(conv, "Yes, book a demo.")
+            await self.settle(conv, tx, 3)
+            for _ in range(100):
+                if tx.hung:
+                    break
+                await asyncio.sleep(0.02)
+
+        conv, tx, saved = self.run_conv([
+            ("Got it. Should a good call end with a booked demo?", [tool_block("t1", "save_settings", {"ai_script": "You call gas stations."})]),
+            ("Great, that's set. Click Apply to campaign on your screen. Bye!", [tool_block("t2", "finish_setup", {"summary": "Goal and script set."})]),
+        ], script)
+        self.assertIn("propose", [s[0] for s in saved])
+        self.assertFalse(any(m["role"] == "user" and isinstance(m["content"], list) and any(x.get("is_error") for x in m["content"] if isinstance(x, dict))
+                             for m in conv.brain.messages))
+        # the caller's next words went into the same user turn as the tool result
+        turn = [m for m in conv.brain.messages if m["role"] == "user" and isinstance(m["content"], list)][0]
+        self.assertEqual([x["type"] for x in turn["content"]], ["tool_result", "text"])
+        self.assertTrue(tx.hung)
+        self.assertEqual(conv.result["summary"], "Goal and script set.")

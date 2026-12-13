@@ -297,6 +297,7 @@ class Conversation:
             # Claude only called a tool, or declined: say something sensible instead of silence.
             names = [b.name for b in final.content if b.type == "tool_use"]
             filler = ("One moment, I'll connect you." if "transfer_to_human" in names else
+                      "Got it, I've written that down." if names == ["save_settings"] else
                       "Thanks for your time. Goodbye." if names else "Sorry, could you say that again?")
             r.said = filler
             await r.speaker.add(filler)
@@ -365,6 +366,15 @@ class Conversation:
                 self.result = {"outcome": self._dnc_outcome(), "summary": f"Asked not to be called again: {inp.get('reason', '')}".strip()}
                 self._spawn(self.end())
                 results.append({"type": "tool_result", "tool_use_id": tid, "content": "Added to Do Not Call. Call ended."})
+            elif name == "save_settings":
+                ok, msg = await db(store.propose)(self.id, inp, self.cfg.get("voice_ids"))
+                results.append({"type": "tool_result", "tool_use_id": tid, "content": msg, **({} if ok else {"is_error": True})})
+                proposed = await db(store.proposed)(self.id)
+                await self.tx.event({"type": "proposed", "proposed": proposed})
+            elif name == "finish_setup":
+                self.result = {"summary": str(inp.get("summary", ""))[:1000]}
+                self._spawn(self.end())
+                results.append({"type": "tool_result", "tool_use_id": tid, "content": "Call ended."})
             elif name == "transfer_to_human":
                 ok, msg = await self.tx.transfer(str(inp.get("reason", ""))[:200])
                 self._line("note", "Transferring to a person" if ok else f"Transfer failed: {msg}", self.now())

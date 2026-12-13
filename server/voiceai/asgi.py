@@ -212,8 +212,12 @@ async def practice(ws: WebSocket):
     out = Sender(ws)
     q = ws.query_params
     cid = int(q["campaign"]) if (q.get("campaign") or "").isdigit() else None
-    aid = await db(store.new_practice)(user, cid, (q.get("voice") or "")[:120], (q.get("voiceName") or "")[:120])
-    cfg = await db(store.setup)(aid)
+    aid = await db(store.new_practice)(user, cid, (q.get("voice") or "")[:120], (q.get("voiceName") or "")[:120], q.get("setup") == "1")
+    cfg = await db(store.setup)(aid) if aid else None
+    if not cfg:
+        await out.text({"type": "error", "message": "Pick a campaign first."})
+        await out.close()
+        return
     if (msg := missing_keys(cfg)):
         await out.text({"type": "error", "message": msg})
         await db(store.finish)(aid, error=msg, failed=True)

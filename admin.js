@@ -193,12 +193,21 @@ const reloadAI=async()=>{try{S.ai=await api("GET","/api/ai/settings")}catch(e){}
 
 /* ---------- AI call panel: live transcript of a test call, and the browser practice session ----------
    Used here (Admin > AI calling) and by the dialer's campaign editor (window.AIPractice.open). */
-const AIP={el:null,id:null,kind:"",poll:null,ws:null,ctx:null,mic:null,node:null,play:0,srcs:[],lines:[],partial:"",state:"",timings:[],ended:false};
+const AIP={setup:false,proposed:{},onApply:null,el:null,id:null,kind:"",poll:null,ws:null,ctx:null,mic:null,node:null,play:0,srcs:[],lines:[],partial:"",state:"",timings:[],ended:false};
 function aipEnsure(){if(AIP.el)return AIP.el;document.body.insertAdjacentHTML("beforeend",`<div class="ov" id="aip-ov" aria-hidden="true"><div class="shade" data-aipclose></div><div class="modal" role="dialog" aria-modal="true" aria-labelledby="aipTitle" style="max-width:640px"><div class="dhead"><h2 id="aipTitle">AI call</h2><button class="ghost" data-aipclose>Close</button></div><div id="aipBody"></div></div></div>`);
- AIP.el=$q("#aip-ov");AIP.el.addEventListener("click",e=>{if(e.target.closest("[data-aipclose]"))aipClose();const h=e.target.closest("[data-aiphang]");if(h)aipHang();const tk=e.target.closest("[data-aiptake]");if(tk)aipTake()});
+ AIP.el=$q("#aip-ov");AIP.el.addEventListener("click",e=>{if(e.target.closest("[data-aipclose]"))aipClose();const h=e.target.closest("[data-aiphang]");if(h)aipHang();if(e.target.closest("[data-aipapply]"))aipApplySettings();const tk=e.target.closest("[data-aiptake]");if(tk)aipTake()});
  AIP.el.addEventListener("submit",e=>{if(e.target.id!=="aipSay")return;e.preventDefault();const i=e.target.querySelector("input"),v=i.value.trim();if(v&&AIP.ws&&AIP.ws.readyState===1){aipStopAudio();AIP.ws.send(JSON.stringify({type:"text",text:v}));i.value=""}});
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&AIP.el.classList.contains("open"))aipClose()});return AIP.el}
-function aipOpen(title){aipEnsure();Object.assign(AIP,{lines:[],partial:"",state:"",timings:[],ended:false,error:""});$q("#aipTitle").textContent=title;AIP.el.classList.add("open");AIP.el.setAttribute("aria-hidden","false");aipDraw()}
+function aipOpen(title){aipEnsure();Object.assign(AIP,{lines:[],partial:"",state:"",timings:[],ended:false,error:"",proposed:{}});$q("#aipTitle").textContent=title;AIP.el.classList.add("open");AIP.el.setAttribute("aria-hidden","false");aipDraw()}
+const SETUP_LABELS={ai_goal:"Goal",ai_opening_line:"Opening line",ai_script:"Instructions for the AI",ai_voice_id:"Voice",ai_transfer_to:"Hand calls to",ai_transfer_number:"Transfer number",ai_max_minutes:"Longest call (minutes)",ai_concurrent:"Concurrent AI calls",calling_hours:"Use calling hours",hours_start:"Calls from",hours_end:"Calls until",days:"Days",max_attempts:"Tries per lead",retry_minutes:"Minutes between tries",dispositions:"Call results"};
+const DAYN=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],THEN={done:"lead finished",retry:"call again later",callback:"call back",next_number:"try next number",dnc:"Do Not Call"};
+function setupVal(k,v,p){if(k==="ai_voice_id")return p.ai_voice_name||v;if(k==="ai_transfer_to")return {agents:"The next free agent on this campaign",number:"A phone number",none:"Don't transfer"}[v]||v;
+ if(k==="calling_hours")return v?"Yes":"No";if(k==="days")return v.length?v.map(d=>DAYN[d]).join(", "):"Every day";if(k==="ai_transfer_number"&&window.showPhone)return showPhone(v);
+ if(k==="dispositions")return v.map(d=>`${d.n} (${THEN[Object.keys(THEN).find(t=>d[t])]||"lead finished"})`).join(" · ");return String(v)}
+function setupHtml(){const p=AIP.proposed||{},ks=Object.keys(SETUP_LABELS).filter(k=>k in p);
+ return `<div class="box" style="margin-top:12px"><h4 style="margin:0 0 6px">Settings agreed so far</h4>${ks.length?`<div style="max-height:260px;overflow:auto">${ks.map(k=>`<div style="margin:6px 0"><small class="mute">${esc(SETUP_LABELS[k])}</small><div style="white-space:pre-wrap">${esc(setupVal(k,p[k],p))}</div></div>`).join("")}</div>`:`<p class="mute" style="margin:0">As you agree on things, they show here. Nothing changes until you click Apply.</p>`}
+ <div class="btns" style="margin-top:8px"><button class="pri sm" data-aipapply ${ks.length?"":"disabled"}>Apply to campaign</button></div></div>`}
+async function aipApplySettings(){try{await api("POST",`/api/ai/calls/${AIP.id}/apply`);toast("Campaign settings updated");if(AIP.onApply)AIP.onApply()}catch(e){toast(e.message)}}
 function aipDraw(){const b=$q("#aipBody");if(!b)return;const who={ai:"AI",caller:AIP.kind==="practice"?"You":"Caller",note:"Note"};
  const st={starting:"Calling…",live:"Talking",transferring:"Transferring",ended:"Ended",failed:"Failed",listening:"Listening…",speaking:"AI is talking",connecting:"Connecting…"}[AIP.state]||AIP.state||"";
  const t=AIP.timings,avg=t.length?Math.round(t.reduce((s,x)=>s+x.audio_ms,0)/t.length):0;
@@ -209,34 +218,35 @@ function aipDraw(){const b=$q("#aipBody");if(!b)return;const who={ai:"AI",caller
  ${AIP.partial?`<div style="align-self:flex-end;text-align:right;opacity:.6"><small class="mute">Hearing…</small><div>${esc(AIP.partial)}</div></div>`:""}</div>
  ${AIP.kind==="practice"&&!AIP.ended?`<form id="aipSay" class="btns" style="margin-top:10px"><input placeholder="Talk, or type here and press Enter" style="flex:1" aria-label="Type what you'd say"><button class="ghost sm">Send</button><button type="button" class="danger sm" data-aiphang>End</button></form>
   <p class="help mute" style="margin:6px 0 0">Use headphones so the AI doesn't hear itself. Talking over the AI interrupts it, like on a real call.</p>`:""}
- ${AIP.kind==="test"&&!AIP.ended?`<div class="btns" style="margin-top:10px"><button class="danger sm" data-aiphang>Hang up</button><button class="ghost sm" data-aiptake>Take over the call</button></div>`:""}
+ ${AIP.kind==="test"&&!AIP.ended?`<div class="btns" style="margin-top:10px"><button class="danger sm" data-aiphang>Hang up</button>${AIP.setup?"":`<button class="ghost sm" data-aiptake>Take over the call</button>`}</div>`:""}
+ ${AIP.setup?setupHtml():""}
  ${AIP.ended&&AIP.summary?`<p style="margin-top:10px"><b>Summary:</b> ${esc(AIP.summary)}</p>`:""}${AIP.ended&&AIP.outcome?`<p class="mute" style="margin:4px 0">Outcome: ${esc(AIP.outcome)}${AIP.cost!=null?` · about $${Number(AIP.cost).toFixed(3)}`:""}</p>`:""}`;
  const L=$q("#aipLines");if(L)L.scrollTop=L.scrollHeight;const inp=$q("#aipSay input");if(inp&&document.activeElement!==inp&&!AIP.typed){AIP.typed=1;inp.focus()}}
 function aipClose(){if(AIP.kind==="practice")aipEndPractice();clearInterval(AIP.poll);AIP.poll=null;if(AIP.el){AIP.el.classList.remove("open");AIP.el.setAttribute("aria-hidden","true")}if(S.tab==="ai")loadAICalls()}
 
 /* test call: the server talks to Twilio; we read the transcript from the API */
-async function aipTestCall(body){AIP.kind="test";aipOpen("Test AI call to "+body.to);AIP.state="starting";aipDraw();
+async function aipTestCall(body,opts){opts=opts||{};AIP.kind="test";AIP.setup=!!body.setup;AIP.onApply=opts.onApply||null;aipOpen(opts.title||"Test AI call to "+body.to);AIP.state="starting";aipDraw();
  try{const a=await api("POST","/api/ai/test-call",body);AIP.id=a.id;aipApply(a)}catch(e){AIP.error=e.message;AIP.ended=true;aipDraw();return}
  AIP.poll=setInterval(async()=>{try{aipApply(await api("GET","/api/ai/calls/"+AIP.id))}catch(e){}},1000)}
-function aipApply(a){AIP.lines=a.transcript||[];AIP.state=a.status;AIP.timings=(a.timings||[]).filter(x=>x.audio_ms!=null);AIP.summary=a.summary;AIP.outcome=a.outcomeName;AIP.cost=a.cost&&a.cost.total;AIP.error=a.error||"";
+function aipApply(a){AIP.lines=a.transcript||[];if(a.proposed)AIP.proposed=a.proposed;AIP.state=a.status;AIP.timings=(a.timings||[]).filter(x=>x.audio_ms!=null);AIP.summary=a.summary;AIP.outcome=a.outcomeName;AIP.cost=a.cost&&a.cost.total;AIP.error=a.error||"";
  if(a.endedAt||a.status==="ended"||a.status==="failed"){AIP.ended=true;if(a.summary||a.status==="failed"||(a.endedAt&&Date.now()-new Date(a.endedAt)>6000)){clearInterval(AIP.poll);AIP.poll=null}}aipDraw()}
 async function aipHang(){if(AIP.kind==="practice"){aipEndPractice();return}try{await api("POST",`/api/ai/calls/${AIP.id}/hangup`)}catch(e){toast(e.message)}}
 async function aipTake(){try{await api("POST",`/api/ai/calls/${AIP.id}/takeover`);toast("The call is coming to your browser phone")}catch(e){toast(e.message)}}
 
 /* practice: talk to the AI in the browser. Mic -> 16 kHz 16-bit PCM over a WebSocket; AI speech comes back as 24 kHz float32 PCM. */
 const AIP_WORKLET=`class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Int16Array(640);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){const v=Math.max(-1,Math.min(1,c[k]));this.b[this.n++]=v<0?v*32768:v*32767;if(this.n===640){this.port.postMessage(this.b.buffer.slice(0));this.n=0}}}return true}}registerProcessor("cap",Cap)`;
-async function aipPractice(opts){opts=opts||{};AIP.kind="practice";AIP.typed=0;aipOpen(opts.title||"Practice AI call");AIP.state="connecting";aipDraw();
+async function aipPractice(opts){opts=opts||{};AIP.kind="practice";AIP.typed=0;AIP.setup=!!opts.setup;AIP.onApply=opts.onApply||null;aipOpen(opts.title||"Practice AI call");AIP.state="connecting";aipDraw();
  let base=(S.ai&&S.ai.wsBase)||"";if(!base){try{base=(await api("GET","/api/ai/calls?kind=practice")).wsBase}catch(e){}}
  if(!base){AIP.error="The AI calling service address isn't set.";AIP.ended=true;aipDraw();return}
  try{AIP.ctx=new AudioContext({sampleRate:16000});const url=URL.createObjectURL(new Blob([AIP_WORKLET],{type:"text/javascript"}));await AIP.ctx.audioWorklet.addModule(url);URL.revokeObjectURL(url)}catch(e){AIP.error="This browser can't play live audio: "+e.message;AIP.ended=true;aipDraw();return}
  try{AIP.mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}})}catch(e){AIP.mic=null;AIP.error="No microphone (you can still type below).";}
- const q=new URLSearchParams();if(opts.campaign)q.set("campaign",opts.campaign);if(opts.voice){q.set("voice",opts.voice);q.set("voiceName",opts.voiceName||"")}
+ const q=new URLSearchParams();if(opts.campaign)q.set("campaign",opts.campaign);if(opts.setup)q.set("setup","1");if(opts.voice){q.set("voice",opts.voice);q.set("voiceName",opts.voiceName||"")}
  const ws=AIP.ws=new WebSocket(base.replace(/\/$/,"")+"/voice-ai/practice?"+q);ws.binaryType="arraybuffer";AIP.play=0;AIP.srcs=[];
  ws.onopen=()=>{if(AIP.mic){const src=AIP.ctx.createMediaStreamSource(AIP.mic);AIP.node=new AudioWorkletNode(AIP.ctx,"cap");AIP.node.port.onmessage=e=>{if(ws.readyState===1)ws.send(e.data)};src.connect(AIP.node)}};
  ws.onmessage=e=>{if(typeof e.data!=="string"){aipPlay(e.data);return}let m;try{m=JSON.parse(e.data)}catch(x){return}
   if(m.type==="ready")AIP.id=m.id;else if(m.type==="state"){AIP.state=m.state}else if(m.type==="partial"){AIP.partial=m.text}else if(m.type==="line"){AIP.lines.push(m);if(m.who==="caller")AIP.partial=""}
   else if(m.type==="timing"){AIP.timings.push(m)}else if(m.type==="clear"){aipStopAudio()}else if(m.type==="mark"){const at=Math.max(0,AIP.play-AIP.ctx.currentTime);setTimeout(()=>{if(ws.readyState===1)ws.send(JSON.stringify({type:"played",mark:m.mark}))},at*1000)}
-  else if(m.type==="transfer"){AIP.lines.push({who:"note",text:"Transferred to a person (practice: nobody is connected)."})}else if(m.type==="ended"){AIP.state="ended"}else if(m.type==="error"){AIP.error=m.message}aipDraw()};
+  else if(m.type==="transfer"){AIP.lines.push({who:"note",text:"Transferred to a person (practice: nobody is connected)."})}else if(m.type==="proposed"){AIP.proposed=m.proposed||{}}else if(m.type==="ended"){AIP.state="ended"}else if(m.type==="error"){AIP.error=m.message}aipDraw()};
  ws.onclose=e=>{if(e.code===1008&&!AIP.lines.length)AIP.error=AIP.error||"Couldn't start: sign in again, and open the CRM from its usual address.";AIP.ended=true;if(AIP.state!=="ended")AIP.state="ended";aipStopMic();setTimeout(aipDraw,50);setTimeout(()=>{if(AIP.id&&AIP.ended)api("GET","/api/ai/calls/"+AIP.id).then(a=>{AIP.summary=a.summary;AIP.outcome=a.outcomeName;AIP.cost=a.cost&&a.cost.total;aipDraw()}).catch(()=>{})},4000)};
  ws.onerror=()=>{AIP.error=AIP.error||"Couldn't reach the AI calling service."}}
 function aipPlay(buf){const n=Math.floor(buf.byteLength/4);if(!n||!AIP.ctx)return;const f=new Float32Array(buf,0,n),b=AIP.ctx.createBuffer(1,n,24000);b.copyToChannel(f,0);
@@ -244,7 +254,7 @@ function aipPlay(buf){const n=Math.floor(buf.byteLength/4);if(!n||!AIP.ctx)retur
 function aipStopAudio(){AIP.srcs.forEach(s=>{try{s.stop()}catch(e){}});AIP.srcs=[];AIP.play=0}
 function aipStopMic(){if(AIP.mic){AIP.mic.getTracks().forEach(t=>t.stop());AIP.mic=null}if(AIP.node){AIP.node.disconnect();AIP.node=null}}
 function aipEndPractice(){if(AIP.ws&&AIP.ws.readyState<2){try{AIP.ws.send(JSON.stringify({type:"hangup"}))}catch(e){}AIP.ws.close()}aipStopMic();aipStopAudio();if(AIP.ctx){const c=AIP.ctx;AIP.ctx=null;setTimeout(()=>c.close().catch(()=>{}),300)}}
-window.AIPractice={open:aipPractice};
+window.AIPractice={open:aipPractice,call:aipTestCall};
 
 /* recent AI calls on Admin > AI calling */
 async function loadAICalls(){try{S.aiCalls=(await api("GET","/api/ai/calls")).calls}catch(e){S.aiCalls=[]}const el=$q("#aiCalls");if(el)el.innerHTML=aiCallsHtml()}
@@ -252,7 +262,7 @@ function aiCallsHtml(){const c=S.aiCalls;if(!c)return `<p class="mute">Loading�
  return `<div class="scroll" style="max-height:360px;overflow:auto"><table class="adm"><thead><tr><th>When</th><th>Kind</th><th>Who</th><th>Outcome</th><th>Cost</th><th></th></tr></thead><tbody>${c.map(a=>`<tr><td>${ago(a.startedAt)}</td><td>${esc(a.kindLabel)}${a.campaign?`<br><small class="mute">${esc(a.campaign)}</small>`:""}</td>
  <td>${esc(a.contact||a.leadName||"")}${a.phone?`<br><small class="mute">${esc(a.phone)}</small>`:""}</td><td>${a.error&&a.status==="failed"?`<span class="warnc">${esc(a.error)}</span>`:esc(a.outcomeName||a.statusLabel)}${a.transferred?` · transferred`:""}${a.summary?`<br><small class="mute">${esc(a.summary)}</small>`:""}</td>
  <td>${a.cost&&a.cost.total!=null?"$"+Number(a.cost.total).toFixed(3):""}</td><td><button class="ghost sm" data-aicall="${a.id}">Transcript</button></td></tr>`).join("")}</tbody></table></div>`}
-async function aipShow(id){AIP.kind="view";aipOpen("AI call");try{const a=await api("GET","/api/ai/calls/"+id);AIP.kind=a.kind==="practice"?"practice-view":a.kind;$q("#aipTitle").textContent=`${a.kindLabel}${a.phone?" · "+a.phone:""}`;aipApply(a);
+async function aipShow(id){AIP.kind="view";aipOpen("AI call");try{const a=await api("GET","/api/ai/calls/"+id);AIP.setup=a.kind==="setup";AIP.id=id;AIP.onApply=null;AIP.kind=a.kind==="practice"?"practice-view":a.kind;$q("#aipTitle").textContent=`${a.kindLabel}${a.phone?" · "+a.phone:""}`;aipApply(a);
  if(!a.endedAt){AIP.id=id;AIP.kind="test";AIP.poll=setInterval(async()=>{try{aipApply(await api("GET","/api/ai/calls/"+id))}catch(e){}},1000)}}catch(e){AIP.error=e.message;aipDraw()}}
 
 /* ---------- audit ---------- */

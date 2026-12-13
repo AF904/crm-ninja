@@ -700,6 +700,11 @@ def campaign(request, cid):
         c.delete()
         return Response({"ok": True})
     d = request.data.dict() if hasattr(request.data, "dict") else dict(request.data)
+    return save_campaign(request, c, d)
+
+
+def save_campaign(request, c, d):
+    """Apply changes d to campaign c with every check the campaign form gets. Also used by the AI set-up call."""
     if (r := _check_ai(request, c, d)):
         return r
     for k, typ in CAMP_FIELDS.items():

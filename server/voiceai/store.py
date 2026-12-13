@@ -6,6 +6,7 @@ worker thread."""
 import datetime
 import logging
 import os
+import re
 import zoneinfo
 
 from asgiref.sync import sync_to_async
@@ -96,6 +97,8 @@ def setup(aicall_id, claim=True):
     s = AISettings.load()
     c = a.campaign
     company = MailSettings.get().company or ""
+    if a.kind == "setup":
+        return _setup_cfg(a, s, c, company)
     ctx = {**_lead_ctx(a.lead_id, a.phone), "company": company}
     disclosure = B.fill(s.disclosure_text, ctx).strip() if s.disclosure_on else ""
     if a.kind == "test" and not c:
@@ -117,6 +120,114 @@ def setup(aicall_id, claim=True):
             "voice_id": voice, "tts_model": settings.MISTRAL_TTS_MODEL, "opening": first, "outcomes": outcomes,
             "can_transfer": can_transfer, "max_secs": int(info["max_minutes"]) * 60,
             "system": B.system_prompt(info), "tools": B.tools(outcomes, can_transfer)}
+
+
+def _setup_cfg(a, s, c, company):
+    """A set-up call: the AI interviews the campaign owner and proposes settings."""
+    from aicalls import providers as AP
+    from phone.views import AI_FIELDS
+    cur = {k: getattr(c, k) for k in [*AI_FIELDS, "calling_hours", "hours_start", "hours_end", "days", "max_attempts", "retry_minutes"]} if c else {}
+    cur["dispositions"] = D.dispositions(c) if c else []
+    voices = AP.voices(s.mistral_api_key)[0] if s.mistral_api_key else []
+    first = (a.user.display_name.split() or [""])[0] if a.user else ""
+    opening = (f"Hi {first}! " if first else "Hi! ") + (f"I'm here to help you set up the AI agent for {c.name}. " if c else "") + \
+        "To start, what are these calls for, and who will the AI be calling?"
+    info = {"user": a.user.display_name if a.user else "", "company": company, "campaign": c.name if c else "", "current": cur,
+            "voices": [{"id": v["id"], "name": v.get("name"), "languages": v.get("languages"), "gender": v.get("gender")} for v in voices]}
+    return {"id": a.pk, "kind": "setup", "mistral_key": s.mistral_api_key, "anthropic_key": s.anthropic_api_key,
+            "voice_id": a.voice_id or (c.ai_voice_id if c else "") or s.default_voice_id or FALLBACK_VOICE, "tts_model": settings.MISTRAL_TTS_MODEL,
+            "opening": opening, "outcomes": [], "can_transfer": False, "max_secs": 25 * 60,
+            "system": B.setup_prompt(info), "tools": B.setup_tools(), "voice_ids": {v["id"]: v.get("name") or v["id"] for v in voices}}
+
+
+def _slug(n, taken):
+    k = (re.sub(r"[^a-z0-9]+", "_", n.lower()).strip("_") or "result")[:40]
+    base, i = k, 2
+    while k in taken:
+        k, i = f"{base}_{i}", i + 1
+    taken.add(k)
+    return k
+
+
+def propose(aicall_id, inp, voice_ids=None):
+    """Check settings the AI wrote down on a set-up call and add them to the proposal. Returns (ok, message for the AI)."""
+    a = AICall.objects.filter(pk=aicall_id).first()
+    if not a:
+        return False, "The set-up record is missing."
+    got, bad = {}, []
+
+    def num(k, lo, hi):
+        try:
+            v = int(inp[k])
+        except (TypeError, ValueError):
+            return bad.append(f"{k} must be a whole number")
+        if not lo <= v <= hi:
+            return bad.append(f"{k} must be between {lo} and {hi}")
+        got[k] = v
+
+    for k, cap in (("ai_goal", 300), ("ai_opening_line", 600), ("ai_script", 12000)):
+        if k in inp:
+            got[k] = str(inp[k] or "").strip()[:cap]
+    if "ai_voice_id" in inp:
+        v = str(inp["ai_voice_id"] or "").strip()
+        if voice_ids and v in voice_ids:
+            got["ai_voice_id"], got["ai_voice_name"] = v, voice_ids[v]
+        else:
+            bad.append(f"{v or 'that'} isn't a voice id from the list")
+    if "ai_transfer_to" in inp:
+        if inp["ai_transfer_to"] in ("agents", "number", "none"):
+            got["ai_transfer_to"] = inp["ai_transfer_to"]
+        else:
+            bad.append("ai_transfer_to must be agents, number or none")
+    if "ai_transfer_number" in inp:
+        n = S.norm(str(inp["ai_transfer_number"] or ""))
+        if n:
+            got["ai_transfer_number"] = n
+        else:
+            bad.append("the transfer number doesn't look like a phone number")
+    for k, lo, hi in (("ai_max_minutes", 1, 60), ("ai_concurrent", 1, 50), ("max_attempts", 1, 20), ("retry_minutes", 1, 60 * 24 * 14)):
+        if k in inp:
+            num(k, lo, hi)
+    if "calling_hours" in inp:
+        got["calling_hours"] = bool(inp["calling_hours"])
+    for k in ("hours_start", "hours_end"):
+        if k in inp:
+            m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(inp[k] or "").strip())
+            if m and int(m.group(1)) < 24 and int(m.group(2)) < 60:
+                got[k] = f"{int(m.group(1)):02d}:{m.group(2)}"
+            else:
+                bad.append(f"{k} must be a 24-hour time like 09:00")
+    if "days" in inp:
+        days = inp["days"] if isinstance(inp["days"], list) else []
+        if all(isinstance(d, int) and 0 <= d <= 6 for d in days):
+            got["days"] = sorted(set(days))
+        else:
+            bad.append("days must be numbers 0 (Monday) to 6 (Sunday)")
+    if "dispositions" in inp:
+        out, taken = [], set()
+        for d in inp["dispositions"] if isinstance(inp["dispositions"], list) else []:
+            n, then = str((d or {}).get("name") or "").strip()[:60], (d or {}).get("then")
+            if not n or then not in ("done", "retry", "callback", "next_number", "dnc"):
+                continue
+            x = {"k": _slug(n, taken), "n": n, then: True}
+            if then == "dnc":
+                x["done"] = True
+            out.append(x)
+        if out:
+            got["dispositions"] = out
+        else:
+            bad.append("dispositions need a name and what happens next")
+    if got:
+        a.proposed = {**(a.proposed or {}), **got}
+        a.save(update_fields=["proposed"])
+    if bad:
+        return False, "Saved what was valid. Not saved: " + "; ".join(bad) + ". Ask about these again."
+    return True, "Written down. They'll see it on screen."
+
+
+def proposed(aicall_id):
+    a = AICall.objects.filter(pk=aicall_id).only("proposed").first()
+    return (a.proposed or {}) if a else {}
 
 
 # ---------------- during the call ----------------
@@ -150,6 +261,8 @@ def transfer_target(a, check_only=False):
     """(ok, target, why_not). target: 'agent:<session id>', 'number:+1555…' or 'client:<user id>'."""
     if a.kind == "practice":
         return True, "practice", ""
+    if a.kind == "setup":
+        return False, "", "Set-up calls don't transfer."
     if a.kind == "test":
         return (True, f"client:{a.user_id}", "") if a.user_id else (False, "", "Nobody is set to take test transfers.")
     c = a.campaign
@@ -248,7 +361,7 @@ def finish(aicall_id, outcome="", summary="", callback_minutes=None, usage=None,
         a.error = str(error)[:1000]
     a.save()
     call = a.call
-    if a.kind == "practice" or not call:
+    if a.kind in ("practice", "setup") or not call:
         return
     if a.kind == "dialer" and c and outcome:
         try:
@@ -269,11 +382,13 @@ def finish(aicall_id, outcome="", summary="", callback_minutes=None, usage=None,
         Call.objects.filter(pk=call.pk).update(logged=True, disposition=call.disposition or a.outcome_name, notes=call.notes or a.summary)
 
 
-def new_practice(user, campaign_id=None, voice_id="", voice_name=""):
+def new_practice(user, campaign_id=None, voice_id="", voice_name="", setup=False):
     from phone.models import DialerCampaign
     c = DialerCampaign.objects.filter(pk=campaign_id).first() if campaign_id else None
-    return AICall.objects.create(kind="practice", user=user, campaign=c, voice_id=voice_id, voice_name=voice_name,
-                                 lead_name="Practice", status="starting").pk
+    if setup and not c:
+        return None
+    return AICall.objects.create(kind="setup" if setup else "practice", user=user, campaign=c, voice_id=voice_id, voice_name=voice_name,
+                                 lead_name="Set-up call" if setup else "Practice", status="starting").pk
 
 
 def user_from_session(session_key):

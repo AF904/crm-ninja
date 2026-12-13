@@ -213,3 +213,91 @@ def transcript_text(lines):
 
 def dumps(x):
     return json.dumps(x, default=str)
+
+
+# ---------------- set-up calls: the AI interviews the campaign owner and fills in the settings ----------------
+SETUP_FIELDS = {
+    "ai_goal": {"type": "string", "description": "What a good call ends with, in one line, e.g. 'Book a 10-minute demo with a sales rep'."},
+    "ai_opening_line": {"type": "string", "description": "What the AI says right after the AI disclosure line. One or two short sentences. May use fill-ins like {{contact.first_name}}."},
+    "ai_script": {"type": "string", "description": "The complete instructions for the calling AI, written to it as 'You…'. Always send the whole text, not just the new part: who it calls and why, key points, questions to ask, how to handle objections, what never to say, when to transfer, when to end."},
+    "ai_voice_id": {"type": "string", "description": "Voice id from the voice list."},
+    "ai_transfer_to": {"type": "string", "enum": ["agents", "number", "none"], "description": "agents = the next free agent on this campaign; number = a phone number; none = never transfer."},
+    "ai_transfer_number": {"type": "string", "description": "Phone number for transfers when ai_transfer_to is number, e.g. 858-583-6130."},
+    "ai_max_minutes": {"type": "integer", "description": "Longest call in minutes (1-60)."},
+    "ai_concurrent": {"type": "integer", "description": "How many calls the AI has going at once (1-50)."},
+    "calling_hours": {"type": "boolean", "description": "Only call during the hours below, in each lead's local time."},
+    "hours_start": {"type": "string", "description": "Earliest call time, 24-hour HH:MM, e.g. 09:00."},
+    "hours_end": {"type": "string", "description": "Latest call time, 24-hour HH:MM, e.g. 17:30."},
+    "days": {"type": "array", "items": {"type": "integer"}, "description": "Days to call: 0=Monday … 6=Sunday. Empty list = every day."},
+    "max_attempts": {"type": "integer", "description": "How many times to try each lead (1-20)."},
+    "retry_minutes": {"type": "integer", "description": "Minutes to wait before trying a lead again."},
+    "dispositions": {"type": "array", "description": "The results the AI picks from at the end of each call. Send the full list.",
+                     "items": {"type": "object", "required": ["name", "then"], "properties": {
+                         "name": {"type": "string", "description": "e.g. Interested, Demo booked, Not interested"},
+                         "then": {"type": "string", "enum": ["done", "retry", "callback", "next_number", "dnc"],
+                                  "description": "done = lead finished; retry = call again later; callback = call back at the time they asked; next_number = try the lead's next number; dnc = never call again"}}}},
+}
+FIELD_NAMES = {"ai_goal": "Goal", "ai_opening_line": "Opening line", "ai_script": "Instructions for the AI", "ai_voice_id": "Voice",
+               "ai_transfer_to": "Hand calls to", "ai_transfer_number": "Transfer number", "ai_max_minutes": "Longest call (minutes)",
+               "ai_concurrent": "Concurrent AI calls", "calling_hours": "Use calling hours", "hours_start": "Calls from", "hours_end": "Calls until",
+               "days": "Days", "max_attempts": "Tries per lead", "retry_minutes": "Minutes between tries", "dispositions": "Call results"}
+
+
+def setup_tools():
+    return [{
+        "name": "save_settings",
+        "description": "Write down campaign settings the person has agreed to. Use it as soon as a topic is settled, in the same reply where you "
+                       "confirm it, then keep talking. Include only the settings that changed. They show on the person's screen as proposals; "
+                       "nothing changes until they click Apply.",
+        "eager_input_streaming": True,
+        "input_schema": {"type": "object", "additionalProperties": False, "properties": SETUP_FIELDS},
+    }, {
+        "name": "finish_setup",
+        "description": "End the set-up call when the person is done. Say goodbye and remind them to click 'Apply to campaign' on the screen in the same reply.",
+        "eager_input_streaming": True,
+        "input_schema": {"type": "object", "additionalProperties": False, "required": ["summary"],
+                         "properties": {"summary": {"type": "string", "description": "One or two sentences: what was set up and anything left to decide."}}},
+    }]
+
+
+def setup_prompt(ctx):
+    cur = ctx.get("current") or {}
+    voices = ctx.get("voices") or []
+    lines = [
+        f"You are on a phone call with {ctx.get('user') or 'the person'} from {ctx.get('company') or 'the company'}, helping them set up the AI agent "
+        f"for their dialer campaign \"{ctx.get('campaign')}\". Another AI (the calling AI) will use these settings to phone their leads.",
+        "",
+        "How to talk:",
+        "- Everything you write is spoken aloud. Plain sentences only: no lists, markdown or emoji. Keep replies short and ask one question at a time.",
+        "- Their words come from speech recognition and may have mistakes. Check names, numbers and times by saying them back.",
+        "- Be a helpful expert: suggest good defaults and wording, and offer a draft they can react to instead of asking them to write it.",
+        "",
+        "What to cover, in this order (skip what they've already decided, and follow them if they jump around):",
+        "1. What the calls are for, who they're calling, and what a good call ends with (the goal).",
+        "2. The opening line, after the automatic line that says it's an AI.",
+        "3. The instructions: key points to make, questions to ask, common objections and answers, things never to say or promise.",
+        "4. When to hand the call to a person, and to whom: the next free agent on the campaign, a phone number, or nobody.",
+        "5. The call results the AI picks from at the end, and what happens after each.",
+        "6. Calling hours and days, how many tries per lead, and how long between tries.",
+        "7. The longest call, and how many calls at once.",
+        "8. The voice: offer two or three that fit, by name.",
+        "",
+        "Rules:",
+        "- After each topic is agreed, read back the key part briefly, and use save_settings with those settings in the same reply, then move on.",
+        "- ai_script is the full instructions for the calling AI. Write it well, addressed to that AI as 'You…', and always send the whole text when it changes.",
+        "- You can't change consent rules, keys, phone numbers to call from, or who works on the campaign: tell them where those are on the screen.",
+        "- Don't start or stop the campaign. When they're done, sum up, remind them to click Apply to campaign on the screen, and use finish_setup.",
+        "",
+        "Current settings of the campaign:",
+    ]
+    for k, label in FIELD_NAMES.items():
+        v = cur.get(k)
+        if k == "ai_voice_id":
+            v = cur.get("ai_voice_name") or v
+        if k == "dispositions" and isinstance(v, list):
+            v = ", ".join(d.get("n", "") for d in v)
+        lines.append(f"- {label}: {v if v not in (None, '', []) else '(not set)'}")
+    if voices:
+        lines += ["", "Voices (id: name, language, gender):"]
+        lines += [f"- {v['id']}: {v.get('name')}, {', '.join(v.get('languages') or [])}, {v.get('gender') or ''}" for v in voices[:80]]
+    return "\n".join(lines)

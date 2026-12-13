@@ -73,7 +73,8 @@ class AICall(models.Model):
     """One conversation with the AI agent: a test call, a dialer call, or a practice session in the
     browser. The voiceai service writes the transcript here as the call goes, so the CRM screens can
     show it live by polling."""
-    KINDS = [("test", "Test call"), ("dialer", "Dialer call"), ("practice", "Practice in the browser")]
+    KINDS = [("test", "Test call"), ("dialer", "Dialer call"), ("practice", "Practice in the browser"),
+             ("setup", "Set-up call (the AI interviews you to fill in a campaign)")]
     STATUSES = [("starting", "Starting"), ("live", "Talking"), ("transferring", "Transferring"), ("ended", "Ended"), ("failed", "Failed")]
     kind = models.CharField(max_length=10, choices=KINDS)
     status = models.CharField(max_length=12, choices=STATUSES, default="starting", db_index=True)
@@ -81,6 +82,7 @@ class AICall(models.Model):
     campaign = models.ForeignKey("phone.DialerCampaign", null=True, blank=True, on_delete=models.SET_NULL, related_name="ai_calls")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
                              help_text="Who started it (test and practice calls).")
+    proposed = models.JSONField(default=dict, blank=True, help_text="Set-up calls: campaign settings agreed so far, applied with Apply.")
     lead_id = models.CharField(max_length=80, blank=True, db_index=True)
     lead_name = models.CharField(max_length=200, blank=True)
     contact_name = models.CharField(max_length=150, blank=True)
