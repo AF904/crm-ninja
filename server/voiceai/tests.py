@@ -416,8 +416,9 @@ class FakeSpeaker:
 
 
 class FakeTranscriber:
-    def __init__(self, key, on_event, encoding, rate, model=None):
+    def __init__(self, key, on_event, encoding, rate, model=None, silence_ms=None):
         self.on_event, self.seconds = on_event, 0.0
+        self.silence_ms = silence_ms
 
     async def start(self):
         pass
@@ -723,3 +724,57 @@ class TidyTests(TestCase):
                          "Hi, this is an AI assistant calling.")
         self.assertEqual(B.tidy(B.fill("Hi {{contact.first_name}}, quick question.", {})), "Hi, quick question.")
         self.assertEqual(B.tidy(B.fill("Calling for {{company}} today.", {"company": "BillerBolt"})), "Calling for BillerBolt today.")
+
+
+class AgentTrainingTests(TestCase):
+    def setUp(self):
+        make_world(self)
+        self.c = APIClient()
+
+    def test_admin_saves_training_and_reps_cannot(self):
+        body = {"instructions": "Be warm.", "knowledge": [{"title": "Pricing", "text": "The card is free."}, {"title": "", "text": ""}],
+                "responseSpeed": "patient", "interruptions": "hard", "replyLength": "detailed"}
+        self.c.force_authenticate(self.rep)
+        self.assertEqual(self.c.post("/api/ai/settings", body, format="json").status_code, 403)
+        self.c.force_authenticate(self.owner)
+        r = self.c.post("/api/ai/settings", body, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["knowledge"], [{"title": "Pricing", "text": "The card is free."}])  # blank entries dropped
+        self.assertEqual((r.json()["responseSpeed"], r.json()["interruptions"], r.json()["replyLength"]), ("patient", "hard", "detailed"))
+        self.assertEqual(self.c.post("/api/ai/settings", {"responseSpeed": "warp"}, format="json").status_code, 400)
+        self.assertEqual(self.c.post("/api/ai/settings", {"knowledge": [{"title": "Big", "text": "x" * 60001}]}, format="json").status_code, 400)
+
+    def test_every_call_gets_the_training(self):
+        s = AISettings.load()
+        s.instructions, s.knowledge = "Never promise a price.", [{"title": "Hours", "text": "Open 9 to 5 Eastern."}]
+        s.response_speed, s.interruptions, s.reply_length = "fast", "easy", "detailed"
+        s.save()
+        a = store.new_practice(self.owner, self.camp.id, "", "")
+        cfg = store.setup(a, claim=False)
+        self.assertIn("Never promise a price.", cfg["system"])
+        self.assertIn("Open 9 to 5 Eastern.", cfg["system"])
+        self.assertIn("answer it fully", cfg["system"])
+        self.assertEqual((cfg["silence_ms"], cfg["interruptions"]), (350, "easy"))
+        # campaign instructions come after the general ones, so they win
+        self.camp.ai_script = "Campaign rule."
+        self.camp.save()
+        cfg = store.setup(a, claim=False)
+        self.assertLess(cfg["system"].index("Never promise a price."), cfg["system"].index("Campaign rule."))
+
+
+class InterruptionLevelTests(EngineTests):
+    def floor(self, level, heard):
+        cfg = {"id": 1, "kind": "practice", "mistral_key": "m", "anthropic_key": "a", "voice_id": "v", "tts_model": "t", "opening": "Hi.",
+               "outcomes": [], "can_transfer": False, "max_secs": 300, "system": "sys", "tools": [], "interruptions": level, "silence_ms": 800}
+        with mock.patch.object(E, "Transcriber", FakeTranscriber), mock.patch.object(E.B, "Brain", mock.MagicMock()):
+            conv = E.Conversation(cfg, FakeTransport(), "pcm_s16le", 16000)
+        self.assertEqual(conv.stt.silence_ms, 800)
+        return conv.wants_floor(heard)
+
+    def test_levels(self):
+        self.assertTrue(self.floor("easy", "okay"))
+        self.assertFalse(self.floor("normal", "okay"))
+        self.assertTrue(self.floor("normal", "how much"))
+        self.assertFalse(self.floor("hard", "how much"))
+        self.assertTrue(self.floor("hard", "wait"))
+        self.assertTrue(self.floor("hard", "how much does it cost"))

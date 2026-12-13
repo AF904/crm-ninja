@@ -30,6 +30,12 @@ class AISettings(models.Model):
     default_voice_name = models.CharField(max_length=120, blank=True)
     disclosure_on = models.BooleanField(default=True, help_text="Suggested: the AI says it's an AI in its first line.")
     disclosure_text = models.CharField(max_length=300, blank=True, default=DEFAULT_DISCLOSURE)
+    # Agent training: applies to every AI call. Campaign instructions add to it.
+    instructions = models.TextField(blank=True, help_text="How every AI agent should behave, on top of each campaign's instructions.")
+    knowledge = models.JSONField(default=list, blank=True, help_text='Knowledge base: [{"title": ..., "text": ...}]')
+    response_speed = models.CharField(max_length=10, default="normal", choices=[("fast", "Fast"), ("normal", "Normal"), ("patient", "Patient")])
+    interruptions = models.CharField(max_length=10, default="normal", choices=[("easy", "Easy"), ("normal", "Normal"), ("hard", "Hard")])
+    reply_length = models.CharField(max_length=10, default="short", choices=[("short", "Short"), ("normal", "Normal"), ("detailed", "Detailed")])
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

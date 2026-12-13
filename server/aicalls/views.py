@@ -43,6 +43,11 @@ def settings_json(s):
     out["defaultVoice"] = {"id": s.default_voice_id, "name": s.default_voice_name}
     out["disclosureOn"] = s.disclosure_on
     out["disclosureText"] = s.disclosure_text
+    out["instructions"] = s.instructions
+    out["knowledge"] = s.knowledge or []
+    out["responseSpeed"] = s.response_speed
+    out["interruptions"] = s.interruptions
+    out["replyLength"] = s.reply_length
     out["wsBase"] = ws_public()
     from mail.models import MailSettings
     out["company"] = MailSettings.get().company or ""
@@ -85,6 +90,32 @@ def ai_settings(request):
             return err("Keep the disclosure line under 300 characters.")
         s.disclosure_text = t
         changed = True
+    if "instructions" in d:
+        t = str(d["instructions"] or "").strip()
+        if len(t) > 20000:
+            return err("Keep the general instructions under 20,000 characters.")
+        s.instructions, changed = t, True
+    if "knowledge" in d:
+        kb = d["knowledge"]
+        if not isinstance(kb, list) or len(kb) > 100:
+            return err("The knowledge base should be a list of up to 100 entries.")
+        clean = []
+        for k in kb:
+            if not isinstance(k, dict):
+                return err("Each knowledge base entry needs a title and text.")
+            title, text = str(k.get("title") or "").strip()[:150], str(k.get("text") or "").strip()
+            if title or text:
+                clean.append({"title": title, "text": text})
+        if sum(len(k["text"]) for k in clean) > 60000:
+            return err("The knowledge base is too long: keep it under 60,000 characters in all. Long pages slow the AI down.")
+        s.knowledge, changed = clean, True
+    for key, field in (("responseSpeed", "response_speed"), ("interruptions", "interruptions"), ("replyLength", "reply_length")):
+        if key in d:
+            v = str(d[key] or "")
+            if v not in dict(AISettings._meta.get_field(field).choices):
+                return err(f"Unknown {key} setting.")
+            setattr(s, field, v)
+            changed = True
     if changed:
         s.save()
         audit(request, "update", "ai:settings", "main", before, settings_json(s))

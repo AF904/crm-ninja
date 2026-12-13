@@ -86,7 +86,8 @@ class Conversation:
         self.id = cfg["id"]
         self.tx = transport
         self.brain = B.Brain(cfg["anthropic_key"], cfg["system"], cfg["tools"])
-        self.stt = Transcriber(cfg["mistral_key"], self.on_stt, stt_encoding, stt_rate)
+        self.stt = Transcriber(cfg["mistral_key"], self.on_stt, stt_encoding, stt_rate, silence_ms=cfg.get("silence_ms"))
+        self.interrupt = cfg.get("interruptions") or "normal"
         self.t0 = time.monotonic()
         self.last_activity = self.t0
         self.heard = ""
@@ -230,8 +231,14 @@ class Conversation:
 
     def wants_floor(self, heard):
         words = _norm(heard)
-        if not words or is_echo(words, self._ai_words()) or is_backchannel(words):
+        if not words or is_echo(words, self._ai_words()):
             return False
+        if self.interrupt == "easy":  # any real word stops it, even "okay"
+            return True
+        if is_backchannel(words):
+            return False
+        if self.interrupt == "hard":  # only a clear attempt to take over
+            return len(words) >= 4 or words[0] in STOP_WORDS
         return len(words) >= 2 or words[0] in STOP_WORDS
 
     async def _turn_ended(self, t_end):

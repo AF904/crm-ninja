@@ -57,8 +57,9 @@ def _msg(m):
 class Transcriber:
     """One per call. send() the caller's audio; on_event(type, message) gets every server event."""
 
-    def __init__(self, key, on_event, encoding="pcm_mulaw", rate=8000, model=None):
+    def __init__(self, key, on_event, encoding="pcm_mulaw", rate=8000, model=None, silence_ms=None):
         self.key, self.on_event = key, on_event
+        self.silence_ms = silence_ms or TURN_SILENCE_MS
         self.encoding, self.rate = encoding, rate
         self.model = model or STT_MODEL
         self.ws = None
@@ -74,7 +75,7 @@ class Transcriber:
             raise MistralError(f"Couldn't reach Mistral speech-to-text: {e}")
         await _handshake(self.ws, "speech-to-text")
         session = {"audio_format": {"encoding": self.encoding, "sample_rate": self.rate},
-                   "turn_detection": {"min_silence_ms": TURN_SILENCE_MS}}
+                   "turn_detection": {"min_silence_ms": self.silence_ms}}
         if LANGUAGE:
             session["language"] = LANGUAGE
         await self.ws.send(json.dumps({"type": "session.update", "session": session}))

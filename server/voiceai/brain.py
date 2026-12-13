@@ -83,7 +83,7 @@ def system_prompt(ctx):
         "How to talk on the phone:",
         "- Everything you write is read aloud by a text-to-speech voice. Write only what should be spoken: plain sentences, "
         "no lists, headings, markdown, emoji, or stage directions.",
-        "- Keep each reply short: usually one or two sentences, then let them talk. Ask one question at a time.",
+        LENGTH.get(ctx.get("reply_length"), LENGTH["short"]),
         "- Say numbers, prices, dates and times the way a person says them out loud.",
         "- Never say or suggest you are a human. If they ask whether you're a real person, a robot or an AI, tell the truth: you're an AI assistant calling for the company.",
         "- What the caller says comes from speech recognition and can contain mistakes. If something is unclear, ask them to repeat it.",
@@ -108,9 +108,32 @@ def system_prompt(ctx):
     if ctx.get("opening"):
         lines.append(f"- You already opened the call by saying: \"{ctx['opening']}\" Don't repeat it; carry on from their answer.")
     lines.append(f"- Keep the call under {ctx.get('max_minutes', 5)} minutes.")
+    lines += training(ctx)
     if ctx.get("script"):
-        lines += ["", "Instructions for this campaign (from the team running it):", "<instructions>", ctx["script"].strip(), "</instructions>"]
+        lines += ["", "Instructions for this campaign (from the team running it; these win over the general ones):", "<instructions>", ctx["script"].strip(), "</instructions>"]
     return "\n".join(lines)
+
+
+LENGTH = {
+    "short": "- Keep each reply short: usually one or two sentences, then let them talk. Ask one question at a time.",
+    "normal": "- Keep replies conversational: two or three sentences, then let them talk. Ask one question at a time.",
+    "detailed": "- When they ask a question, answer it fully (up to four or five sentences), then check it made sense. Otherwise keep it brief. Ask one question at a time.",
+}
+
+
+def training(ctx):
+    """The team's general instructions and knowledge base (Admin > AI calling > Agent training)."""
+    out = []
+    if (ctx.get("instructions") or "").strip():
+        out += ["", "General instructions for every call (from the team):", "<general_instructions>", ctx["instructions"].strip(), "</general_instructions>"]
+    kb = [k for k in ctx.get("knowledge") or [] if (k.get("text") or "").strip()]
+    if kb:
+        out += ["", "Knowledge base. Use it to answer questions. If the answer isn't here or in the instructions, say you'll have someone "
+                "follow up rather than guess. Don't read it out word for word; say it naturally.", "<knowledge_base>"]
+        for k in kb:
+            out += [f"## {(k.get('title') or 'Note').strip()}", k["text"].strip(), ""]
+        out.append("</knowledge_base>")
+    return out
 
 
 class Brain:

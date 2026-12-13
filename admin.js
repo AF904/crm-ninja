@@ -155,6 +155,7 @@ function rAI(P){
   <div class="btns"><button type="button" class="ghost sm" data-aitest="${k}" ${p.hasKey?"":"disabled"}>Test</button>${p.hasKey?`<button type="button" class="danger sm" data-aiclear="${k}">Remove key</button>`:""}</div></div>`}).join("")}
   <div><button class="pri">Save keys</button> <span class="mute" style="font-size:13px">Leave a box empty to keep the saved key.</span></div></form></section>
  ${aiTryHtml(a)}
+ ${aiTrainHtml(a)}
  <div class="set" style="margin-top:16px"><section class="box"><div class="btns" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Voice library</h3><button class="ghost sm" data-aivref>Refresh</button></div>
   <p class="mute">Mistral voices for AI calls. Default: <b>${dv.id?esc(dv.name||dv.id):"none yet"}</b>. Campaigns can pick their own.</p>
   <div id="aiVoices">${voicesHtml()}</div></section>
@@ -167,6 +168,30 @@ function rAI(P){
  <section class="box" style="margin-top:16px"><div class="btns" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Recent AI calls</h3><button class="ghost sm" data-aicallsref>Refresh</button></div><div id="aiCalls">${aiCallsHtml()}</div></section>`;
  if(!S.aiCalls)loadAICalls();
 }
+/* Agent training: general instructions, knowledge base and how the AI talks. Applies to every AI call. */
+const AI_SPEED={fast:["Fast","Answers about a third of a second after the person stops. Snappy, but may jump in when someone pauses mid-thought."],
+ normal:["Normal","Waits about half a second. A good balance for most calls."],
+ patient:["Patient","Waits almost a second. Fewer interruptions of slow talkers and older callers, but feels slower."]};
+const AI_INTERRUPT={easy:["Easy","Stops for any word, even \"okay\" or \"yeah\"."],
+ normal:["Normal","Stops for real words. Ignores \"mm-hmm\", noise and its own echo."],
+ hard:["Hard","Keeps talking unless the person clearly takes over (a few words, or \"wait\" / \"stop\"). Good for noisy lines."]};
+const AI_LENGTH={short:["Short","One or two sentences, then lets them talk."],normal:["Normal","Two or three sentences."],detailed:["Detailed","Fuller answers to questions, up to four or five sentences."]};
+function kbRow(k){k=k||{};return `<div class="pcard kb-row" style="margin:0"><div class="btns" style="align-items:center"><input class="kb-title" placeholder="Title, e.g. Pricing" maxlength="150" value="${esc(k.title||"")}" style="flex:1" aria-label="Entry title"><button type="button" class="ghost sm" data-kbdel>Remove</button></div>
+ <textarea class="kb-text" placeholder="What the AI should know, in plain words." style="min-height:90px;font-family:inherit;margin-top:6px" aria-label="Entry text">${esc(k.text||"")}</textarea></div>`}
+function aiChoice(name,opts,cur){return `<div class="set" style="gap:6px">${Object.entries(opts).map(([v,[n,d]])=>`<label class="cb" style="align-items:flex-start"><input type="radio" name="${name}" value="${v}" ${cur===v?"checked":""}> <span><b>${n}</b> <span class="mute" style="font-size:13px">${esc(d)}</span></span></label>`).join("")}</div>`}
+function aiTrainHtml(a){const kb=a.knowledge||[];
+ return `<section class="box" style="margin-top:16px"><h3>Agent training</h3><p class="mute">Applies to every AI call: campaigns, test calls and practice. Each campaign's own instructions add to this (and win where they disagree).</p>
+ <form class="adm-form" id="aiTrain" autocomplete="off"><div class="set" style="gap:16px">
+  <label>General instructions<textarea name="instructions" maxlength="20000" style="min-height:140px;font-family:inherit" placeholder="Who we are, how to talk, what never to say. E.g. Be warm and plain-spoken. Never promise a price; say a specialist will confirm. If they're busy, offer to call back.">${esc(a.instructions||"")}</textarea></label>
+  <div><h4 style="margin:0 0 4px">Knowledge base</h4><p class="help mute" style="margin:0 0 8px">Facts the AI can answer from: company info, products, pricing, FAQs, objections and how to answer them. If something isn't here, the AI says someone will follow up instead of guessing.</p>
+   <div id="kbRows" class="set" style="gap:10px">${(kb.length?kb:[{}]).map(kbRow).join("")}</div>
+   <div class="btns" style="margin-top:8px"><button type="button" class="ghost sm" data-kbadd>+ Add entry</button><button type="button" class="ghost sm" data-kbpick>Add from a text file</button><input type="file" accept=".txt,.md,.csv,text/plain" data-kbfile hidden></div></div>
+  <div class="grid2" style="gap:16px"><div><h4 style="margin:0 0 6px">Response speed</h4>${aiChoice("responseSpeed",AI_SPEED,a.responseSpeed||"normal")}</div>
+   <div><h4 style="margin:0 0 6px">Interruptions</h4><p class="help mute" style="margin:0 0 6px">When someone talks over the AI.</p>${aiChoice("interruptions",AI_INTERRUPT,a.interruptions||"normal")}</div>
+   <div><h4 style="margin:0 0 6px">Reply length</h4>${aiChoice("replyLength",AI_LENGTH,a.replyLength||"short")}</div>
+   <div><h4 style="margin:0 0 6px">Talking speed</h4><p class="help mute" style="margin:0">Mistral's voices don't have a speed setting yet, so how fast the voice talks depends on the voice you pick. Try a few with Play sample in the Voice library.</p></div></div>
+  <div><button class="pri">Save training</button> <span class="mute" style="font-size:13px">Takes effect on the next call. Try it with Start practice.</span></div>
+ </div></form></section>`}
 function aiTryHtml(a){const ready=a.mistral&&a.mistral.hasKey&&a.anthropic&&a.anthropic.hasKey;
  return `<section class="box" style="margin-top:16px"><h3>Try it</h3>${ready?"":`<p class="warnc" style="font-size:14px">Add both keys above first.</p>`}
  <form class="adm-form" id="aiTry" autocomplete="off"><div class="set" style="gap:12px">
@@ -383,6 +408,9 @@ function bind(r){
   if(t.closest("[data-dncload]")){loadDnc();return}
   const at=t.closest("[data-aitest]");if(at){at.disabled=true;const old=at.textContent;at.textContent="Testing…";
    try{const x=await api("POST","/api/ai/settings/test/"+at.dataset.aitest);toast(x.message||"Connected")}catch(err){toast(err.message)}at.disabled=false;at.textContent=old;reloadAI();return}
+  if(t.closest("[data-kbpick]")){$q("[data-kbfile]").click();return}
+  if(t.closest("[data-kbadd]")){const R=$q("#kbRows");R.insertAdjacentHTML("beforeend",kbRow());R.lastElementChild.querySelector("input").focus();return}
+  if(t.closest("[data-kbdel]")){const r=t.closest(".kb-row");if((r.querySelector(".kb-text").value.trim())&&!confirm("Remove this entry? It's gone once you save."))return;r.remove();if(!$q("#kbRows .kb-row"))$q("#kbRows").insertAdjacentHTML("beforeend",kbRow());return}
   if(t.closest("[data-aivref]")){S.voices=null;$q("#aiVoices").innerHTML=voicesHtml();loadVoices(true);return}
   const ap=t.closest("[data-aiplay]");if(ap){playVoice(ap.dataset.aiplay,ap);return}
   if(t.closest("[data-aipractice]")){const dv=S.ai&&S.ai.defaultVoice||{};aipPractice({voice:dv.id,voiceName:dv.name});return}
@@ -394,6 +422,9 @@ function bind(r){
   const dd=t.closest("[data-dncdel]");if(dd){if(!confirm("Take this number off the Do Not Call list?"))return;try{await api("DELETE","/api/phone/dnc",{ids:[+dd.dataset.dncdel]});toast("Removed")}catch(err){toast(err.message)}loadDnc();return}
  });
  r.addEventListener("change",e=>{const t=e.target;
+  if(t.matches("[data-kbfile]")){const file=t.files&&t.files[0];t.value="";if(!file)return;if(file.size>200000){toast("That file is too big. Paste the important parts instead.");return}
+   file.text().then(txt=>{const R=$q("#kbRows"),blank=[...R.querySelectorAll(".kb-row")].find(x=>!x.querySelector(".kb-text").value.trim()&&!x.querySelector(".kb-title").value.trim());
+    if(blank)blank.remove();R.insertAdjacentHTML("beforeend",kbRow({title:file.name.replace(/\.[^.]+$/,""),text:txt.trim()}));toast("Added. Check it, then Save training.")});return}
   if(t.id==="tblQ"){S.tq=t.value.trim();loadTable();return}
   if(t.dataset.tfil){S.tf[t.dataset.tfil]=t.value;loadTable();return}
   if(t.dataset.dncfile!==undefined&&t.files[0]){t.files[0].text().then(x=>{$q("#dncImp textarea").value=x})}
@@ -410,6 +441,10 @@ function bind(r){
    try{S.ai=await api("POST","/api/ai/settings",body);toast("AI keys saved");f.reset();if(body.mistralKey){S.voices=null}}catch(err){toast(err.message)}rerender();return}
   if(f.id==="aiTry"){e.preventDefault();const to=String(new FormData(f).get("to")||"").trim();if(!to){toast("Enter the phone number to call");return}localStorage.setItem("crm.aiSetupPhone",to);
    if(!confirm(`The AI will call ${to} now. Calls cost money at Twilio, Mistral and Anthropic. Go ahead?`))return;const dv=S.ai.defaultVoice||{};aipTestCall({to,voiceId:dv.id||"",voiceName:dv.name||""});return}
+  if(f.id==="aiTrain"){e.preventDefault();const fd=new FormData(f);
+   const knowledge=[...f.querySelectorAll(".kb-row")].map(r=>({title:r.querySelector(".kb-title").value.trim(),text:r.querySelector(".kb-text").value.trim()})).filter(k=>k.title||k.text);
+   if(knowledge.some(k=>!k.text)){toast("An entry has a title but no text");return}
+   try{S.ai=await api("POST","/api/ai/settings",{instructions:String(fd.get("instructions")||""),knowledge,responseSpeed:fd.get("responseSpeed"),interruptions:fd.get("interruptions"),replyLength:fd.get("replyLength")});toast("Training saved")}catch(err){toast(err.message);return}rerender();return}
   if(f.id==="aiDisc"){e.preventDefault();const fd=new FormData(f);try{S.ai=await api("POST","/api/ai/settings",{disclosureOn:!!fd.get("disclosureOn"),disclosureText:String(fd.get("disclosureText")||"").trim()});toast("Disclosure saved")}catch(err){toast(err.message)}rerender();return}
   if(f.id==="dncAdd"){e.preventDefault();const fd=Object.fromEntries(new FormData(f));try{await api("POST","/api/phone/dnc",fd);toast("Added to Do Not Call");f.reset()}catch(err){toast(err.message)}reloadPh();if(S.dnc)loadDnc();return}
   if(f.id==="dncImp"){e.preventDefault();try{const x=await api("POST","/api/phone/dnc",{csv:f.querySelector("textarea").value});toast(`Added ${x.added} number${x.added===1?"":"s"}`);f.reset()}catch(err){toast(err.message)}reloadPh();return}
