@@ -72,7 +72,10 @@ def stats(c, since=None):
     since = since or timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
     calls = Call.objects.filter(campaign=c, kind="dialer", started_at__gte=since)
     dialed = calls.count()
-    connected = calls.filter(agent__isnull=False, answered_at__isnull=False).exclude(status="abandoned").count()
+    if c.mode == "ai":  # the AI takes every live answer
+        connected = calls.filter(answered_at__isnull=False).exclude(status__in=["abandoned", "machine", "no-answer", "busy", "failed"]).count()
+    else:
+        connected = calls.filter(agent__isnull=False, answered_at__isnull=False).exclude(status="abandoned").count()
     abandoned = calls.filter(status="abandoned").count()
     machines = calls.filter(status="machine").count()
     no_answer = calls.filter(status__in=["no-answer", "busy"]).count()
@@ -149,6 +152,14 @@ def due_leads(c, n, session=None):
                     break
             dl.save()
             if dl.status == "dnc":
+                continue
+        if c.mode == "ai" and c.ai_consent_only and not S.ai_consent(dl.lead_id, dl.phone):
+            while not S.ai_consent(dl.lead_id, dl.phone):
+                if not advance_phone(dl, save=False):
+                    dl.status, dl.last_result = "skipped", "No AI call consent"
+                    break
+            dl.save()
+            if dl.status == "skipped":
                 continue
         if c.calling_hours and not S.in_hours(dl.phone, c.hours_start, c.hours_end, c.days or None):
             dl.next_at = S.next_open(dl.phone, c.hours_start, c.hours_end, c.days or None)
@@ -230,6 +241,12 @@ def answered(call, answered_by="", waited=0):
             if call.agent_id:
                 release_reserved(call)
             return {"action": "hangup"}
+    if c.mode == "ai":  # the AI agent takes the call (a machine too, when the campaign says connect anyway)
+        call.status = "in-progress"
+        call.save(update_fields=["status"])
+        if call.dialer_lead_id:
+            DialerLead.objects.filter(pk=call.dialer_lead_id).update(status="connected")
+        return {"action": "ai"}
     with transaction.atomic():
         if call.agent_id:  # power / preview: this agent is waiting for this call
             s = AgentSession.objects.select_for_update().filter(pk=call.agent_id).first()
@@ -290,6 +307,13 @@ def ended(call, status, duration=None):
             s.state, s.current_call, s.current_lead, s.since, s.idle_since = "ready", None, None, now(), now()
             s.save(update_fields=["state", "current_call", "current_lead", "since", "idle_since"])
     dl = call.dialer_lead
+    if dl and not talked and call.campaign and call.campaign.mode == "ai" and final == "completed" and call.answered_at:
+        # The AI talked to someone. Its disposition (if it picked one) arrives from the voiceai service.
+        dl.refresh_from_db()
+        if dl.status in ("dialing", "connected"):
+            dl.status, dl.last_result, dl.held_by = "done", "AI call", None
+            dl.save(update_fields=["status", "last_result", "held_by"])
+        return
     if dl and not talked:
         dl.refresh_from_db()
         if dl.status in ("dialing", "connected", "preview"):
@@ -340,27 +364,7 @@ def dispose(s, key, notes="", callback_at=None, pause_after=False, user=None):
     if dl:
         dl.refresh_from_db()
         dl.last_disposition, dl.held_by = d["n"], None
-        if d.get("dnc"):
-            S.add_dnc(dl.phone, f"Dialer: {d['n']}", "disposition", user or s.user)
-            dl.status = "dnc"
-            dl.save()
-        elif d.get("callback"):
-            dl.status = "callback"
-            dl.next_at = callback_at or (now() + datetime.timedelta(hours=1))
-            dl.callback_user = s.user
-            dl.save()
-            _task(dl, s.user, dl.next_at)
-        elif d.get("next_number"):
-            if advance_phone(dl, save=False):
-                dl.status, dl.next_at = "pending", now()
-            else:
-                dl.status = "failed"
-            dl.save()
-        elif d.get("retry"):
-            retry(dl, "disposition")
-        else:
-            dl.status = "done"
-            dl.save()
+        _apply_to_lead(dl, d, user or s.user, callback_at, callback_user=s.user)
     ready = not (pause_after or s.pause_after)
     s.state = "ready" if ready else "paused"
     s.pause_reason = "" if ready else (s.pause_reason or "Break")
@@ -369,6 +373,49 @@ def dispose(s, key, notes="", callback_at=None, pause_after=False, user=None):
     s.since = s.idle_since = now()
     s.wrap_until = None
     s.save()
+    return d
+
+
+def _apply_to_lead(dl, d, user, callback_at, callback_user=None):
+    """What a disposition does to the queue entry: Do Not Call, call back, next number, retry, or done."""
+    if d.get("dnc"):
+        S.add_dnc(dl.phone, f"Dialer: {d['n']}", "disposition", user)
+        dl.status = "dnc"
+        dl.save()
+    elif d.get("callback"):
+        dl.status = "callback"
+        dl.next_at = callback_at or (now() + datetime.timedelta(hours=1))
+        dl.callback_user = callback_user
+        dl.save()
+        owner = callback_user or dl.campaign.owner
+        if owner:
+            _task(dl, owner, dl.next_at)
+    elif d.get("next_number"):
+        if advance_phone(dl, save=False):
+            dl.status, dl.next_at = "pending", now()
+        else:
+            dl.status = "failed"
+        dl.save()
+    elif d.get("retry"):
+        retry(dl, "disposition")
+    else:
+        dl.status = "done"
+        dl.save()
+
+
+def ai_dispose(call, key, notes="", callback_at=None):
+    """The AI agent picked a disposition at the end of its call. Same effects as an agent picking it."""
+    c = call.campaign
+    d = next((x for x in dispositions(c) if x.get("k") == key), None) or {"k": key, "n": key or "AI call", "done": True}
+    call.disposition, call.notes = d["n"], notes or call.notes
+    call.save(update_fields=["disposition", "notes"])
+    if d.get("stage") and call.lead_id:
+        S.set_stage(call.lead_id, d["stage"], None)
+    dl = call.dialer_lead
+    if dl:
+        dl.refresh_from_db()
+        dl.last_disposition, dl.held_by = d["n"], None
+        _apply_to_lead(dl, d, None, callback_at)
     return d
 
 
@@ -438,10 +485,31 @@ def housekeeping():
         ended(call, "failed")
 
 
+def run_ai_campaign(c, p):
+    """AI mode: no agents needed. Keep up to ai_concurrent calls going (ringing or talking)."""
+    live = Call.objects.filter(campaign=c, kind="dialer", ended_at__isnull=True).exclude(status__in=["completed", "failed", "canceled"]).count()
+    want = max(0, (c.ai_concurrent or 1) - live)
+    if want <= 0:
+        return
+    per_tick = max(1, int(p.cps or 1))
+    if p.cps < 1 and time.time() - _last_dial.get(p.pk, 0) < 1 / max(p.cps, 0.05):
+        return
+    leads = due_leads(c, min(want, per_tick))
+    if not leads and not DialerLead.objects.filter(campaign=c, status__in=["pending", "callback", "dialing", "connected"]).exists():
+        c.status = "done"
+        c.save(update_fields=["status"])
+        return
+    for dl in leads:
+        place(c, dl)
+        _last_dial[p.pk] = time.time()
+
+
 def run_campaign(c):
     p = c.provider
     if not p or not p.enabled or not P.get(p).dialer:
         return
+    if c.mode == "ai":
+        return run_ai_campaign(c, p)
     ready = list(AgentSession.objects.filter(campaign=c, state="ready").order_by("idle_since"))
     if c.mode == "preview" or not ready:
         if c.cur_ratio:
@@ -511,3 +579,26 @@ def practice_tick():
             ended(call, "completed", 8)
         elif act == "connect" and time.time() - sim.get("t_ans", 0) >= sim["talk"]:
             ended(call, "completed")
+        elif act == "ai" and time.time() - sim.get("t_ans", 0) >= min(sim["talk"], 20):
+            practice_ai_call(call, int(time.time() - sim["t_ans"]))
+            ended(call, "completed")
+
+
+def practice_ai_call(call, secs):
+    """Practice provider in AI mode: pretend the AI talked, so the queue, results and timeline behave like real AI calls."""
+    from aicalls.models import AICall
+    c = call.campaign
+    keys = [d for d in dispositions(c) if d.get("k")]
+    d = random.choice(keys) if keys else {"k": "done", "n": "Done"}
+    name = call.contact_name.split()[0] if call.contact_name else "there"
+    lines = [{"who": "ai", "text": f"Hi {name}, this is an AI assistant calling. (Practice call: nobody was really called.)", "t": 0.5},
+             {"who": "caller", "text": "Okay, go ahead.", "t": 4.0},
+             {"who": "ai", "text": "Thanks! That's all for this practice call. Goodbye.", "t": 6.0}]
+    a = AICall.objects.create(kind="dialer", call=call, campaign=c, lead_id=call.lead_id, lead_name=call.lead_name, contact_name=call.contact_name,
+                              phone=call.to_number, status="ended", transcript=lines, answered_at=now() - datetime.timedelta(seconds=secs),
+                              ended_at=now(), outcome=d["k"], outcome_name=d["n"], summary=f"Practice AI call. Outcome picked at random: {d['n']}.")
+    ai_dispose(call, d["k"], a.summary)
+    if call.lead_id:
+        S.log_activity(call.lead_id, "call", f"AI call (practice) with {call.contact_name or S.pretty(call.to_number)}\n{a.summary}", d["n"],
+                       extra={"callId": call.pk, "aiCallId": a.pk})
+        Call.objects.filter(pk=call.pk).update(logged=True)

@@ -2,6 +2,7 @@
 voice and the AI disclosure line. Campaign AI agent settings live on phone.DialerCampaign.
 
 Keys are encrypted at rest and the API never sends them back, only a masked hint like ••••abcd."""
+from django.conf import settings
 from django.db import models
 
 from mail.crypto import decrypt, encrypt
@@ -66,3 +67,47 @@ class AISettings(models.Model):
         setattr(self, f"{provider}_api_key", value)
         setattr(self, f"{provider}_last_check", None)
         setattr(self, f"{provider}_last_error", "")
+
+
+class AICall(models.Model):
+    """One conversation with the AI agent: a test call, a dialer call, or a practice session in the
+    browser. The voiceai service writes the transcript here as the call goes, so the CRM screens can
+    show it live by polling."""
+    KINDS = [("test", "Test call"), ("dialer", "Dialer call"), ("practice", "Practice in the browser")]
+    STATUSES = [("starting", "Starting"), ("live", "Talking"), ("transferring", "Transferring"), ("ended", "Ended"), ("failed", "Failed")]
+    kind = models.CharField(max_length=10, choices=KINDS)
+    status = models.CharField(max_length=12, choices=STATUSES, default="starting", db_index=True)
+    call = models.ForeignKey("phone.Call", null=True, blank=True, on_delete=models.SET_NULL, related_name="ai_calls")
+    campaign = models.ForeignKey("phone.DialerCampaign", null=True, blank=True, on_delete=models.SET_NULL, related_name="ai_calls")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+                             help_text="Who started it (test and practice calls).")
+    lead_id = models.CharField(max_length=80, blank=True, db_index=True)
+    lead_name = models.CharField(max_length=200, blank=True)
+    contact_name = models.CharField(max_length=150, blank=True)
+    phone = models.CharField(max_length=24, blank=True)
+    voice_id = models.CharField(max_length=120, blank=True)
+    voice_name = models.CharField(max_length=120, blank=True)
+    # [{"who": "ai"|"caller"|"note", "text": str, "t": seconds since start, "cut": bool}]
+    transcript = models.JSONField(default=list, blank=True)
+    summary = models.TextField(blank=True)
+    outcome = models.CharField(max_length=60, blank=True, help_text="Disposition key the AI picked.")
+    outcome_name = models.CharField(max_length=120, blank=True)
+    callback_at = models.DateTimeField(null=True, blank=True)
+    transferred = models.BooleanField(default=False)
+    transfer_to = models.CharField(max_length=40, blank=True, help_text="agents, number, or client:<user id> for a take-over.")
+    # {"stt_secs", "tts_chars", "in_tokens", "out_tokens", "cache_read_tokens"} and the dollar estimate
+    usage = models.JSONField(default=dict, blank=True)
+    cost = models.JSONField(default=dict, blank=True)
+    # per reply: {"heard_ms", "llm_ms", "tts_ms", "total_ms"} (ms from the caller finishing to each step)
+    timings = models.JSONField(default=list, blank=True)
+    error = models.TextField(blank=True)
+    started_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-started_at"]
+        verbose_name = "AI call"
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {self.phone or self.lead_name}".strip()

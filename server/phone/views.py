@@ -295,7 +295,18 @@ def call_json(c, user=None):
             "statusLabel": c.get_status_display(), "answeredBy": c.answered_by, "at": iso(c.started_at), "answeredAt": iso(c.answered_at),
             "endedAt": iso(c.ended_at), "duration": c.duration, "recording": bool(c.recording_url), "recordingSecs": c.recording_secs,
             "disposition": c.disposition, "notes": c.notes, "campaign": c.campaign.name if c.campaign_id else "", "seen": c.seen,
-            "logged": c.logged, "error": c.error}
+            "logged": c.logged, "error": c.error, **ai_info(c)}
+
+
+def ai_info(c):
+    """The AI part of a call (AI dialer calls and AI test calls): summary, outcome, transcript, cost."""
+    if c.kind not in ("ai", "dialer"):
+        return {}
+    a = next(iter(c.ai_calls.all()), None) if hasattr(c, "_prefetched_objects_cache") else c.ai_calls.order_by("-pk").first()
+    if not a:
+        return {}
+    return {"ai": {"id": a.id, "status": a.status, "summary": a.summary, "outcome": a.outcome_name, "transferred": a.transferred,
+                   "transcript": a.transcript, "cost": (a.cost or {}).get("total"), "error": a.error}}
 
 
 def calls_scope(request):
@@ -595,8 +606,8 @@ CAMP_FIELDS = {"name": str, "mode": str, "caller_ids": list, "local_presence": b
                "vm_drop_url": str, "ring_timeout": int, "wrap_secs": int, "max_attempts": int, "retry_minutes": int, "retry_on": list,
                "all_numbers": bool, "calling_hours": bool, "hours_start": str, "hours_end": str, "days": list, "record": bool, "script": str,
                "dispositions": list, "lead_group": str, "lead_group_name": str}
-# AI agent settings (Admin > AI calling has the keys and voices). The dialer doesn't place AI calls yet.
-AI_FIELDS = {"ai_enabled": bool, "ai_voice_id": str, "ai_voice_name": str, "ai_opening_line": str, "ai_script": str, "ai_goal": str,
+# AI agent settings (Admin > AI calling has the keys and voices). Mode "ai" makes the AI talk to everyone who answers.
+AI_FIELDS = {"ai_concurrent": int, "ai_enabled": bool, "ai_voice_id": str, "ai_voice_name": str, "ai_opening_line": str, "ai_script": str, "ai_goal": str,
              "ai_transfer_to": str, "ai_transfer_number": str, "ai_max_minutes": int, "ai_consent_only": bool}
 CAMP_FIELDS.update(AI_FIELDS)
 
@@ -625,6 +636,18 @@ def _check_ai(request, c, d):
         if not n:
             return err("The transfer phone number doesn't look right.")
         d["ai_transfer_number"] = n
+    if "ai_concurrent" in d:
+        try:
+            n = int(d["ai_concurrent"])
+        except (TypeError, ValueError):
+            return err("Concurrent AI calls must be a number.")
+        if not 1 <= n <= 50:
+            return err("Concurrent AI calls must be between 1 and 50.")
+    if d.get("mode") == "ai":
+        from aicalls.models import AISettings
+        s = AISettings.load()
+        if not (s.mistral_api_key and s.anthropic_api_key):
+            return err("AI mode needs the Mistral and Anthropic API keys. Add them in Admin > AI calling.")
     return None
 
 
@@ -981,10 +1004,16 @@ def monitor(request):
                              "pauseReason": s.pause_reason, "calls": s.calls, "talk": s.talk_secs, "lead": s.current_lead.lead_name if s.current_lead else "",
                              "phone": S.pretty(s.current_lead.phone) if s.current_lead else "", "canListen": bool(s.agent_call_sid),
                              "lastSeen": iso(s.last_seen)})
-        live = [call_json(x) for x in Call.objects.filter(campaign=c, kind="dialer", ended_at__isnull=True).select_related("user")[:50]]
+        live = [call_json(x) for x in Call.objects.filter(campaign=c, kind="dialer", ended_at__isnull=True)
+                .select_related("user", "campaign").prefetch_related("ai_calls")[:50]]
         out.append({"campaign": camp_json(c), "stats": D.stats(c), "agents": sessions, "live": live})
-    recent = Call.objects.filter(kind="dialer", campaign__in=camps).select_related("user", "campaign").exclude(status__in=["queued", "ringing"])[:25]
-    return Response({"campaigns": out, "recent": [call_json(x) for x in recent]})
+    recent = (Call.objects.filter(kind="dialer", campaign__in=camps).select_related("user", "campaign").prefetch_related("ai_calls")
+              .exclude(status__in=["queued", "ringing"])[:25])
+    from aicalls.models import AICall
+    tests = AICall.objects.filter(kind="test", ended_at__isnull=True, started_at__gte=timezone.now() - datetime.timedelta(hours=1))
+    ai_tests = [{"id": a.id, "phone": S.pretty(a.phone), "user": a.user.display_name if a.user else "", "status": a.status,
+                 "transcript": a.transcript[-6:], "at": iso(a.started_at)} for a in tests.select_related("user")[:10]]
+    return Response({"campaigns": out, "recent": [call_json(x) for x in recent], "aiTests": ai_tests})
 
 
 @api_view(["POST"])

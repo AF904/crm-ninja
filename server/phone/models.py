@@ -119,7 +119,7 @@ class DncEntry(models.Model):
 
 class DialerCampaign(models.Model):
     MODES = [("predictive", "Predictive (several lines per agent)"), ("power", "Power (one line per ready agent)"),
-             ("preview", "Preview (agent sees the lead, then dials)")]
+             ("preview", "Preview (agent sees the lead, then dials)"), ("ai", "AI agent (the AI talks to people who answer)")]
     STATUSES = [("draft", "Draft"), ("running", "Running"), ("paused", "Paused"), ("done", "Finished")]
     AMD = [("connect", "Connect to an agent anyway"), ("hangup", "Hang up"), ("voicemail", "Leave a voicemail message")]
     name = models.CharField(max_length=150)
@@ -157,8 +157,7 @@ class DialerCampaign(models.Model):
     agents = models.ManyToManyField(USER, blank=True, related_name="dialer_campaigns", help_text="Empty: anyone with dialer access.")
     lead_group = models.CharField(max_length=80, blank=True)
     lead_group_name = models.CharField(max_length=150, blank=True)
-    # AI agent (Admin > AI calling has the keys and the voice library). Settings only for now;
-    # the dialer doesn't place AI calls yet.
+    # AI agent (Admin > AI calling has the keys and the voice library). Used when mode is "ai".
     AI_TRANSFER = [("agents", "The next free agent on this campaign"), ("number", "A phone number"), ("none", "Don't transfer")]
     ai_enabled = models.BooleanField(default=False, help_text="An AI agent talks to people who answer.")
     ai_voice_id = models.CharField(max_length=120, blank=True, help_text="Mistral voice. Empty: the default voice.")
@@ -170,6 +169,7 @@ class DialerCampaign(models.Model):
     ai_transfer_number = models.CharField(max_length=20, blank=True)
     ai_max_minutes = models.PositiveSmallIntegerField(default=5, help_text="The AI wraps up and hangs up after this long.")
     ai_consent_only = models.BooleanField(default=True, help_text="Only call contacts marked as having agreed to AI calls (suggested; US law needs consent for AI calls to cell phones).")
+    ai_concurrent = models.PositiveSmallIntegerField(default=3, help_text="Most AI calls at the same time (AI mode paces by this instead of ready agents).")
     cur_ratio = models.FloatField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -259,7 +259,8 @@ class Call(models.Model):
     STATUSES = [("queued", "Queued"), ("ringing", "Ringing"), ("in-progress", "In progress"), ("completed", "Completed"),
                 ("busy", "Busy"), ("no-answer", "No answer"), ("failed", "Failed"), ("canceled", "Canceled"),
                 ("voicemail", "Voicemail"), ("abandoned", "Abandoned"), ("machine", "Answering machine"), ("logged", "Logged by hand")]
-    KINDS = [("manual", "Phone"), ("dialer", "Dialer"), ("inbound", "Incoming"), ("monitor", "Monitoring"), ("agent", "Agent line")]
+    KINDS = [("manual", "Phone"), ("dialer", "Dialer"), ("inbound", "Incoming"), ("monitor", "Monitoring"), ("agent", "Agent line"),
+             ("ai", "AI test call")]
     provider = models.ForeignKey(PhoneProvider, null=True, blank=True, on_delete=models.SET_NULL, related_name="calls")
     sid = models.CharField(max_length=64, blank=True, db_index=True)
     child_sid = models.CharField(max_length=64, blank=True, db_index=True)

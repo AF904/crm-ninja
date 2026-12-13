@@ -30,6 +30,7 @@ services:
       FRONTEND_INDEX: /app/index.html
       EMAIL_JS: /app/email.js
       PUBLIC_URL: "${PUBLIC_URL:-http://localhost:${CRM_PORT:-8090}}"
+      VOICEAI_PUBLIC_WS: "${VOICEAI_PUBLIC_WS:-ws://localhost:${VOICEAI_PORT:-8091}}"
     ports:
       - "${CRM_PORT:-8090}:8000"
     volumes:
@@ -69,6 +70,29 @@ services:
       DATABASE_URL: postgres://crmninja:${DB_PASSWORD:-crmninja-local}@db:5432/crmninja
       DJANGO_DEBUG: "false"
       PUBLIC_URL: "${PUBLIC_URL:-http://localhost:${CRM_PORT:-8090}}"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started
+  voiceai:
+    # AI calling: live call audio (Twilio Media Streams, and the browser practice page) <-> Mistral
+    # speech-to-text and text-to-speech, with Claude doing the talking. Shares the database with web.
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    command: ["sh", "-c", "sleep 6 && uvicorn voiceai.asgi:app --host 0.0.0.0 --port 8001 --proxy-headers --forwarded-allow-ips='*' --ws-ping-interval 20"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://crmninja:${DB_PASSWORD:-crmninja-local}@db:5432/crmninja
+      DJANGO_DEBUG: "false"
+      DJANGO_CSRF_TRUSTED_ORIGINS: "http://localhost:${CRM_PORT:-8090},http://127.0.0.1:${CRM_PORT:-8090}"
+      PUBLIC_URL: "${PUBLIC_URL:-http://localhost:${CRM_PORT:-8090}}"
+    ports:
+      - "${VOICEAI_PORT:-8091}:8001"  # local only: the practice page connects here
     restart: unless-stopped
     depends_on:
       db:

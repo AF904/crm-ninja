@@ -146,30 +146,81 @@ hours, and the National Do Not Call Registry (load scrubbed numbers into the Do 
 CRTC Unsolicited Telecommunications Rules apply (5% abandon limit). CRM Ninja suggests these settings but doesn't
 force them.
 
-## AI calling (full version, in progress)
+## AI calling (full version)
 
-An AI agent will talk to the people the dialer reaches, in a Mistral voice you pick, and hand calls to a person
-when needed. Phase 1 (settings and the voice picker) is built; the dialer doesn't place AI calls yet.
+An AI agent talks to the people the dialer reaches, in a Mistral voice you pick, follows your campaign's
+instructions, picks a result from the campaign's dispositions, and hands calls to a person when needed.
+
+How a call works: Twilio streams the call's audio both ways to the **voiceai** service. Mistral realtime
+speech-to-text turns the caller's words into text and decides when they've finished talking. Claude
+(Anthropic) writes the reply, streaming. Mistral realtime text-to-speech speaks it as it's written, converted to
+phone audio (8 kHz μ-law). If the caller talks over the AI, it stops and listens, like a person would.
 
 - **Admin > AI calling** (Owners and Admins only):
   - **Mistral** and **Anthropic** API keys. They're stored encrypted and never shown again (only the last 4 characters).
     **Test** checks each key by listing the models it can use.
-  - **Voice library**: every Mistral voice your key can use (or a short built-in list if Mistral can't be reached).
-    **▶ Play sample** makes a short sample once and keeps it on the server, so playing it again costs nothing.
+  - **Try it**: **Practice in the browser** (talk with your mic, or type, and hear the AI; no phone call) and
+    **Test AI call** (the AI calls your cell through Twilio while you watch the transcript live, with Hang up and
+    Take over).
+  - **Voice library**: every Mistral voice your key can use. **▶ Play sample** makes a sample once and keeps it.
     **Make default** picks the voice campaigns use unless they choose their own.
-  - **AI disclosure**: the AI says it's an AI in its first line (on by default, editable). `{{company}}` will be filled in with your company name from Email settings.
-- **Dialer > Campaigns > AI agent** (needs *Dialer* access): turn the AI agent on, pick a voice (with ▶ Play),
-  the opening line, instructions for the AI, the goal, who to hand calls to (the next free agent or a phone number),
-  the longest call, and **Only call contacts with consent** (on by default; only the Owner can turn it off).
+  - **AI disclosure**: the AI says it's an AI in its first line (on by default). `{{company}}` is your company name from Email settings.
+  - **Recent AI calls**: outcome, summary, cost estimate and the full transcript of each AI call.
+- **Dialer > Campaigns** (needs *Dialer* access): set **Dialing mode** to **AI agent**, then in the **AI agent** tab pick
+  the voice, the opening line, instructions for the AI, the goal, who to hand calls to (the next free agent on the
+  campaign, or a phone number), the longest call, **Concurrent AI calls** (how many calls the AI has going at once),
+  and **Only call contacts with consent** (on by default; only the Owner can turn it off).
+  **🎙 Practice this script in the browser** tries the saved campaign settings with your mic.
+  AI mode needs no agents. Agents who join the campaign take the AI's transfers ("One moment, I'll connect you.").
+  Calling hours, Do Not Call, retries and the provider's calls per second all still apply.
+- **What the AI can do on a call**: end the call with one of the campaign's dispositions (and a callback time if they
+  asked for one), hand the call to a person, and add the number to Do Not Call when someone asks. The disposition
+  works like an agent's: callbacks, retries, next number, stage changes.
+- **Results**: each AI call is logged on the lead's timeline with its length, summary and outcome (and the
+  recording, if recording is on). **Live monitor** shows the AI's calls with the last few lines of the conversation,
+  and **Take over** sends a live AI call to your browser phone. (Listen / Whisper / Barge only work on agent calls.)
 - **Consent**: tick **Agreed to AI calls** on a contact. In the US the FCC treats AI voices as "artificial voice" under
   the TCPA, so AI calls to cell phones need prior express consent.
+- **With the Practice provider**, AI mode pretends: the "AI" picks a random disposition so you can see how the queue
+  and results behave. Nobody is called.
 
-Optional settings (`.env`):
+**Response time**: from the moment the caller stops talking to the first word of the reply is usually **1 to 2 seconds**:
+about 0.5 to 0.9 s for Mistral to be sure they've finished, then Claude's first words, then about 0.6 s for Mistral
+to start speaking. The AI starts thinking early when the caller has probably finished, and throws that away if they
+keep talking. Each reply's times are saved with the call (see the transcript), and the practice page shows them.
+Set `AI_TURN_SILENCE_MS` lower for faster replies (and more interruptions).
 
-- `MISTRAL_TTS_MODEL`: the Mistral text-to-speech model for voice samples (default `voxtral-mini-tts-3-0`).
-- `AI_MEDIA_DIR`: where voice samples are cached (default `server/media/ai`; in Docker the `crmninja_media` volume).
+### The voiceai service
 
-Costs: Mistral charges for each sample the first time it's made (a sentence or two). Testing a key is free.
+`docker-compose.yml` runs it as the `voiceai` container (Starlette + uvicorn, same image and database as `web`).
+Locally it's at http://localhost:8091 (the practice page connects there). In production Caddy sends
+`https://<your domain>/voice-ai/...` to it; nothing else to open. Twilio connects to `wss://<your domain>/voice-ai/stream`
+with a signed, single-use token, so test calls and AI dialing need the CRM on its public HTTPS address (they can't
+reach your laptop). The practice page works locally.
+
+Settings (`.env`, all optional):
+
+| Setting | What it does | Default |
+|---|---|---|
+| `ANTHROPIC_MODEL` | Claude model for the conversation | `claude-sonnet-5-5` |
+| `AI_EFFORT` | Claude effort: `low` is fastest | `low` |
+| `MISTRAL_TTS_MODEL` | Mistral text-to-speech model (calls and samples) | `voxtral-mini-tts-3-0` |
+| `MISTRAL_STT_MODEL` | Mistral realtime speech-to-text model | `voxtral-mini-transcribe-realtime-3-0` |
+| `AI_LANGUAGE` | Language hint for speech-to-text, e.g. `en` | (detected) |
+| `AI_TURN_SILENCE_MS` | Silence that ends the caller's turn | `500` |
+| `AI_SPECULATE` | Start the reply early when the caller has probably finished (`0` to turn off) | `1` |
+| `VOICEAI_PORT` | Local port of the voiceai service | `8091` |
+| `AI_RATE_CLAUDE_IN_PER_M`, `AI_RATE_CLAUDE_OUT_PER_M` | Claude price per million tokens, for the cost estimate | `2`, `10` |
+| `AI_RATE_TTS_PER_1K_CHARS`, `AI_RATE_STT_PER_MIN`, `AI_RATE_PHONE_PER_MIN` | Mistral speech and Twilio prices, for the cost estimate | not set (left out of the estimate) |
+| `AI_MEDIA_DIR` | Where voice samples are cached | `server/media/ai` |
+
+Claude requests use server-side fallbacks (`fallbacks: "default"`): if Claude declines a request, the API retries it
+on a fallback model instead of the call going silent.
+
+**Costs**: you pay Anthropic (Claude tokens: a few cents for a typical 2 to 3 minute call), Mistral (speech-to-text by
+the minute, text-to-speech by the character) and Twilio (call minutes, plus recording if it's on). Each AI call
+shows an estimate. The Claude part uses the rates above; add your Mistral and Twilio rates in `.env` to include them.
+Voice samples cost once each; testing a key is free.
 
 ## Roadmap
 
@@ -178,5 +229,5 @@ Costs: Mistral charges for each sample the first time it's made (a sentence or t
 3. Admin screen inside the CRM, with per-person Admin access (done)
 4. Phone: Twilio and voip.ms, browser calling, recording, voicemail, two-way texts, logged on the lead (done)
 5. Predictive, power and preview dialer with live monitor (done)
-6. AI calling, phase 1: API keys, voice library, AI agent settings on dialer campaigns (in progress)
+6. AI calling: AI agent dialing with Mistral voices and Claude, transfers, test calls, practice in the browser (done)
 7. Next: invites and two-step sign-in, more providers (Telnyx, SignalWire)

@@ -47,6 +47,8 @@ DOMAIN=$(grep '^CRM_DOMAIN=' .env | cut -d= -f2)
 
 say "Building and starting (first time takes 3-5 minutes)"
 sudo docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Caddy reads its config only at start: reload it so a changed deploy/Caddyfile (e.g. the /voice-ai route) takes effect.
+sudo docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || true
 sudo docker image prune -f >/dev/null || true
 
 IP=$(curl -fsS https://checkip.amazonaws.com || echo "this server's IP")

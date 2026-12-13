@@ -242,8 +242,92 @@ def dialer_answer(request, p):
         else:
             r.say(c.vm_drop_text)
         r.hangup()
+    elif a == "ai":
+        from aicalls.models import AICall
+        ai = AICall.objects.create(kind="dialer", call=call, campaign=c, lead_id=call.lead_id, lead_name=call.lead_name,
+                                   contact_name=call.contact_name, phone=call.to_number, voice_id=c.ai_voice_id, voice_name=c.ai_voice_name)
+        return ai_stream_twiml(ai)
     else:
         r.hangup()
+    return twiml(r)
+
+
+# ---------------- AI agent calls ----------------
+def ai_stream_twiml(ai):
+    """Connect the answered call to the voiceai service (Twilio Media Streams, both directions)."""
+    from twilio.twiml.voice_response import Connect
+    from voiceai.store import stream_token, ws_base
+    r = VoiceResponse()
+    conn = Connect()
+    stream = conn.stream(url=f"{ws_base()}/voice-ai/stream")
+    stream.parameter(name="token", value=stream_token(ai))
+    r.append(conn)
+    r.hangup()
+    return twiml(r)
+
+
+@hook_view
+def ai_answer(request, p):
+    """A test AI call was answered."""
+    from aicalls.models import AICall
+    call = _call(request)
+    ai = AICall.objects.filter(call=call, status="starting").first() if call else None
+    if not ai:
+        r = VoiceResponse()
+        r.hangup()
+        return twiml(r)
+    Call.objects.filter(pk=call.pk).update(status="in-progress", answered_at=timezone.now(), answered_by=request.POST.get("AnsweredBy", ""))
+    return ai_stream_twiml(ai)
+
+
+@hook_view
+def ai_transfer(request, p):
+    """The AI handed the call to a person (or a manager clicked Take over). The stream ends and the call comes here."""
+    from aicalls.models import AICall
+    call = _call(request)
+    r = VoiceResponse()
+    ai = AICall.objects.filter(call=call).order_by("-pk").first() if call else None
+    target = ai.transfer_to if ai else ""
+    sorry = "Sorry, nobody could take your call right now. We'll call you back soon. Goodbye."
+    if target.startswith("agent:"):
+        s = AgentSession.objects.filter(pk=int(target[6:] or 0), state="ready").first()
+        if s:
+            D.connect(call, s)
+            dial = Dial()
+            dial.conference(s.conference, start_conference_on_enter=True, end_conference_on_exit=False, beep=False)
+            r.append(dial)
+            return twiml(r)
+        c = call.campaign
+        target = f"number:{c.ai_transfer_number}" if c and c.ai_transfer_number else ""
+    if target.startswith("number:"):
+        dial = Dial(caller_id=call.from_number, timeout=25, answer_on_bridge=True, action=P.hook(p, "ai-transfer-done", call=call.pk))
+        dial.number(target[7:])
+        r.append(dial)
+        return twiml(r)
+    if target.startswith("client:"):
+        from core.models import User
+        u = User.objects.filter(pk=int(target[7:] or 0), is_active=True).first()
+        if u:
+            dial = Dial(timeout=25, answer_on_bridge=True, action=P.hook(p, "ai-transfer-done", call=call.pk))
+            cl = dial.client()
+            cl.identity(S.user_identity(u))
+            cl.parameter(name="leadId", value=call.lead_id or "")
+            cl.parameter(name="leadName", value=(call.lead_name or "AI call")[:60])
+            r.append(dial)
+            if call.user_id != u.pk:
+                Call.objects.filter(pk=call.pk).update(user=u)
+            return twiml(r)
+    r.say(sorry)
+    r.hangup()
+    return twiml(r)
+
+
+@hook_view
+def ai_transfer_done(request, p):
+    r = VoiceResponse()
+    if request.POST.get("DialCallStatus") != "completed":
+        r.say("Sorry, nobody could take your call right now. We'll call you back soon. Goodbye.")
+    r.hangup()
     return twiml(r)
 
 
@@ -280,6 +364,10 @@ def status(request, p):
             upd["seen"] = False
     if upd:
         Call.objects.filter(pk=call.pk).update(**upd)
+    if call.kind == "ai" and st in FINAL:
+        from aicalls.models import AICall
+        AICall.objects.filter(call=call, status="starting").update(status="ended", ended_at=timezone.now(),
+                                                                  error={"completed": ""}.get(st, f"The call ended before it was answered ({st})."))
     return HttpResponse("")
 
 
