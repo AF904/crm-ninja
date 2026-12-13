@@ -30,7 +30,7 @@ input[type=color]{padding:2px;width:52px}
 
 <style>
 header{background:var(--bg);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
-.top{max-width:1500px;margin:auto;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.top{max-width:none;margin:auto;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .top h1{font-size:26px;font-weight:800;margin-right:auto}
 .top h1 span{color:var(--yel)}
 nav{display:flex;gap:4px;background:var(--panel);border-radius:12px;padding:4px;flex-wrap:wrap}
@@ -49,11 +49,11 @@ body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.s
 .utable select{min-height:34px;font-size:14px;padding:2px 6px;width:auto}.utable input[type=checkbox]{width:18px;height:18px;min-height:18px}
 .chk{display:flex;flex-wrap:wrap;gap:6px 14px}.chk label{display:flex;gap:6px;align-items:center;color:var(--ink);font-size:14px}.chk input{width:16px;height:16px;min-height:16px}
 .lock{font-size:12px;color:var(--mute);margin-left:4px}
-.stats{max-width:1500px;margin:auto;padding:16px 16px 4px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stats{max-width:none;margin:auto;padding:16px 16px 4px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .stat b{display:block;font:800 32px/1 "Red Hat Display",system-ui,sans-serif}
 .stat small{color:var(--mute);font-size:14px}
 .stat.hot b{color:var(--yel)}
-#msg{max-width:1500px;margin:auto;padding:0 16px;color:var(--mute);font-size:14px;min-height:6px}
+#msg{max-width:none;margin:auto;padding:0 16px;color:var(--mute);font-size:14px;min-height:6px}
 </style>
 <header>
  <div class="top">
@@ -83,7 +83,7 @@ body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.s
 <p id="msg">Connecting to your team's data…</p>
 
 <style>
-main{max-width:1500px;margin:auto;padding:10px 16px 60px}
+main{max-width:none;margin:auto;padding:10px 16px 60px}
 .fbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--panel);border-radius:14px;padding:10px;margin-bottom:12px}
 .fbar select,.fbar input{width:auto;min-height:40px;font-size:15px;padding:6px 10px}
 .fbar input[type=number]{width:110px}
@@ -532,7 +532,7 @@ function renderList(M){
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
   <input id="bTag" list="tagList" placeholder="Tag" style="width:130px;min-height:36px;font-size:14px" aria-label="Tag"><button class="sm" data-btag="add">Add tag</button><button class="sm ghost" data-btag="rm">Remove tag</button>
   ${serverMode?`<button class="sm" data-bemail>✉ Email…</button><button class="sm" data-bsms>💬 Text…</button><button class="sm" data-bdial>📞 Add to dialer…</button>`:""}<button class="sm danger" data-bdel>Delete</button><button class="sm ghost" data-bnone>Clear selection</button></div>`:""}
- ${(()=>{const C=curCols(),m=colMeta(),tw=44+90+C.reduce((s2,c)=>s2+c.w,0);return `<div class="scroll"><table class="stack ltab" style="width:${tw}px"><colgroup><col style="width:44px">${C.map(c=>`<col data-colw="${esc(c.k)}" style="width:${c.w}px">`).join("")}<col style="width:90px"></colgroup><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${C.map(c=>`<th draggable="true" data-col="${esc(c.k)}" title="Drag to move · drag the right edge to resize"><button data-sort="${esc(c.k)}">${esc(m[c.k].n)}${sortK===c.k?(sortD>0?" ▲":" ▼"):""}</button><span class="crz" data-crz="${esc(c.k)}" aria-hidden="true"></span></th>`).join("")}<th></th></tr></thead>`})()}
+ ${(()=>{const C=curCols(),m=colMeta(),tw=44+90+C.reduce((s2,c)=>s2+c.w,0);return `<div class="scroll"><table class="stack ltab" style="width:${tw}px;min-width:100%"><colgroup><col style="width:44px">${C.map(c=>`<col data-colw="${esc(c.k)}" style="width:${c.w}px">`).join("")}<col style="width:90px"></colgroup><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${C.map(c=>`<th draggable="true" data-col="${esc(c.k)}" title="Drag to move · drag the right edge to resize"><button data-sort="${esc(c.k)}">${esc(m[c.k].n)}${sortK===c.k?(sortD>0?" ▲":" ▼"):""}</button><span class="crz" data-crz="${esc(c.k)}" aria-hidden="true"></span></th>`).join("")}<th></th></tr></thead>`})()}
  <tbody>${(()=>{const C=curCols(),m=colMeta();return L.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")})()}</tbody></table></div>
  ${L.length?"":`<p class="empty">No leads match these filters.</p>`}</div></div>`;
 }
