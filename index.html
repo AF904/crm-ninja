@@ -125,9 +125,11 @@ th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-a
 th{color:var(--mute);font-weight:600;font-size:14px;white-space:nowrap}
 th button{background:none;min-height:32px;padding:0;color:inherit;font-weight:600}
 td select{min-height:34px;padding:2px 6px;font-size:14px;width:auto;max-width:150px}
+a.tel{color:var(--teal);text-decoration:none;font-weight:600;white-space:nowrap;border-radius:6px;padding:2px 4px;margin:-2px -4px}a.tel:hover,a.tel:focus-visible{background:#4fc1c622;text-decoration:underline}
 .ltab{table-layout:fixed}.ltab th,.ltab td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ltab td select{max-width:100%}
 .ltab th{position:relative;user-select:none}.ltab th[data-col]{cursor:grab}.ltab th button{max-width:100%;overflow:hidden;text-overflow:ellipsis}
-.crz{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;z-index:2}.crz:hover,.crz.on{background:linear-gradient(90deg,transparent 3px,var(--teal) 3px,var(--teal) 5px,transparent 5px)}
+.crz{position:absolute;top:0;right:0;width:12px;height:100%;cursor:col-resize;z-index:2;background:linear-gradient(90deg,transparent 9px,var(--line) 9px,var(--line) 11px,transparent 11px)}.crz:hover,.crz.on{background:linear-gradient(90deg,transparent 7px,var(--teal) 7px,var(--teal) 12px)}
+.ltab th+th,.ltab td+td{border-left:1px solid var(--line)}.ltab th{border-bottom:2px solid var(--line)}
 .ltab th.cl::before,.ltab th.cr::after{content:"";position:absolute;top:4px;bottom:4px;width:3px;background:var(--yel);border-radius:2px}.ltab th.cl::before{left:-2px}.ltab th.cr::after{right:-2px}.ltab th.drag{opacity:.4}
 .colwrap{position:relative}.colpop{position:absolute;right:0;top:calc(100% + 6px);z-index:15;width:min(380px,92vw);background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 50px #0009;padding:12px}
 .colhead{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}.colpop input[type=search]{min-height:38px;font-size:14px;margin-bottom:6px}
@@ -491,7 +493,7 @@ const dShort=t=>t?new Date(t).toLocaleDateString([], {month:"short",day:"numeric
 function cellHTML(l,k){const p=primary(l);
  switch(k){
   case"name":return `<a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a>${contactsOf(l).length>1?` <span class="mute" style="font-size:13px">+${contactsOf(l).length-1}</span>`:""}`;
-  case"contact":return esc(p.name||"");case"title":return esc(p.title||"");case"phone":return esc(p.phone||"");case"email":return esc(p.email||"");
+  case"contact":return esc(p.name||"");case"title":return esc(p.title||"");case"phone":{const ph=(p.phone||"").replace(/[^\d+]/g,"");return ph?`<a class="tel" href="tel:${esc(ph)}" data-lid="${esc(l.id)}" data-cname="${esc(p.name||"")}" title="Call ${esc(p.name||p.phone)}">📞 ${esc(p.phone)}</a>`:esc(p.phone||"")}case"email":return esc(p.email||"");
   case"stage":return `<select data-istage="${esc(l.id)}" aria-label="Stage">${stageOpts(stg(l.stage).k)}</select>`;
   case"value":return l.value?money(l.value):"";
   case"owner":return `<select data-iowner="${esc(l.id)}" aria-label="Owner">${ownerOpts(l.owner||"")}</select>`;
@@ -639,7 +641,7 @@ function contactRow(c,i){const cu=c.custom||{};return `<div class="crow" data-ci
  ${cfields().filter(f=>visibleF(f,cu[f.k])).map(f=>{const dis=canEditF(f)?"":" disabled";return `<label>${esc(f.n)}${lockTag(f)}${f.type==="select"?`<select data-ccf="${esc(f.k)}"${dis}><option value=""></option>${(f.options||[]).map(o=>`<option ${o===cu[f.k]?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input value="${esc(cu[f.k]??"")}" data-ccf="${esc(f.k)}"${dis}>`}</label>`}).join("")}
  ${serverMode?`<label style="display:flex;gap:6px;align-items:center;font-size:13px" title="Prior consent to AI and automated calls (needed in the US for AI calls to cell phones)"><input type="checkbox" data-cb="consent" ${c.consent?"checked":""} style="width:18px;height:18px;min-height:18px">Agreed to AI calls</label>`:""}
  <div class="acts reach">${reach(c)}<button type="button" class="sm ghost" data-crm="${i}" style="margin-left:auto">Remove</button></div></div>`}
-function reach(c){const ph=(c.phone||"").replace(/[^\d+]/g,"");return (ph?`<a href="tel:${esc(ph)}" data-log="call">Call</a><a href="sms:${esc(ph)}" data-log="sms">Text</a>`:"")+(c.email?`<a href="mailto:${esc(c.email)}" data-log="email">Email</a>`:"")+(ph||c.email?`<span class="mute" style="font-size:13px">${esc([c.phone,c.email].filter(Boolean).join(" · "))}</span>`:"")}
+function reach(c){const ph=(c.phone||"").replace(/[^\d+]/g,"");return (ph?`<a href="tel:${esc(ph)}" data-log="call">Call</a><a href="sms:${esc(ph)}" data-log="sms">Text</a>`:"")+(c.email?`<a href="mailto:${esc(c.email)}" data-log="email">Email</a>`:"")+(ph?`<a class="tel" href="tel:${esc(ph)}" data-log="call" title="Call this number" style="font-size:14px">📞 ${esc(c.phone)}</a>`:"")+(c.email?`<span class="mute" style="font-size:13px">${esc(c.email)}</span>`:"")}
 function origContacts(){const l=cur?leads.find(x=>x.id===cur.id)||cur:null;return l?contactsOf(l):[]}
 function readContactRow(r){const base=r.dataset.ci!=="new"?origContacts()[+r.dataset.ci]||{}:{};const o={...base,custom:{...(base.custom||{})}};
  r.querySelectorAll("[data-cf]").forEach(i=>o[i.dataset.cf]=i.value.trim());r.querySelectorAll("[data-cl]").forEach(i=>o[i.dataset.cl]=i.value.split(",").map(s=>s.trim()).filter(Boolean));r.querySelectorAll("[data-cb]").forEach(i=>{if(i.checked)o[i.dataset.cb]=true;else delete o[i.dataset.cb]});
@@ -910,8 +912,10 @@ document.addEventListener("click",async e=>{
  const t=e.target;
  if(t.closest("[data-close]")){const ov=t.closest(".ov");if(ov)closeOv(ov.id);return}
  const eo=t.closest("[data-emopen]");if(eo&&window.EmailUI){EmailUI.openEmail(+eo.dataset.emopen);return}
- if(serverMode&&window.PhoneUI){const tl=t.closest('#drawer a[href^="tel:"],#drawer a[href^="sms:"],a.tel[href^="tel:"]');if(tl&&PhoneUI.ready()){e.preventDefault();const num=tl.getAttribute("href").slice(4);const row=tl.closest(".crow");const ci=row?+row.dataset.ci:-1;const c=cur&&ci>=0?contactsOf(leads.find(x=>x.id===cur.id)||cur)[ci]:null;
-  const o={to:num,leadId:cur?cur.id:"",leadName:cur?(leads.find(x=>x.id===cur.id)||cur).name:"",contact:c?c.name:""};if(tl.getAttribute("href").startsWith("sms:"))PhoneUI.text(o);else PhoneUI.call(o);return}}
+ if(serverMode&&window.PhoneUI){const tl=t.closest('#drawer a[href^="tel:"],#drawer a[href^="sms:"],a.tel[href^="tel:"]');if(tl&&PhoneUI.ready()){e.preventDefault();e.stopPropagation();const num=tl.getAttribute("href").slice(4);const row=tl.closest(".crow");const ci=row?+row.dataset.ci:-1;
+  const L=tl.dataset.lid?leads.find(x=>x.id===tl.dataset.lid):cur?(leads.find(x=>x.id===cur.id)||cur):null;const c=!tl.dataset.lid&&cur&&ci>=0?contactsOf(L)[ci]:null;
+  const o={to:num,leadId:L?L.id:"",leadName:L?L.name:"",contact:tl.dataset.cname||(c?c.name:"")};if(tl.getAttribute("href").startsWith("sms:"))PhoneUI.text(o);else PhoneUI.call(o);return}}
+ if(t.closest("a.tel[data-lid]"))return;
  if(t.closest("[data-bdial]")&&window.PhoneUI){PhoneUI.bulkDialer(filtered().filter(l=>sel.has(l.id)).map(l=>l.id));return}
  if(t.closest("[data-bsms]")&&window.PhoneUI){PhoneUI.bulkText(filtered().filter(l=>sel.has(l.id)).map(l=>l.id));return}
  const cop=t.closest("[data-callopen]");if(cop&&window.PhoneUI){PhoneUI.openCall(+cop.dataset.callopen);return}
@@ -1031,10 +1035,11 @@ document.addEventListener("drop",e=>{if(!dragCol)return;const th=e.target.closes
 document.addEventListener("dragend",()=>{if(dragCol){dragCol=null;document.querySelectorAll("th.cl,th.cr,th.drag").forEach(x=>x.classList.remove("cl","cr","drag"))}});
 /* drag a column edge to resize */
 document.addEventListener("pointerdown",e=>{const h=e.target.closest&&e.target.closest(".crz");if(!h||e.button!==0)return;e.preventDefault();e.stopPropagation();
- const k=h.dataset.crz,th=h.closest("th"),tbl=h.closest("table"),col=tbl.querySelector(`col[data-colw="${CSS.escape(k)}"]`),sx=e.clientX,sw=col.getBoundingClientRect().width||th.getBoundingClientRect().width,tw=tbl.getBoundingClientRect().width;
+ const k=h.dataset.crz,th=h.closest("th"),tbl=h.closest("table"),col=tbl.querySelector(`col[data-colw="${CSS.escape(k)}"]`),sx=e.clientX,sw=th.getBoundingClientRect().width,tw=tbl.getBoundingClientRect().width;
+ const allc=[...tbl.querySelectorAll("colgroup col")],ths=[...tbl.querySelectorAll("thead th")],cols=allc.filter(c=>c.dataset.colw),real=cols.map(c=>Math.round((ths[allc.indexOf(c)]||th).getBoundingClientRect().width));allc.forEach((c,i)=>{const r=ths[i]&&ths[i].getBoundingClientRect().width;if(r)c.style.width=Math.round(r)+"px"});tbl.style.minWidth="0";tbl.style.width=tw+"px";
  th.draggable=false;h.classList.add("on");h.setPointerCapture(e.pointerId);let w=sw;
  const mv=ev=>{w=Math.max(60,Math.round(sw+ev.clientX-sx));col.style.width=w+"px";tbl.style.width=(tw+w-sw)+"px"};
- const up=()=>{h.removeEventListener("pointermove",mv);h.removeEventListener("pointerup",up);h.removeEventListener("pointercancel",up);h.classList.remove("on");th.draggable=true;const c=curCols(),x=c.find(y=>y.k===k);if(x){x.w=w;saveCols(c)}};
+ const up=()=>{h.removeEventListener("pointermove",mv);h.removeEventListener("pointerup",up);h.removeEventListener("pointercancel",up);h.classList.remove("on");th.draggable=true;const c=curCols();cols.forEach((cl,i)=>{const x=c.find(y=>y.k===cl.dataset.colw);if(x)x.w=cl.dataset.colw===k?w:(real[i]||x.w)});saveCols(c)};
  h.addEventListener("pointermove",mv);h.addEventListener("pointerup",up);h.addEventListener("pointercancel",up)},true);
 document.addEventListener("dragstart",e=>{const g=e.target.closest&&e.target.closest(".gi");if(g){dragG=g.dataset.gid;g.classList.add("drag");e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",dragG)}catch(x){}}});
 document.addEventListener("dragover",e=>{if(!dragG)return;const g=e.target.closest&&e.target.closest(".gi");document.querySelectorAll(".gi.ot,.gi.ob").forEach(x=>x!==g&&x.classList.remove("ot","ob"));if(!g||g.dataset.gid===dragG)return;e.preventDefault();const r=g.getBoundingClientRect(),top=e.clientY<r.top+r.height/2;g.classList.toggle("ot",top);g.classList.toggle("ob",!top)});
