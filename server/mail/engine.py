@@ -107,7 +107,7 @@ def deliver(msg):
     try:
         mid = providers.send(acct, to=msg.to, cc=msg.cc, bcc=msg.bcc, subject=msg.subject, html=html,
                              text=msg.text or render.html_to_text(msg.html), in_reply_to=msg.in_reply_to,
-                             references=msg.references, headers=headers, message_id=msg.message_id or None)
+                             references=msg.references, headers=headers, message_id=msg.message_id or None, files=msg.files or None)
     except providers.MailError as e:
         msg.tries += 1
         msg.error = str(e)
@@ -179,15 +179,15 @@ def step_delay(step):
 
 def render_step(campaign, step, enr, lead, account, token):
     from .models import Template
-    subject, html = step.get("subject") or "", step.get("html") or ""
+    subject, html, files = step.get("subject") or "", step.get("html") or "", []
     if step.get("template_id"):
         t = Template.objects.filter(pk=step["template_id"]).first()
         if t:
-            subject, html = subject or t.subject, html or t.html
+            subject, html, files = subject or t.subject, html or t.html, t.files or []
     ctx = render.build_ctx(lead=lead, contact=enr.contact or {"name": enr.name, "email": enr.email},
                            sender=account.user if account else None, account=account, token=token)
     body = render.with_footer(render.merge(html, ctx), token, html)
-    return render.merge(subject, ctx, html=False), body
+    return render.merge(subject, ctx, html=False), body, files
 
 
 def queue_step(campaign, enr):
@@ -214,7 +214,7 @@ def queue_step(campaign, enr):
     step = steps[enr.step]
     msg = Message(account=acct, user=acct.user, lead_id=enr.lead_id, campaign=campaign, enrollment=enr, direction="out",
                   folder="outbox", from_addr=acct.email, to=[enr.email], track=True, scheduled_at=timezone.now())
-    subject, html = render_step(campaign, step, enr, lead, acct, msg.token)
+    subject, html, msg.files = render_step(campaign, step, enr, lead, acct, msg.token)
     # Follow-ups go in the same thread as the first email, like a person replying to themselves.
     prev = Message.objects.filter(enrollment=enr, folder="sent").order_by("sent_at").first()
     if prev and step.get("same_thread", True):
@@ -359,6 +359,16 @@ def tick(sync_every=120):
     from .models import MailSettings
     MailSettings.objects.filter(pk=MailSettings.get().pk).update(worker_seen=timezone.now())
     process_campaigns()
+    try:
+        from . import aifollow
+        aifollow.process()
+    except Exception:
+        log.exception("AI follow-up emails failed")
+    try:
+        from cal import sync as cal_sync
+        cal_sync.tick()  # calendar sync, appointment reminders
+    except Exception:
+        log.exception("calendar pass failed")
     sent = process_outbox()
     unsnooze()
     got = sync_due(sync_every)

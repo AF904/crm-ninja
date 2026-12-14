@@ -14,7 +14,7 @@ CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=["http://
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
-    "rest_framework", "core", "mail", "phone", "aicalls",
+    "rest_framework", "core", "mail", "phone", "aicalls", "cal",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -69,6 +69,8 @@ MISTRAL_TTS_MODEL = env("MISTRAL_TTS_MODEL", default="voxtral-mini-tts-3-0")
 ELEVENLABS_TTS_MODEL = env("ELEVENLABS_TTS_MODEL", default="eleven_flash_v2_5")
 ELEVENLABS_STT_MODEL = env("ELEVENLABS_STT_MODEL", default="scribe_v2_realtime")
 AI_MEDIA_DIR = env("AI_MEDIA_DIR", default=str(BASE_DIR / "media" / "ai"))
+# Email attachments (template files and files added in Compose). The worker needs the same folder.
+MAIL_FILES_DIR = env("MAIL_FILES_DIR", default=str(BASE_DIR / "media" / "mailfiles"))
 # Where browsers reach the voiceai service for the practice page. Empty: the same address as the CRM
 # (wss://<domain>/voice-ai/…, routed by Caddy). Local docker compose sets ws://localhost:8091.
 VOICEAI_PUBLIC_WS = env("VOICEAI_PUBLIC_WS", default="")

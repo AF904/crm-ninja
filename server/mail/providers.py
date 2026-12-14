@@ -3,6 +3,7 @@ import base64
 import email
 import imaplib
 import json
+import os
 import smtplib
 import ssl
 import time
@@ -33,7 +34,17 @@ def bare(values):
     return [parseaddr(v)[1].lower() for v in values or [] if parseaddr(v)[1]]
 
 
-def build_mime(account, *, to, cc, bcc, subject, html, text, in_reply_to="", references="", headers=None, message_id=None):
+def file_path(f):
+    """Where an attachment ({name,path,size,type}) is kept on disk; None when it's missing."""
+    import os
+    from django.conf import settings
+    p = os.path.normpath(os.path.join(settings.MAIL_FILES_DIR, f.get("path") or ""))
+    if not p.startswith(os.path.normpath(settings.MAIL_FILES_DIR)) or not os.path.isfile(p):
+        return None
+    return p
+
+
+def build_mime(account, *, to, cc, bcc, subject, html, text, in_reply_to="", references="", headers=None, message_id=None, files=None):
     m = EmailMessage()
     domain = account.email.split("@")[-1]
     m["Message-ID"] = message_id or make_msgid(domain=domain)
@@ -53,6 +64,13 @@ def build_mime(account, *, to, cc, bcc, subject, html, text, in_reply_to="", ref
         m[k] = v
     m.set_content(text or " ")
     m.add_alternative(html or "<p></p>", subtype="html")
+    for f in files or []:
+        p = file_path(f)
+        if not p:
+            raise MailError(f"The attachment {f.get('name') or ''} is missing. Remove it and attach it again.")
+        maintype, _, subtype = (f.get("type") or "application/octet-stream").partition("/")
+        with open(p, "rb") as fh:
+            m.add_attachment(fh.read(), maintype=maintype or "application", subtype=subtype or "octet-stream", filename=f.get("name") or "file")
     return m
 
 
@@ -142,7 +160,29 @@ def _mailgun(account, method, path, fields=None):
         raise MailError(friendly(e))
 
 
-def send_mailgun(account, *, to, cc, bcc, subject, html, text, in_reply_to="", references="", headers=None, message_id=None):
+def send_mailgun(account, *, to, cc, bcc, subject, html, text, in_reply_to="", references="", headers=None, message_id=None, files=None):
+    if files:  # with attachments, hand Mailgun the whole message
+        m = build_mime(account, to=to, cc=cc, bcc=[], subject=subject, html=html, text=text, in_reply_to=in_reply_to,
+                       references=references, headers=headers, message_id=message_id, files=files)
+        boundary = "crmninja" + base64.b16encode(os.urandom(8)).decode()
+        parts = []
+        for x in list(to) + list(cc or []) + list(bcc or []):
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="to"\r\n\r\n{x}\r\n'.encode())
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="o:tracking"\r\n\r\nno\r\n'.encode())
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="message"; filename="message.mime"\r\nContent-Type: message/rfc822\r\n\r\n'.encode()
+                     + m.as_bytes() + b"\r\n")
+        body = b"".join(parts) + f"--{boundary}--\r\n".encode()
+        req = urllib.request.Request(_mailgun_base(account) + f"/{account.mailgun_domain}/messages.mime", data=body, method="POST")
+        req.add_header("Authorization", "Basic " + base64.b64encode(f"api:{account.secret}".encode()).decode())
+        req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                j = json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            raise MailError(f"Mailgun error {e.code}: {e.read().decode(errors='replace')[:300]}")
+        except Exception as e:
+            raise MailError(friendly(e))
+        return m["Message-ID"]
     frm = formataddr((account.from_name, account.email)) if account.from_name else account.email
     f = [("from", frm), ("subject", subject or ""), ("text", text or " "), ("html", html or "")]
     f += [("to", x) for x in to] + [("cc", x) for x in cc or []] + [("bcc", x) for x in bcc or []]

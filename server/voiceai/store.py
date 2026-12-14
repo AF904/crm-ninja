@@ -406,6 +406,12 @@ def finish(aicall_id, outcome="", summary="", callback_minutes=None, usage=None,
         S.log_activity(a.lead_id, "call", text, a.outcome_name or ("Transferred" if a.transferred else "AI call"),
                        extra={"callId": call.pk, "aiCallId": a.pk, **({"recording": True} if call.recording_url else {})})
         Call.objects.filter(pk=call.pk).update(logged=True, disposition=call.disposition or a.outcome_name, notes=call.notes or a.summary)
+    if a.kind == "dialer" and not failed and a.answered_at and a.outcome:
+        try:
+            from mail import aifollow
+            aifollow.queue(a)
+        except Exception:
+            log.exception("AI follow-up email for call %s failed", a.pk)
 
 
 def new_practice(user, campaign_id=None, voice_id="", voice_name="", setup=False):
@@ -415,6 +421,15 @@ def new_practice(user, campaign_id=None, voice_id="", voice_name="", setup=False
         return None
     return AICall.objects.create(kind="setup" if setup else "practice", user=user, campaign=c, voice_id=voice_id, voice_name=voice_name,
                                  lead_name="Set-up call" if setup else "Practice", status="starting").pk
+
+
+def audit_listen(user_id, aicall_id, what):
+    """Listening in and barging in are written to the audit log."""
+    try:
+        from core.models import AuditLog
+        AuditLog.objects.create(user_id=user_id, action=what[:12], collection="ai_calls", rid=str(aicall_id))
+    except Exception:
+        log.exception("audit failed")
 
 
 def user_from_session(session_key):

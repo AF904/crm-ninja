@@ -37,7 +37,7 @@ def email_js(request):
     return HttpResponse(js, content_type="text/javascript; charset=utf-8", headers={"Cache-Control": "no-store"})
 
 
-APP_FILES = {"admin.js": ("admin.js", "no-store"), "phone.js": ("phone.js", "no-store"),
+APP_FILES = {"admin.js": ("admin.js", "no-store"), "phone.js": ("phone.js", "no-store"), "calendar.js": ("calendar.js", "no-store"),
              "twilio-voice.min.js": ("vendor/twilio-voice.min.js", "max-age=86400")}
 
 
@@ -328,3 +328,40 @@ def admin_audit(request):
 def _label(r):
     d = r.after if isinstance(r.after, dict) else r.before if isinstance(r.before, dict) else {}
     return str(d.get("name") or d.get("text") or d.get("username") or "")[:80]
+
+
+# ---------- Import from Close ----------
+@api_view(["POST"])
+def close_check(request):
+    """Check a Close API key and list its lead Smart Views. The key is not stored."""
+    from . import closeimport as CI
+    if not request.user.is_admin_role:
+        return Response({"detail": "Only Owners and Admins can import from Close."}, status=403)
+    key = (request.data.get("key") or "").strip()
+    if not key:
+        return Response({"detail": "Paste your Close API key."}, status=400)
+    try:
+        who = CI.check_key(key)
+        return Response({**who, "views": CI.list_views(key)})
+    except CI.CloseError as e:
+        return Response({"detail": str(e)}, status=400)
+
+
+@api_view(["GET", "POST"])
+def close_import(request):
+    from . import closeimport as CI
+    if not request.user.is_admin_role:
+        return Response({"detail": "Only Owners and Admins can import from Close."}, status=403)
+    if request.method == "GET":
+        return Response(CI.job_row().data or {})
+    d = request.data
+    key = (d.get("key") or "").strip()
+    parts = [p for p in d.get("parts") or [] if p in ("statuses", "templates", "views")]
+    if not key or not parts:
+        return Response({"detail": "Paste your Close API key and pick what to bring over."}, status=400)
+    try:
+        CI.start(key, request.user, parts, [str(x) for x in d.get("views") or []], bool(d.get("bring_leads")))
+    except CI.CloseError as e:
+        return Response({"detail": str(e)}, status=400)
+    audit(request, "create", "closeimport", "run", None, {"parts": parts, "views": len(d.get("views") or []), "bring_leads": bool(d.get("bring_leads"))})
+    return Response({"ok": True})

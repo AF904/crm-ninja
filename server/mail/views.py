@@ -14,10 +14,10 @@ from rest_framework.response import Response
 
 from core import access
 from core.models import Record, User
-from . import engine, providers, render
+from . import aifollow, engine, providers, render
 from .models import PRESETS, Campaign, Enrollment, MailAccount, MailSettings, Message, Suppression, Template
 
-FOLDERS = ["inbox", "starred", "snoozed", "draft", "scheduled", "outbox", "sent", "archive", "trash", "failed"]
+FOLDERS = ["inbox", "starred", "snoozed", "review", "draft", "scheduled", "outbox", "sent", "archive", "trash", "failed"]
 
 
 def can_write(u):
@@ -42,21 +42,29 @@ def when(v):
 
 
 # ---------- accounts ----------
+def granted_q(u):
+    """Shared mailboxes given to this person, directly or through a team."""
+    return Q(share_users=u) | Q(share_teams__members=u) | Q(share_teams__managers=u)
+
+
 def mailbox_accounts(u):
-    """Mailboxes whose mail this person may read."""
-    q = Q(user=u)
+    """Mailboxes whose mail this person may read: their own, ones shared with them, and (admins) ones shared with everyone."""
+    q = Q(user=u) | granted_q(u)
     if u.is_admin_role:
         q |= Q(shared=True)
-    return MailAccount.objects.filter(q)
+    return MailAccount.objects.filter(pk__in=MailAccount.objects.filter(q).values("pk"))
 
 
 def sendable_accounts(u):
-    return MailAccount.objects.filter(Q(user=u) | Q(shared=True))
+    return MailAccount.objects.filter(pk__in=MailAccount.objects.filter(Q(user=u) | Q(shared=True) | granted_q(u)).values("pk"))
 
 
 def account_json(a, u):
     return {"id": a.id, "provider": a.provider, "label": a.label, "email": a.email, "from_name": a.from_name, "reply_to": a.reply_to,
             "shared": a.shared, "mine": a.user_id == u.id, "owner": a.user.display_name, "username": a.username,
+            "share_users": [str(i) for i in a.share_users.values_list("id", flat=True)],
+            "share_teams": [t.id for t in a.share_teams.all()], "share_team_names": [t.name for t in a.share_teams.all()],
+            "granted": a.user_id != u.id and not a.shared,
             "smtp_host": a.smtp_host, "smtp_port": a.smtp_port, "smtp_security": a.smtp_security, "imap_host": a.imap_host,
             "imap_port": a.imap_port, "sent_folder": a.sent_folder, "sync_enabled": a.sync_enabled, "tls_skip_verify": a.tls_skip_verify, "smtp_username": a.smtp_username, "has_smtp_secret": bool(a.smtp_secret_enc),
             "mailgun_domain": a.mailgun_domain, "mailgun_region": a.mailgun_region, "has_secret": bool(a.secret_enc),
@@ -110,10 +118,11 @@ def meta(request):
     for a in readable:
         counts[a] = Message.objects.filter(account_id=a, folder="inbox", read=False, snoozed_until__isnull=True).count()
     ms = MailSettings.get()
-    return Response({"presets": PRESETS, "accounts": [{**account_json(a, u), "readable": a.id in readable} for a in accts if a.user_id == u.id or a.shared],
+    return Response({"presets": PRESETS, "accounts": [{**account_json(a, u), "readable": a.id in readable} for a in accts],
                      "unread": counts, "settings": {"company": ms.company, "mailing_address": ms.mailing_address, "footer_html": ms.footer_html},
                      "canBlast": u.is_manager_role, "canWrite": can_write(u), "isAdmin": u.is_admin_role,
-                     "public_url": render.public_url(), "now": ts(timezone.now())})
+                     "public_url": render.public_url(), "now": ts(timezone.now()),
+                     "review": Message.objects.filter(aifollow.review_q(u)).count()})
 
 
 @api_view(["POST"])
@@ -127,14 +136,30 @@ def accounts(request):
     except ValueError as e:
         return deny(str(e), 400)
     a.save()
+    apply_grants(a, request.data, u)
     return Response(account_json(a, u))
+
+
+def apply_grants(a, d, u):
+    """Owners and Admins choose who else can read and send from a shared mailbox."""
+    if not u.is_admin_role:
+        return
+    from core.models import Team
+    if "share_users" in d:
+        a.share_users.set(User.objects.filter(pk__in=[int(i) for i in d.get("share_users") or [] if str(i).isdigit()]).exclude(pk=a.user_id))
+    if "share_teams" in d:
+        a.share_teams.set(Team.objects.filter(pk__in=[int(i) for i in d.get("share_teams") or [] if str(i).isdigit()]))
+
+
+def is_shared_box(a):
+    return a.shared or a.share_users.exists() or a.share_teams.exists()
 
 
 @api_view(["PUT", "DELETE"])
 def account(request, aid):
     u = request.user
     a = MailAccount.objects.filter(pk=aid).first()
-    if not a or not (a.user_id == u.id or (a.shared and u.is_admin_role)):
+    if not a or not (a.user_id == u.id or (is_shared_box(a) and u.is_admin_role)):
         return deny("Not found", 404)
     if request.method == "DELETE":
         a.delete()
@@ -144,6 +169,7 @@ def account(request, aid):
     except ValueError as e:
         return deny(str(e), 400)
     a.save()
+    apply_grants(a, request.data, u)
     return Response(account_json(a, u))
 
 
@@ -151,7 +177,7 @@ def account(request, aid):
 def account_test(request, aid):
     u = request.user
     a = MailAccount.objects.filter(pk=aid).first()
-    if not a or not (a.user_id == u.id or (a.shared and u.is_admin_role)):
+    if not a or not (a.user_id == u.id or (is_shared_box(a) and u.is_admin_role)):
         return deny("Not found", 404)
     try:
         return Response({"ok": True, "message": providers.test(a)})
@@ -186,16 +212,75 @@ def msg_json(m, full=False):
          "from": m.from_addr, "to": m.to, "cc": m.cc, "subject": m.subject, "snippet": m.snippet, "date": ts(m.date or m.scheduled_at or m.created_at),
          "scheduled_at": ts(m.scheduled_at), "read": m.read, "starred": m.starred, "snoozed_until": ts(m.snoozed_until),
          "opens": m.opens, "clicks": m.clicks, "first_open_at": ts(m.first_open_at), "error": m.error, "thread": m.thread_key,
-         "attachments": m.attachments, "campaign": m.campaign.name if m.campaign_id else "", "user": m.user_id}
+         "attachments": m.attachments, "files": [pub_file(f) for f in m.files or []],
+         "campaign": m.campaign.name if m.campaign_id else "", "user": m.user_id, "ai_call": m.ai_call, "ai_state": m.ai_state}
     if full:
         d.update({"html": m.html, "text": m.text, "bcc": m.bcc, "message_id": m.message_id})
     return d
 
 
+MAX_FILE = 20 * 1024 * 1024
+
+
+def pub_file(f):
+    return {k: f.get(k) for k in ("name", "path", "size", "type")}
+
+
+def clean_files(files):
+    """Keep only attachment entries that point at files we stored."""
+    out = []
+    for f in files or []:
+        if isinstance(f, dict) and providers.file_path(f):
+            out.append(pub_file(f))
+    return out[:20]
+
+
+def save_upload(fh):
+    import os
+    import uuid
+    from django.conf import settings
+    name = os.path.basename(fh.name or "file")[:150] or "file"
+    sub = uuid.uuid4().hex
+    folder = os.path.join(settings.MAIL_FILES_DIR, sub)
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, name), "wb") as out:
+        for chunk in fh.chunks():
+            out.write(chunk)
+    return {"name": name, "path": f"{sub}/{name}", "size": fh.size, "type": fh.content_type or "application/octet-stream"}
+
+
+@api_view(["POST"])
+def upload_file(request):
+    """Upload an attachment (Compose or a template). Returns {name,path,size,type} to send back with the email."""
+    if not can_write(request.user):
+        return deny()
+    fh = request.FILES.get("file")
+    if not fh:
+        return deny("Pick a file.", 400)
+    if fh.size > MAX_FILE:
+        return deny("Files can be up to 20 MB.", 400)
+    return Response(save_upload(fh))
+
+
+@api_view(["GET"])
+def download_file(request, path):
+    """Open an attachment of a template or of mail this person can read."""
+    from django.http import FileResponse
+    f = {"path": path}
+    p = providers.file_path(f)
+    u = request.user
+    ok = p and (Template.objects.filter(Q(shared=True) | Q(owner=u), files__contains=[{"path": path}]).exists()
+                or readable_messages(u).filter(files__contains=[{"path": path}]).exists())
+    if not ok:
+        return deny("Not found", 404)
+    return FileResponse(open(p, "rb"), as_attachment=True, filename=path.split("/")[-1])
+
+
 def readable_messages(u):
     """Mail from this person's mailboxes, plus mail on leads they can see."""
     leads = access.visible_lead_ids(u)
-    return Message.objects.filter(Q(account__in=mailbox_accounts(u)) | Q(lead_id__in=leads, lead_id__gt="") | Q(user=u, folder__in=["draft", "scheduled", "outbox", "failed"]))
+    return Message.objects.filter(Q(account__in=mailbox_accounts(u)) | Q(lead_id__in=leads, lead_id__gt="") | Q(user=u, folder__in=["draft", "scheduled", "outbox", "failed"])
+                                  | aifollow.review_q(u))
 
 
 def folder_q(folder):
@@ -207,6 +292,7 @@ def folder_q(folder):
         "snoozed": Q(snoozed_until__gt=now),
         "draft": Q(folder="draft"), "scheduled": Q(folder="scheduled"), "outbox": Q(folder="outbox"),
         "sent": Q(folder="sent"), "archive": Q(folder="archive"), "trash": Q(folder="trash"), "failed": Q(folder="failed"),
+        "review": Q(folder="review"),
     }.get(folder, Q(folder="inbox"))
 
 
@@ -216,7 +302,8 @@ def threads(request):
     folder = request.GET.get("folder", "inbox")
     acct = request.GET.get("account", "all")
     q = (request.GET.get("q") or "").strip()
-    qs = Message.objects.filter(account__in=mailbox_accounts(u)) if folder not in ("draft", "scheduled", "outbox", "failed") \
+    qs = Message.objects.filter(account__in=mailbox_accounts(u)) if folder not in ("draft", "scheduled", "outbox", "failed", "review") \
+        else Message.objects.filter(aifollow.review_q(u)) if folder == "review" \
         else Message.objects.filter(Q(user=u) | Q(account__in=mailbox_accounts(u)))
     if acct != "all" and str(acct).isdigit():
         qs = qs.filter(account_id=int(acct))
@@ -295,7 +382,8 @@ def message(request, mid):
     m = readable_messages(u).filter(pk=mid).first()
     if not m:
         return deny("Not found", 404)
-    own = m.user_id == u.id or m.account_id in set(mailbox_accounts(u).values_list("id", flat=True))
+    own = m.user_id == u.id or m.account_id in set(mailbox_accounts(u).values_list("id", flat=True)) \
+        or (m.folder == "review" and Message.objects.filter(aifollow.review_q(u), pk=m.pk).exists())
     if request.method == "GET":
         return Response(msg_json(m, full=True))
     if not own:
@@ -304,7 +392,7 @@ def message(request, mid):
         patch_messages(Message.objects.filter(pk=m.pk), request.data)
         m.refresh_from_db()
         return Response(msg_json(m, full=True))
-    if m.folder in ("draft", "scheduled", "outbox", "failed", "trash"):
+    if m.folder in ("draft", "scheduled", "outbox", "failed", "trash", "review"):
         Record.objects.filter(collection="activities", rid=f"em{m.id}").delete()
         m.delete()
     else:
@@ -339,7 +427,8 @@ def send(request):
         return deny("Add at least one recipient.", 400)
     m = None
     if d.get("draft_id"):
-        m = Message.objects.filter(pk=d["draft_id"], user=u, folder__in=["draft", "scheduled", "failed"]).first()
+        m = Message.objects.filter(pk=d["draft_id"], user=u, folder__in=["draft", "scheduled", "failed"]).first() \
+            or Message.objects.filter(aifollow.review_q(u), pk=d["draft_id"]).first()
     m = m or Message(user=u, direction="out")
     m.account, m.to, m.cc, m.bcc = acct, to, cc, bcc
     m.from_addr = f"{acct.from_name} <{acct.email}>" if acct.from_name else acct.email
@@ -357,6 +446,11 @@ def send(request):
         want = set(providers.bare(to))
         contact = next((c for c in lead.get("contacts") or [] if (c.get("email") or "").lower() in want), None)
     ctx = render.build_ctx(lead=lead, contact=contact or {"email": (providers.bare(to) or [""])[0]}, sender=u, account=acct, token=m.token)
+    files = clean_files(d.get("files"))
+    if "files" not in d and d.get("template_id"):  # older screens: send the template's attachments
+        t = Template.objects.filter(pk=d["template_id"]).filter(Q(shared=True) | Q(owner=u)).first()
+        files = list(t.files or []) if t else []
+    m.files = files
     m.subject = render.merge(d.get("subject") or "", ctx, html=False)[:500]
     m.html = render.merge(d.get("html") or "", ctx)
     m.text = render.html_to_text(m.html)
@@ -369,7 +463,7 @@ def send(request):
         m.lead_id = m.lead_id or orig.lead_id
     sched = when(d.get("schedule_at"))
     if is_draft:
-        m.folder, m.date, m.scheduled_at = "draft", timezone.now(), None
+        m.folder, m.date, m.scheduled_at = ("review" if m.folder == "review" else "draft"), timezone.now(), None
         m.save()
         return Response(msg_json(m, full=True))
     if sched and sched > timezone.now():
@@ -408,7 +502,7 @@ def preview(request):
 # ---------- templates ----------
 def tpl_json(t, u):
     return {"id": t.id, "name": t.name, "category": t.category, "subject": t.subject, "html": t.html, "design": t.design,
-            "shared": t.shared, "mine": t.owner_id == u.id, "owner": t.owner.display_name if t.owner else "",
+            "shared": t.shared, "mine": t.owner_id == u.id, "files": [pub_file(f) for f in t.files or []], "from_close": bool(t.close_id), "owner": t.owner.display_name if t.owner else "",
             "updated_at": ts(t.updated_at), "can_edit": t.owner_id == u.id or u.is_admin_role}
 
 
@@ -429,6 +523,8 @@ def save_tpl(t, d):
     for f in ("name", "category", "subject", "html", "design", "shared"):
         if f in d:
             setattr(t, f, d[f])
+    if "files" in d:
+        t.files = clean_files(d["files"])
     t.name = (t.name or "Untitled template")[:150]
     t.design = t.design if isinstance(t.design, dict) else {}
     t.save()
@@ -649,3 +745,24 @@ def unsubscribe(request, token):
         done = True
     ms = MailSettings.get()
     return page(request, "mail/unsubscribe.html", {"email": email, "done": done, "company": ms.company or "us", "valid": bool(m)})
+
+
+@api_view(["GET", "POST"])
+def review(request):
+    """Emails to Review. GET: how many are waiting. POST {action: approve|discard, ids: [..] or all: true}."""
+    u = request.user
+    qs = Message.objects.filter(aifollow.review_q(u))
+    if request.method == "GET":
+        return Response({"count": qs.count(), "writing": qs.filter(ai_state__in=["writing", "busy"]).count()})
+    if not can_write(u):
+        return deny()
+    d = request.data
+    if not d.get("all"):
+        qs = qs.filter(pk__in=[int(i) for i in d.get("ids") or [] if str(i).isdigit()])
+    if d.get("action") == "approve":
+        n = aifollow.approve(qs)
+        return Response({"ok": True, "count": n})
+    if d.get("action") == "discard":
+        n = qs.update(folder="trash")
+        return Response({"ok": True, "count": n})
+    return deny("Unknown action.", 400)

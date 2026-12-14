@@ -121,6 +121,8 @@ class Conversation:
         self.tasks = set()
         self._next = None
         self._next_at = 0
+        self.held = False    # a manager barged in: the AI stays quiet and keeps listening
+        self.held_heard = []
 
     def now(self):
         return time.monotonic() - self.t0
@@ -272,6 +274,12 @@ class Conversation:
 
     async def _caller_said(self, text, t_end):
         self._line("caller", text, t_end)
+        if self.held:
+            self.held_heard.append(text)
+            if self.spec:
+                await self._cancel(self.spec)
+                self.spec = None
+            return
         spec, self.spec = self.spec, None
         if spec and not spec.cancelled and _norm(spec.user_text) == _norm(text) and not self.current:
             self.brain.commit(spec.msgs)
@@ -458,6 +466,41 @@ class Conversation:
         keys = [k for k, _ in self.cfg["outcomes"]]
         return "callback" if "callback" in keys else ""
 
+    # ---------------- a manager barges in ----------------
+    async def hold(self, who=""):
+        """A manager is talking to the caller now. The AI stops talking and doesn't answer until release()."""
+        if self.held or self.done:
+            return
+        self.held, self.held_heard = True, []
+        if self.current or self.pending_marks:
+            await self.barge_in()
+        if self.spec:
+            await self._cancel(self.spec)
+            self.spec = None
+        self._line("note", f"{who or 'A manager'} joined the call.", self.now())
+
+    async def release(self, who="", say_next=True):
+        """Back to the AI. It learns what the caller said meanwhile and carries on."""
+        if not self.held or self.done:
+            return
+        self.held = False
+        heard = " / ".join(self.held_heard)[-1500:]
+        self._line("note", f"{who or 'The manager'} handed the call back to the AI.", self.now())
+        self.brain.note(f"{who or 'A manager from our team'} just joined the call and talked with the caller themselves. "
+                        + (f"The caller said meanwhile: {heard}. " if heard else "")
+                        + "The manager has left the call now. Carry on naturally from where things stand; don't repeat yourself.")
+        self.last_activity = time.monotonic()
+        self.nudged = False
+        if say_next and not self.ending:
+            self._start("(The manager has handed the call back to you. Continue.)", speculative=False)
+
+    def coach(self, text):
+        """A manager typed advice for the AI. It sees it with the caller's next words."""
+        text = (text or "").strip()[:800]
+        if text and not self.done:
+            self.brain.note(f"Advice from your manager, who is listening (the caller can't hear this): {text}")
+            self._line("note", f"Coach: {text}", self.now())
+
     # ---------------- interruptions and endings ----------------
     async def barge_in(self):
         r, self.current = self.current, None
@@ -519,6 +562,10 @@ class Conversation:
         while not self.done and not self.ending:
             await asyncio.sleep(1)
             el = self.now()
+            if self.held:  # a person is talking: no time limit, no silence checks
+                max_secs = max(max_secs, el + 60)
+                self.last_activity = time.monotonic()
+                continue
             if not warned and el > max_secs - 30:
                 warned = True
                 self.brain.note("Time is nearly up. Wrap up politely in this reply: say goodbye and use end_call.")

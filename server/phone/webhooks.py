@@ -130,7 +130,7 @@ def client(request, p):
     call = Call.objects.create(provider=p, sid=d.get("CallSid", ""), direction="out", kind="manual", from_number=frm, to_number=to,
                                user=user, lead_id=lead_id, lead_name=lead_name or d.get("leadName", ""), contact_name=contact or d.get("contact", ""),
                                status="ringing")
-    kw = {"caller_id": frm, "answer_on_bridge": True, "timeout": 40}
+    kw = {"caller_id": frm, "answer_on_bridge": True, "timeout": 40, "action": P.hook(p, "dial-done", call=call.pk)}
     if st.record_calls:
         kw.update(record="record-from-answer-dual", recording_status_callback=P.hook(p, "recording", call=call.pk))
     dial = Dial(**kw)
@@ -179,7 +179,8 @@ def client_status(request, p):
         u = S.user_from_identity(request.POST.get("To"))
         if u:
             call.user, call.status, call.answered_at, call.seen = u, "in-progress", timezone.now(), True
-            call.save(update_fields=["user", "status", "answered_at", "seen"])
+            call.child_sid = request.POST.get("CallSid", "") or call.child_sid  # the rep's leg, for transfers
+            call.save(update_fields=["user", "status", "answered_at", "seen", "child_sid"])
     return HttpResponse("")
 
 
@@ -187,6 +188,9 @@ def client_status(request, p):
 def inbound_done(request, p):
     call = _call(request)
     st = PhoneSettings.load()
+    if call and (call.meta or {}).get("room"):  # the rep's leg moved to a conference: the caller follows
+        from . import rooms
+        return twiml(rooms.join_twiml(call, "customer"))
     r = VoiceResponse()
     status = request.POST.get("DialCallStatus", "")
     if status == "completed" or not call:
@@ -242,6 +246,11 @@ def dialer_answer(request, p):
         else:
             r.say(c.vm_drop_text)
         r.hangup()
+    elif a == "broadcast":
+        _broadcast(r, p, call, c)
+    elif a == "bc_skip":
+        _say(r, c.abandon_message)
+        r.hangup()
     elif a == "ai":
         from aicalls.models import AICall
         ai = AICall.objects.create(kind="dialer", call=call, campaign=c, lead_id=call.lead_id, lead_name=call.lead_name,
@@ -250,6 +259,90 @@ def dialer_answer(request, p):
     else:
         r.hangup()
     return twiml(r)
+
+
+def _broadcast(r, p, call, c, again=False):
+    """Voice broadcast: the message, then press 1 for an agent / press 9 to stop these calls."""
+    from twilio.twiml.voice_response import Gather
+    g = Gather(num_digits=1, action=P.hook(p, "bc-key", call=call.pk), method="POST", timeout=6)
+    if not again:
+        if c.bc_message_url:
+            g.play(c.bc_message_url)
+        elif c.bc_message_text:
+            g.say(c.bc_message_text)
+    g.say((("Press 1 to speak with someone now. " if c.bc_press1 else "") + "To stop receiving these calls, press 9.").strip())
+    r.append(g)
+    if not again:  # no key: say the options once more
+        r.redirect(P.hook(p, "bc-key", call=call.pk, again=1), method="POST")
+    else:
+        r.hangup()
+
+
+@hook_view
+def bc_key(request, p):
+    """A key pressed during a voice broadcast (or no key: offer the options again)."""
+    call = _call(request)
+    r = VoiceResponse()
+    if not call or not call.campaign:
+        r.hangup()
+        return twiml(r)
+    c = call.campaign
+    digit = request.POST.get("Digits", "")
+    if not digit:
+        if request.GET.get("again"):
+            _broadcast(r, p, call, c, again=True)
+        else:
+            r.hangup()
+        return twiml(r)
+    act = D.broadcast_key(call, digit[:1])
+    a = act["action"]
+    if a == "connect":
+        dial = Dial()
+        dial.conference(act["session"].conference, start_conference_on_enter=True, end_conference_on_exit=False, beep=False)
+        r.append(dial)
+    elif a == "optout":
+        r.say("You won't get these calls any more. Goodbye.")
+        r.hangup()
+    elif a == "no_agent":
+        _say(r, c.bc_no_agent_text or "Sorry, everyone is busy right now. We'll call you back shortly.")
+        r.hangup()
+    else:
+        r.hangup()
+    return twiml(r)
+
+
+# ---------------- conference rooms (transfers, adding people) ----------------
+@hook_view
+def dial_done(request, p):
+    """A browser call's <Dial> ended. If the customer moved to a conference room, the rep joins them."""
+    call = _call(request)
+    if call and (call.meta or {}).get("room") and not call.ended_at:
+        from . import rooms
+        return twiml(rooms.join_twiml(call, "agent"))
+    r = VoiceResponse()
+    r.hangup()
+    return twiml(r)
+
+
+@hook_view
+def room(request, p):
+    """A leg redirected into the call's room."""
+    from . import rooms
+    call = _call(request)
+    if not call:
+        r = VoiceResponse()
+        r.hangup()
+        return twiml(r)
+    return twiml(rooms.join_twiml(call, "customer" if request.GET.get("role") == "customer" else "agent"))
+
+
+@hook_view
+def room_part(request, p):
+    from . import rooms
+    call = _call(request)
+    if call:
+        rooms.part_status(call, request.GET.get("part", ""), request.POST.get("CallStatus", ""), request.POST.get("CallSid", ""))
+    return HttpResponse("")
 
 
 # ---------------- AI agent calls ----------------

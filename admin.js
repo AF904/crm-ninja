@@ -4,7 +4,7 @@
 const C=window.CRM,esc=C.esc,toast=C.toast,api=C.api;
 const $q=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const S={tab:"overview",ov:null,ph:null,tables:null,table:null,tkey:"",tq:"",toff:0,tf:{},audit:null,af:{},dnc:null,search:null,buyP:null,cfg:null,ai:null,voices:null,busy:{}};
-const TABS=[["overview","Overview",null],["users","Users & access","users"],["phone","Phone setup","phone"],["ai","AI calling","!admin"],["audit","Audit log","audit"],["data","Data","*"],["settings","Settings","settings"]];
+const TABS=[["overview","Overview",null],["users","Users & access","users"],["phone","Phone setup","phone"],["ai","AI calling","!admin"],["audit","Audit log","audit"],["data","Data","*"],["close","Import from Close","!admin"],["settings","Settings","settings"]];
 const areas=()=>(C.meInfo&&C.meInfo.areas)||[];
 const has=a=>a==="!admin"?!!C.isAdmin:a==="*"?areas().some(x=>["records","email","phone","calls","dialer","users","audit","settings"].includes(x)):!a||areas().includes(a);
 const sub=()=>{const h=location.hash.slice(1).split("/");return TABS.some(t=>t[0]===h[1])?h[1]:"overview"};
@@ -70,7 +70,7 @@ function mount(M){
  root=$q("#adm-root");bind(root);
  const P=$q("#adm-p");
  if(S.tab==="users")return C.renderUsers(P);
- ({overview:rOverview,phone:rPhone,ai:rAI,audit:rAudit,data:rData,settings:rSettings}[S.tab]||rOverview)(P);
+ ({overview:rOverview,phone:rPhone,ai:rAI,audit:rAudit,data:rData,settings:rSettings,close:rClose}[S.tab]||rOverview)(P);
 }
 function rerender(){if(C.view==="admin")C.render()}
 
@@ -121,6 +121,7 @@ function rPhone(P){
   <label class="cb"><input type="checkbox" name="dnc_check" ${st.dnc_check?"checked":""}> Never call or text numbers on the Do Not Call list</label>
   <label>Opt-out line on the first bulk text<input name="sms_opt_out_text" value="${esc(st.sms_opt_out_text)}"></label>
   <label>Bulk texts per minute<input type="number" name="sms_per_minute" min="1" max="600" value="${st.sms_per_minute}"></label>
+  <label class="cb"><input type="checkbox" name="line_lookup" ${st.line_lookup!==false?"checked":""}> Look up whether numbers are landlines or cell phones (Twilio Lookup, about $0.008 a number, once each)</label><p class="help mute" style="margin:0">Lets AI and voice broadcast campaigns call landlines without consent while cell phones still need it.</p>
   <div><button class="pri">Save calling settings</button> <span class="mute" style="font-size:13px">Phone worker: ${st.workerSeen?(Date.now()-new Date(st.workerSeen)<120000?`<span class="okc">running</span>`:`<span class="warnc">last seen ${ago(st.workerSeen)}</span>`):`<span class="warnc">not started</span>`}</span></div></form></section>
  <section class="box"><h3>Do Not Call list <small class="mute" style="font-size:15px">${d.dncCount.toLocaleString()} numbers</small></h3>
   <form class="btns" id="dncAdd"><input name="number" placeholder="Phone number" style="flex:1 1 160px;width:auto" required><input name="reason" placeholder="Reason (optional)" style="flex:1 1 160px;width:auto"><button class="ghost">Add</button></form>
@@ -335,6 +336,41 @@ async function openAudit(id){
 }
 
 /* ---------- data browser ---------- */
+/* ---------- import from Close ---------- */
+// The Close API key stays in this page only (not saved). Close: Settings > Developer > API keys.
+const CL=S.close={key:"",info:null,views:null,sel:new Set(),parts:new Set(["statuses","templates","views"]),bring:false,job:null,timer:0,busy:false};
+function rClose(P){
+ const j=CL.job,running=j&&j.step&&!j.done;
+ const vs=CL.views||[],live=vs.filter(v=>v.live).length;
+ P.innerHTML=`<div class="set" style="max-width:900px">
+ <section class="box"><h3>Bring things over from Close</h3><p class="mute">Lead statuses, email templates (with their attachments), text templates, and lead Smart Views as Lead Groups. A Smart View that only picks one lead status becomes a live Lead Group (it keeps updating); any other becomes a fixed list of its leads. Running it again updates what it brought before instead of making copies.</p>
+  <form id="clKey" class="btns" style="align-items:end"><label style="flex:1 1 320px">Close API key <span class="mute" style="font-size:12px">(Close: Settings › Developer › API keys. Used for this import only, not saved.)</span><input type="password" autocomplete="off" value="${esc(CL.key)}" placeholder="api_…" required></label><button class="pri" ${CL.busy?"disabled":""}>${CL.busy?"Checking…":CL.info?"Check again":"Connect"}</button></form>
+  ${CL.info?`<p style="margin-top:8px">✓ Connected to <b>${esc(CL.info.org||"Close")}</b>${CL.info.name?` as ${esc(CL.info.name)}`:""}.</p>`:""}
+ </section>
+ ${CL.info?`<section class="box"><h3>What to bring</h3>
+  <label class="cb"><input type="checkbox" data-clpart="statuses" ${CL.parts.has("statuses")?"checked":""}> Lead statuses (added to the Status list; nothing is removed)</label>
+  <label class="cb"><input type="checkbox" data-clpart="templates" ${CL.parts.has("templates")?"checked":""}> Email and text templates, with attachments</label>
+  <label class="cb"><input type="checkbox" data-clpart="views" ${CL.parts.has("views")?"checked":""}> Smart Views as Lead Groups</label>
+  ${CL.parts.has("views")?`<div style="margin:10px 0 0 26px"><p class="mute" style="font-size:13px">${vs.length} lead Smart Views · ${live} can stay live (one status) · ${vs.length-live} become fixed lists. Pick the ones you want.</p>
+   <div class="btns" style="margin:6px 0"><button type="button" class="ghost sm" data-clall="1">Select all</button><button type="button" class="ghost sm" data-clall="0">Select none</button><span class="mute" style="font-size:13px;align-self:center">${CL.sel.size} selected</span></div>
+   <div style="max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 10px">${vs.map(v=>`<label class="cb"><input type="checkbox" data-clview="${esc(v.id)}" ${CL.sel.has(v.id)?"checked":""}> ${esc(v.name)} <span class="mute" style="font-size:12px">${v.live?"live: Status is "+esc(v.live):"fixed list"}</span></label>`).join("")||`<p class="mute">No lead Smart Views in Close.</p>`}</div>
+   <label class="cb" style="margin-top:10px"><input type="checkbox" data-clbring ${CL.bring?"checked":""}> Also bring over leads in these Smart Views that aren't in CRM Ninja yet <span class="mute" style="font-size:12px">(Close has many more leads than CRM Ninja. Without this, fixed lists only hold leads already here. A big Smart View can take a while and makes every lead list slower to load.)</span></label></div>`:""}
+  <div class="btns" style="margin-top:12px"><button class="pri" data-clgo ${running||!CL.parts.size||(CL.parts.has("views")&&!CL.sel.size&&CL.parts.size===1)?"disabled":""}>${running?"Importing…":"Start import"}</button></div>
+ </section>`:""}
+ ${j&&j.step?`<section class="box"><h3>${running?"Importing":"Last import"}</h3><p><b>${esc(j.step)}</b>${j.by?` <span class="mute">· started by ${esc(j.by)} ${ago(j.started)}</span>`:""}</p>${j.error?`<p class="err">⚠ ${esc(j.error)}</p>`:""}
+  <div style="max-height:320px;overflow:auto;font-size:14px">${(j.log||[]).map(x=>`<div style="padding:3px 0;border-bottom:1px solid var(--line)">${esc(x)}</div>`).join("")}</div></section>`:""}
+ </div>`;
+ P.querySelector("#clKey").onsubmit=async e=>{e.preventDefault();CL.key=e.target.querySelector("input").value.trim();CL.busy=true;rClose(P);
+  try{const r=await api("POST","/api/admin/close/check",{key:CL.key});CL.info=r;CL.views=r.views;if(!CL.sel.size)r.views.forEach(v=>CL.sel.add(v.id))}catch(err){CL.info=null;toast(err.message)}CL.busy=false;rClose(P)};
+ P.onchange=e=>{const t=e.target;if(t.dataset.clpart){t.checked?CL.parts.add(t.dataset.clpart):CL.parts.delete(t.dataset.clpart);rClose(P)}else if(t.dataset.clview){t.checked?CL.sel.add(t.dataset.clview):CL.sel.delete(t.dataset.clview);rClose(P)}else if(t.dataset.clbring!==undefined){CL.bring=t.checked}};
+ P.onclick=async e=>{const t=e.target.closest("button");if(!t)return;
+  if(t.dataset.clall){CL.sel=new Set(t.dataset.clall==="1"?vs.map(v=>v.id):[]);rClose(P);return}
+  if(t.dataset.clgo!==undefined){try{await api("POST","/api/admin/close/import",{key:CL.key,parts:[...CL.parts],views:[...CL.sel],bring_leads:CL.bring});toast("Import started");pollClose(P)}catch(err){toast(err.message)}}};
+ if(!CL.job||running)pollClose(P,!CL.job);
+}
+async function pollClose(P,once){clearTimeout(CL.timer);try{CL.job=await api("GET","/api/admin/close/import")}catch(e){return}
+ if(S.tab!=="close"||!document.body.contains(P))return;rClose(P);
+ if(CL.job&&CL.job.step&&!CL.job.done)CL.timer=setTimeout(()=>pollClose(P),1500);else if(CL.job&&CL.job.done&&!once&&CL.job.ok){toast("Close import finished");C.render&&setTimeout(()=>location.reload(),1500)}}
 function rData(P){
  if(!S.tables){P.innerHTML=`<p class="mute">Loading…</p>`;load("tables",async()=>{S.tables=await api("GET","/api/admin/tables")});return}
  if(S.tables.error){P.innerHTML=esc(S.tables.error);return}
@@ -441,7 +477,7 @@ function bind(r){
   if(f.id==="audF"){e.preventDefault();S.af=Object.fromEntries(new FormData(f));loadAudit();return}
   if(f.id==="phSet"){e.preventDefault();const fd=new FormData(f),body={};
    ["recording_notice","voicemail_greeting","default_country","hours_start","hours_end","sms_opt_out_text"].forEach(k=>body[k]=fd.get(k));["ring_secs","sms_per_minute"].forEach(k=>body[k]=+fd.get(k));
-   ["record_calls","calling_hours","dnc_check"].forEach(k=>body[k]=!!fd.get(k));body.default_country=String(body.default_country||"US").toUpperCase();
+   ["record_calls","calling_hours","dnc_check","line_lookup"].forEach(k=>body[k]=!!fd.get(k));body.default_country=String(body.default_country||"US").toUpperCase();
    try{await api("PATCH","/api/phone/settings",body);toast("Calling settings saved")}catch(err){toast(err.message)}reloadPh();return}
   if(f.id==="aiForm"){e.preventDefault();const fd=new FormData(f),body={};Object.keys(AI_INFO).forEach(k=>{const v=String(fd.get(k+"Key")||"").trim();if(v)body[k+"Key"]=v});
    if(!Object.keys(body).length){toast("Paste a key to save it.");return}

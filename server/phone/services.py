@@ -1,6 +1,7 @@
 """Shared phone helpers: number formatting, matching numbers to leads, Do Not Call,
 calling hours, writing calls and texts to the lead's timeline, and sending texts."""
 import datetime
+import logging
 import time
 import uuid
 import zoneinfo
@@ -13,6 +14,8 @@ from django.utils import timezone
 from core.models import Record, User
 from . import providers as P
 from .models import DncEntry, PhoneNumber, PhoneProvider, PhoneSettings, Sms
+
+log = logging.getLogger("phone")
 
 
 def norm(n, country=None):
@@ -154,6 +157,45 @@ def ai_consent(lead_id, phone):
         if isinstance(c, dict) and c.get("consent") and phone in [norm(x, country) for x in [c.get("phone")] + list(c.get("otherPhones") or [])]:
             return True
     return False
+
+
+# ---------------- line type (landline / cell) and the AI / recorded-call consent rule ----------------
+LANDLINE_TYPES = ("landline", "tollFree")   # VoIP numbers are treated like cell phones
+
+
+def line_type(n):
+    """'landline', 'mobile', 'fixedVoip', ... or '' when unknown. Looked up once with Twilio and saved."""
+    from .models import LineType
+    n = norm(n)
+    if not n:
+        return ""
+    got = LineType.objects.filter(number=n).first()
+    if got:
+        return got.type
+    if not PhoneSettings.load().line_lookup:
+        return ""
+    p = PhoneProvider.objects.filter(kind="twilio", enabled=True).order_by("id").first()
+    if not p:
+        return ""
+    try:
+        r = P.get(p).client().lookups.v2.phone_numbers(n).fetch(fields="line_type_intelligence")
+        info = r.line_type_intelligence or {}
+    except Exception as e:  # don't save: try again next time
+        log.warning("line type lookup for %s failed: %s", n, e)
+        return ""
+    t = str(info.get("type") or "unknown")[:20]
+    LineType.objects.update_or_create(number=n, defaults={"type": t, "carrier": str(info.get("carrier_name") or "")[:150]})
+    return t
+
+
+def call_allowed(c, lead_id, phone):
+    """AI and voice broadcast campaigns: may this number get an artificial-voice / recorded call?
+    Yes with the contact's consent; also for landlines when the campaign allows that (business landlines)."""
+    if not c.ai_consent_only:
+        return True
+    if ai_consent(lead_id, phone):
+        return True
+    return bool(c.consent_landlines) and line_type(phone) in LANDLINE_TYPES
 
 
 # ---------------- timeline ----------------

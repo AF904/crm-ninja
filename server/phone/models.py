@@ -92,6 +92,7 @@ class PhoneSettings(models.Model):
     sms_opt_out_text = models.CharField(max_length=120, blank=True, default="Reply STOP to opt out.")
     sms_per_minute = models.PositiveIntegerField(default=30, help_text="Bulk texts sent per minute.")
     worker_seen = models.DateTimeField(null=True, blank=True)
+    line_lookup = models.BooleanField(default=True, help_text="Look up whether numbers are landlines or cell phones (Twilio Lookup, about $0.008 a number, saved). Used by AI and broadcast campaigns.")
 
     @classmethod
     def load(cls):
@@ -101,11 +102,23 @@ class PhoneSettings(models.Model):
         return "Phone settings"
 
 
+class LineType(models.Model):
+    """What kind of line a number is (Twilio Lookup line type intelligence), saved so each number is looked up once."""
+    number = models.CharField(max_length=20, unique=True)
+    type = models.CharField(max_length=20, blank=True, help_text="landline, mobile, fixedVoip, nonFixedVoip, tollFree, unknown...")
+    carrier = models.CharField(max_length=150, blank=True)
+    checked_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.number} {self.type}"
+
+
 class DncEntry(models.Model):
     number = models.CharField(max_length=20, unique=True)
     reason = models.CharField(max_length=120, blank=True)
     source = models.CharField(max_length=20, default="manual", choices=[("manual", "Added by hand"), ("import", "Imported"),
-                                                                        ("sms_stop", "Texted STOP"), ("disposition", "Dialer disposition")])
+                                                                        ("sms_stop", "Texted STOP"), ("disposition", "Dialer disposition"),
+                                                                        ("broadcast", "Pressed 9 on a voice broadcast")])
     added_by = models.ForeignKey(USER, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     at = models.DateTimeField(auto_now_add=True)
 
@@ -119,7 +132,8 @@ class DncEntry(models.Model):
 
 class DialerCampaign(models.Model):
     MODES = [("predictive", "Predictive (several lines per agent)"), ("power", "Power (one line per ready agent)"),
-             ("preview", "Preview (agent sees the lead, then dials)"), ("ai", "AI agent (the AI talks to people who answer)")]
+             ("preview", "Preview (agent sees the lead, then dials)"), ("ai", "AI agent (the AI talks to people who answer)"),
+             ("broadcast", "Voice broadcast (a recorded message; press 1 for an agent)")]
     STATUSES = [("draft", "Draft"), ("running", "Running"), ("paused", "Paused"), ("done", "Finished")]
     AMD = [("connect", "Connect to an agent anyway"), ("hangup", "Hang up"), ("voicemail", "Leave a voicemail message")]
     name = models.CharField(max_length=150)
@@ -168,7 +182,19 @@ class DialerCampaign(models.Model):
     ai_transfer_to = models.CharField(max_length=8, choices=AI_TRANSFER, default="agents")
     ai_transfer_number = models.CharField(max_length=20, blank=True)
     ai_max_minutes = models.PositiveSmallIntegerField(default=5, help_text="The AI wraps up and hangs up after this long.")
-    ai_consent_only = models.BooleanField(default=True, help_text="Only call contacts marked as having agreed to AI calls (suggested; US law needs consent for AI calls to cell phones).")
+    ai_consent_only = models.BooleanField(default=True, help_text="AI and broadcast calls: only call contacts who agreed (suggested; US law needs consent for AI and recorded calls to cell phones).")
+    consent_landlines = models.BooleanField(default=True, help_text="With consent required: landlines can be called without it (business landlines; looked up with Twilio). Cell phones and internet (VoIP) numbers still need consent.")
+    nonconsent_campaign = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+                                            help_text="Leads this campaign can't call (no consent, not a landline) move to this campaign for people to call.")
+    bc_message_text = models.TextField(blank=True, help_text="Voice broadcast: what people hear (read out), unless a recording is given.")
+    bc_message_url = models.URLField(blank=True, help_text="Voice broadcast: a recorded message (MP3 or WAV link).")
+    bc_press1 = models.BooleanField(default=True, help_text="Voice broadcast: press 1 to talk to an agent on this campaign.")
+    bc_no_agent_text = models.CharField(max_length=300, blank=True, default="Sorry, everyone is busy right now. We'll call you back shortly.")
+    bc_voicemail_only = models.BooleanField(default=False, help_text="Voice broadcast: only leave voicemails. People who answer hear a short line and the call ends.")
+    ai_email_tpl = models.PositiveIntegerField(null=True, blank=True, help_text="Email template the AI fills in after a call (mail.Template id). Empty: no follow-up email.")
+    ai_email_from = models.PositiveIntegerField(null=True, blank=True, help_text="Mailbox to send from (mail.MailAccount id). Empty: the lead owner's mailbox.")
+    ai_email_review = models.BooleanField(default=True, help_text="Follow-up emails wait in Emails to Review until someone approves them.")
+    ai_email_outcomes = models.JSONField(default=list, blank=True, help_text="Disposition keys that get an email. Empty: every answered call except Do Not Call.")
     ai_concurrent = models.PositiveSmallIntegerField(default=3, help_text="Most AI calls at the same time (AI mode paces by this instead of ready agents).")
     cur_ratio = models.FloatField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -209,7 +235,7 @@ class DialerLead(models.Model):
     attempts = models.PositiveSmallIntegerField(default=0)
     last_attempt = models.DateTimeField(null=True, blank=True)
     next_at = models.DateTimeField(null=True, blank=True, db_index=True)
-    last_result = models.CharField(max_length=20, blank=True)
+    last_result = models.CharField(max_length=100, blank=True)
     last_disposition = models.CharField(max_length=60, blank=True)
     callback_user = models.ForeignKey(USER, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     held_by = models.ForeignKey("AgentSession", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
@@ -323,3 +349,21 @@ class Sms(models.Model):
 
     def __str__(self):
         return (self.body or "")[:60]
+
+
+class SmsTemplate(models.Model):
+    """A saved text message. Merge fields like {{contact.first_name}} are filled in when it's used."""
+    name = models.CharField(max_length=150)
+    body = models.TextField()
+    shared = models.BooleanField(default=True)
+    owner = models.ForeignKey(USER, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    close_id = models.CharField(max_length=80, blank=True, db_index=True, help_text="Close template it was imported from")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "text template"
+
+    def __str__(self):
+        return self.name

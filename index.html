@@ -64,6 +64,8 @@ body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.s
    <a href="#leads" data-v="leads">Leads</a>
    <a href="#tasks" data-v="tasks">Tasks</a>
    <a href="#email" data-v="email" class="srvonly">Email</a>
+   <a href="#calendar" data-v="calendar" class="srvonly">Calendar</a>
+   <a href="#phone/texts" data-v="texts" class="srvonly">Texts</a>
    <a href="#phone" data-v="phone" class="srvonly">Phone</a>
    <a href="#dialer" data-v="dialer" class="srvonly">Dialer</a>
    <a href="#reports" data-v="reports">Reports</a>
@@ -188,6 +190,9 @@ td[data-l=Phone]{white-space:nowrap}td.nm{cursor:pointer}td.nm b{color:var(--ink
 #drawer:not(.win) .rz:not([data-rz=w]),#drawer.max .rz{display:none}
 @media(max-width:700px){#drawer .rz{display:none}}
 #drawer .dhead h2{font-size:22px;flex:1}
+.lnav{display:inline-flex;align-items:center;gap:4px;margin-right:6px}.lnav button{font-size:20px!important;padding:0 10px!important}.lnav span{font-size:13px;white-space:nowrap;min-width:54px;text-align:center}
+.fstatus select{font-weight:700;border-color:var(--yel);font-size:16px}
+.stpill{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);font-size:13px;white-space:nowrap}
 .wbtns{display:flex;gap:6px;flex:none}.wbtns button{min-height:36px;padding:0 12px;font-size:14px}
 #drawer.win{pointer-events:none}#drawer.win .shade{display:none}
 #drawer.win .sheet{pointer-events:auto;border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 60px #000a;min-width:360px;min-height:260px}
@@ -219,10 +224,11 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
 <div class="ov" id="drawer" aria-hidden="true">
  <div class="shade" data-close></div>
  <aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="dName">
-  <div class="dhead" id="dHead" title="Drag to move · double-click to maximize"><h2 id="dName">New lead</h2><div class="wbtns"><button type="button" class="ghost wopt" id="wDock">Pop out</button><button type="button" class="ghost wopt" id="wMax">Maximize</button><button type="button" class="ghost" data-close>Close</button></div></div>
+  <div class="dhead" id="dHead" title="Drag to move · double-click to maximize"><h2 id="dName">New lead</h2><div class="wbtns"><span class="lnav" id="dNav"><button type="button" class="ghost wopt" id="dPrev" title="Previous lead (k)" aria-label="Previous lead">‹</button><span id="dPos" class="mute"></span><button type="button" class="ghost wopt" id="dNext" title="Next lead (j)" aria-label="Next lead">›</button></span><button type="button" class="ghost wopt" id="wDock">Pop out</button><button type="button" class="ghost wopt" id="wMax">Maximize</button><button type="button" class="ghost" data-close>Close</button></div></div>
   <div class="sbody">
   <form id="f">
    <div class="grid2">
+    <label class="full fstatus">Status<select id="fStatus"></select></label>
     <label class="full">Company or lead name<input id="fName" required></label>
     <label>Stage<select id="fStage"></select></label>
     <label>Deal value ($)<input id="fValue" type="number" min="0" step="1" inputmode="decimal"></label>
@@ -232,7 +238,7 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
     <label>Address<input id="fAddr" placeholder="Street, city, state, zip"></label>
     <label class="full">Tags (comma separated)<input id="fTags" list="tagList" placeholder="hot, restaurant, Q1 campaign"></label>
     <div id="fCustom" class="grid2 full"></div>
-    <label class="full">About<textarea id="fDesc" rows="2"></textarea></label>
+    <label class="full">Notes<textarea id="fDesc" rows="3"></textarea></label>
    </div>
    <h3 style="font-size:18px;margin:16px 0 8px">Contacts</h3>
    <div id="fContacts"></div>
@@ -240,6 +246,10 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
    <div class="btns savebar" style="margin-top:14px"><button class="pri" type="submit" id="fSave">Save lead</button><button type="button" class="danger" id="fDel">Delete lead</button></div>
   </form>
   <div id="dMore">
+   <div class="box srvonly" style="margin-top:14px" id="dMeetBox">
+    <div class="btns" style="align-items:center"><h3 style="flex:1;margin:0">Meetings</h3><button type="button" class="ghost sm" data-calbook>📅 Book a meeting</button></div>
+    <div id="dMeet"></div>
+   </div>
    <div class="box" style="margin-top:14px">
     <h3>Follow-up tasks</h3>
     <div id="dTasks"></div>
@@ -342,18 +352,23 @@ let sortK=LS.get("sortK","updatedAt"),sortD=LS.get("sortD",-1);
 
 /* config */
 const stages=()=>(cfg&&cfg.stages&&cfg.stages.length?cfg.stages:DEF_STAGES);
-const fields=()=>(cfg&&cfg.fields)||[];
+const fields=()=>((cfg&&cfg.fields)||[]).filter(f=>f.k!=="close_status");
+/* Lead Status (the Close statuses). Kept on each lead as l.status; older Close imports kept it in custom.close_status. */
+const statuses=()=>{if(cfg&&Array.isArray(cfg.statuses)&&cfg.statuses.length)return cfg.statuses;const f=((cfg&&cfg.fields)||[]).find(x=>x.k==="close_status");return f?(f.options||[]):[]};
+const statusOf=l=>l.status??((l.custom||{}).close_status)??"";
+const statusOpts=(selv,blank)=>{const L=statuses().slice();if(selv&&!L.includes(selv))L.unshift(selv);return `<option value="">${blank||"No status"}</option>`+L.map(s=>`<option ${s===selv?"selected":""}>${esc(s)}</option>`).join("")};
 const cfields=()=>(cfg&&cfg.contactFields)||[];
 const stg=k=>stages().find(s=>s.k===k)||stages()[0];
 const isOpen=l=>stg(l.stage).t==="open";
-async function saveCfg(c){cfg=c;render();try{await db.doc("config/main").set(c)}catch(e){toast("Couldn't save settings")}}
+async function saveCfg(c){c={...c};if(!(Array.isArray(c.statuses)&&c.statuses.length)&&statuses().length)c.statuses=statuses();
+ const cs=((cfg&&cfg.fields)||[]).find(f=>f.k==="close_status");if(cs&&Array.isArray(c.fields)&&!c.fields.some(f=>f.k==="close_status"))c.fields=[...c.fields,cs];cfg=c;render();try{await db.doc("config/main").set(c)}catch(e){toast("Couldn't save settings")}}
 
 /* lead helpers */
 function contactsOf(l){if(Array.isArray(l.contacts))return l.contacts;if(l.contact||l.phone||l.email)return[{name:l.contact||"",title:"",phone:l.phone||"",email:l.email||""}];return[]}
 const primary=l=>contactsOf(l)[0]||{};
-function nm(id){return id?(names[id]||"Teammate"):"Unassigned"}
+function nm(id){return id==="ai"?"🤖 AI agent":id?(names[id]||"Teammate"):"Unassigned"}
 async function resolveNames(ids){
- if(!user)return;ids=[...new Set(ids.filter(Boolean))].filter(i=>!(i in names));if(!ids.length)return;
+ if(!user)return;ids=[...new Set(ids.filter(Boolean))].filter(i=>i!=="ai"&&!(i in names));if(!ids.length)return;
  try{const ps=await user.profiles(ids);for(const i of ids)names[i]=(ps[i]&&ps[i].name)||"Teammate";render()}catch(e){}
 }
 async function loadPeople(){if(!user)return;try{const hits=await user.search("");people=hits||[];for(const h of people)names[h.id]=h.name||names[h.id]||"Teammate"}catch(e){}}
@@ -368,9 +383,12 @@ function lastContact(l){let m=l.lastContact||0;return m}
 /* filtering */
 let actIndex={};
 function buildIndex(){actIndex={};for(const a of acts){if(a.text)(actIndex[a.leadId]=actIndex[a.leadId]||[]).push(a.text.toLowerCase())}}
+let _idsK="",_idsS=new Set();const idSet=k=>{if(k!==_idsK){_idsK=k;_idsS=new Set(k.split(","))}return _idsS};
 function matches(l,f){
  if(f.q){const s=f.q.toLowerCase();const hay=[l.name,l.source,l.desc,...(l.tags||[]),l.url,l.address,...contactsOf(l).flatMap(c=>[c.name,c.title,c.email,c.phone,...(c.otherPhones||[]),...(c.otherEmails||[]),...Object.values(c.custom||{})]),...Object.values(l.custom||{})].map(x=>String(x||"").toLowerCase()).join(" \u0001 ");
   if(!hay.includes(s)&&!(actIndex[l.id]||[]).some(t=>t.includes(s)))return false}
+ if(f.ids&&!idSet(f.ids).has(l.id))return false;
+ if(f.status==="_none"){if(statusOf(l))return false}else if(f.status&&statusOf(l)!==f.status)return false;
  if(f.stage==="_open"){if(!isOpen(l))return false}else if(f.stage&&l.stage!==f.stage)return false;
  if(f.owner==="_none"){if(l.owner)return false}else if(f.owner&&l.owner!==f.owner)return false;
  if(f.tag&&!(l.tags||[]).includes(f.tag))return false;
@@ -404,8 +422,8 @@ function stats(){
 }
 
 /* routing + render */
-function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(view==="settings")view="leads";wantOpen=h.slice(5);tryOpen();return}if($("drawer").classList.contains("open")&&cur)closeOv("drawer",true);view=["pipeline","leads","tasks","reports","settings","users","email","phone","dialer","admin"].includes(h.split("/")[0])?h.split("/")[0]:"pipeline";if(view==="users"&&serverMode){location.replace("#admin/users");return}["email","admin","phone","dialer"].forEach(v=>{if(view!==v)document.body.classList.remove("v-"+v)});
- document.querySelectorAll("nav a").forEach(a=>{if(a.dataset.v===view||(view==="users"&&a.dataset.v==="admin"))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});render()}
+function setView(){const h=location.hash.slice(1);if(h.startsWith("lead-")){if(view==="settings")view="leads";wantOpen=h.slice(5);tryOpen();return}if($("drawer").classList.contains("open")&&cur)closeOv("drawer",true);view=["pipeline","leads","tasks","reports","settings","users","email","phone","dialer","admin","calendar"].includes(h.split("/")[0])?h.split("/")[0]:"pipeline";if(view==="users"&&serverMode){location.replace("#admin/users");return}["email","admin","phone","dialer","calendar"].forEach(v=>{if(view!==v)document.body.classList.remove("v-"+v)});
+ const onTexts=location.hash.startsWith("#phone/texts");document.querySelectorAll("nav a").forEach(a=>{if((a.dataset.v==="texts"&&onTexts)||(a.dataset.v===view&&!(onTexts&&view==="phone"))||(view==="users"&&a.dataset.v==="admin"))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});render()}
 window.addEventListener("hashchange",setView);
 
 function render(){
@@ -426,6 +444,7 @@ function _render(){
  if(view==="tasks")return renderTasks(M);
  if(view==="admin"){if(window.AdminUI)AdminUI.mount(M);else M.innerHTML=serverMode?`<p class="mute">Loading admin…</p>`:`<div class="box" style="padding:24px"><h2>Admin needs the full version</h2></div>`;return}
  if(view==="phone"||view==="dialer"){if(window.PhoneUI)PhoneUI.mount(M,view);else M.innerHTML=serverMode?`<p class="mute">Loading phone…</p>`:`<div class="box" style="padding:24px"><h2>Phone and dialer need the full version</h2><p class="mute">Run CRM Ninja with Docker (the full version) to connect Twilio or voip.ms.</p></div>`;return}
+ if(view==="calendar"){if(window.CalUI)CalUI.mount(M);else M.innerHTML=serverMode?`<p class="mute">Loading calendar…</p>`:`<div class="box" style="padding:24px"><h2>The calendar needs the full version</h2></div>`;return}
  if(view==="email"){if(window.EmailUI)EmailUI.mount(M);else M.innerHTML=serverMode?`<p class="mute">Loading email…</p>`:`<div class="box" style="padding:24px"><h2>Email needs the full version</h2><p class="mute">Run CRM Ninja with Docker (the full version) to connect mailboxes, send drips and blasts, and build templates.</p></div>`;return}
  if(!leads.length){M.innerHTML=`${impBanner()}<div class="welcome"><h2>Start your pipeline</h2><p>Add a lead by hand, or import a list from Close or a spreadsheet. Everyone you share this with sees the same leads.</p><div><button class="pri" data-new>+ Add a lead</button><button class="ghost" data-import>Import CSV</button></div></div>`;return}
  if(view==="pipeline")renderBoard(M);else renderList(M);
@@ -454,6 +473,8 @@ function filterBar(){
  const g=activeGroup();
  return `<div class="fbar" role="group" aria-label="Filters">
  <select data-group aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${orderedViews().map(v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${esc(v.name)}</option>`).join("")}</select>
+ ${F.ids?`<span class="lab" title="This Lead Group is a fixed list of leads">Fixed list · ${idSet(F.ids).size}</span>`:""}
+ ${statuses().length?`<select data-f="status" aria-label="Status"><option value="">Any status</option><option value="_none" ${F.status==="_none"?"selected":""}>No status</option>${statuses().map(s=>`<option ${s===F.status?"selected":""}>${esc(s)}</option>`).join("")}</select>`:""}
  <select data-f="stage" aria-label="Stage">${`<option value="">All stages</option><option value="_open" ${F.stage==="_open"?"selected":""}>Open stages only</option>`+stages().map(s=>`<option value="${esc(s.k)}" ${s.k===F.stage?"selected":""}>${esc(s.n)}</option>`).join("")}</select>
  <select data-f="owner" aria-label="Owner"><option value="">Any owner</option><option value="_none" ${F.owner==="_none"?"selected":""}>Unassigned</option>${[...new Set([me,...people.map(p=>p.id),...leads.map(l=>l.owner)].filter(Boolean))].map(i=>`<option value="${esc(i)}" ${i===F.owner?"selected":""}>${esc((i===me&&user?"Me – ":"")+nm(i))}</option>`).join("")}</select>
  <select data-f="tag" aria-label="Tag"><option value="">Any tag</option>${tags.map(t=>`<option ${t===F.tag?"selected":""}>${esc(t)}</option>`).join("")}</select>
@@ -467,6 +488,7 @@ function filterBar(){
 
 function renderBoard(M){
  const L=filtered(),t=today();
+ navIds=stages().flatMap(s=>L.filter(l=>(stg(l.stage).k)===s.k).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0)).map(l=>l.id));
  M.innerHTML=filterBar()+`<div class="board">${stages().map(s=>{const cs=L.filter(l=>(stg(l.stage).k)===s.k).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
   return `<section class="col" data-stage="${esc(s.k)}" style="--c:${esc(s.c)}"><h2>${esc(s.n)}<small>${cs.length} · ${money(cs.reduce((a,l)=>a+(+l.value||0),0))}</small></h2>
   ${cs.map(l=>{const nt=openTasksFor(l.id)[0],p=primary(l);return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a><div class="meta"><span>${esc(p.name||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span><span>${(l.tags||[]).slice(0,2).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}</section>`}).join("")}</div>`;
@@ -479,8 +501,8 @@ function setPref(k,v){prefs();if(v===undefined||v===null)delete PREFS[k];else PR
  if(serverMode){prefPending[k]=v??null;clearTimeout(prefT);prefT=setTimeout(()=>{const body=prefPending;prefPending={};api("PUT","/api/prefs",body).catch(()=>{})},600)}else LS.set("prefs",PREFS)}
 
 /* Leads table columns */
-const BASE_COLS=[["name","Lead",230],["contact","Contact",170],["title","Contact title",150],["phone","Phone",160],["email","Email",220],["stage","Stage",160],["value","Value",110],["owner","Owner",160],["source","Source",160],["tags","Tags",170],["lastContact","Last contact",130],["next","Next task",220],["created","Created",120],["updated","Updated",120],["url","Website",200],["address","Address",240],["desc","About",240],["ncontacts","Contacts",100]];
-const STD_COLS=["name","contact","phone","email","stage","value","owner","tags","lastContact","next"];
+const BASE_COLS=[["name","Lead",230],["contact","Contact",170],["title","Contact title",150],["phone","Phone",160],["email","Email",220],["status","Status",180],["stage","Stage",160],["value","Value",110],["owner","Owner",160],["source","Source",160],["tags","Tags",170],["lastContact","Last contact",130],["next","Next task",220],["created","Created",120],["updated","Updated",120],["url","Website",200],["address","Address",240],["desc","Notes",240],["ncontacts","Contacts",100]];
+const STD_COLS=["name","status","contact","phone","email","stage","value","owner","tags","lastContact","next"];
 function allCols(){return[...BASE_COLS,...fields().filter(f=>canSeeF(f)&&!f.hidden).map(f=>["c:"+f.k,f.n,160]),...cfields().filter(f=>canSeeF(f)&&!f.hidden).map(f=>["cc:"+f.k,f.n+" (contact)",160])]}
 const colMeta=()=>Object.fromEntries(allCols().map(([k,n,w])=>[k,{n,w}]));
 function normCols(list){const m=colMeta();let out=(list||[]).filter(c=>c&&m[c.k]).map(c=>({k:c.k,w:Math.max(60,+c.w||m[c.k].w)}));if(!out.some(c=>c.k==="name"))out.unshift({k:"name",w:m.name.w});return out}
@@ -493,6 +515,7 @@ let colPop=false,dragCol=null;
 const dShort=t=>t?new Date(t).toLocaleDateString([], {month:"short",day:"numeric",year:"2-digit"}):"";
 function cellHTML(l,k){const p=primary(l);
  switch(k){
+  case"status":return statusOf(l)?`<span class="stpill">${esc(statusOf(l))}</span>`:"";
   case"name":return `<a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a>${contactsOf(l).length>1?` <span class="mute" style="font-size:13px">+${contactsOf(l).length-1}</span>`:""}`;
   case"contact":return esc(p.name||"");case"title":return esc(p.title||"");case"phone":{const ph=(p.phone||"").replace(/[^\d+]/g,"");return ph?`<a class="tel" href="tel:${esc(ph)}" data-lid="${esc(l.id)}" data-cname="${esc(p.name||"")}" title="Call ${esc(p.name||showPhone(p.phone))}">📞 ${esc(showPhone(p.phone))}</a>`:esc(p.phone||"")}case"email":return esc(p.email||"");
   case"stage":return `<select data-istage="${esc(l.id)}" aria-label="Stage">${stageOpts(stg(l.stage).k)}</select>`;
@@ -508,7 +531,7 @@ function cellHTML(l,k){const p=primary(l);
  if(k.startsWith("c:"))return esc((l.custom||{})[k.slice(2)]??"");
  if(k.startsWith("cc:"))return esc((p.custom||{})[k.slice(3)]??"");
  return ""}
-function sortVal(l,k){const p=primary(l);if(k.startsWith("c:")){const v=(l.custom||{})[k.slice(2)];return typeof v==="number"?v:String(v??"").toLowerCase()}if(k.startsWith("cc:"))return String((p.custom||{})[k.slice(3)]??"").toLowerCase();switch(k){case"title":return(p.title||"").toLowerCase();case"source":return(l.source||"").toLowerCase();case"created":return l.createdAt||0;case"updated":return l.updatedAt||0;case"url":return(l.url||"").toLowerCase();case"address":return(l.address||"").toLowerCase();case"desc":return(l.desc||"").toLowerCase();case"ncontacts":return contactsOf(l).length;case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
+function sortVal(l,k){const p=primary(l);if(k.startsWith("c:")){const v=(l.custom||{})[k.slice(2)];return typeof v==="number"?v:String(v??"").toLowerCase()}if(k.startsWith("cc:"))return String((p.custom||{})[k.slice(3)]??"").toLowerCase();switch(k){case"status":return statusOf(l).toLowerCase();case"title":return(p.title||"").toLowerCase();case"source":return(l.source||"").toLowerCase();case"created":return l.createdAt||0;case"updated":return l.updatedAt||0;case"url":return(l.url||"").toLowerCase();case"address":return(l.address||"").toLowerCase();case"desc":return(l.desc||"").toLowerCase();case"ncontacts":return contactsOf(l).length;case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
 function colPopHTML(){const cur=curCols(),on=new Set(cur.map(c=>c.k)),all=allCols();
  return `<div class="colpop" role="dialog" aria-label="Choose columns"><div class="colhead"><b>Columns</b><span class="mute" style="font-size:13px">${on.size} shown · drag headers to reorder · drag edges to resize</span></div>
  <input type="search" placeholder="Find a field…" data-colq aria-label="Find a field" value="${esc(colQ)}">
@@ -520,6 +543,7 @@ let colQ="";
 function renderList(M){
  const emp=v=>v===""||v===null||v===undefined;
  const L=filtered().sort((a,b)=>{const x=sortVal(a,sortK),y=sortVal(b,sortK);if(emp(x)!==emp(y))return emp(x)?1:-1;return(x<y?-1:x>y?1:0)*sortD});
+ navIds=L.map(l=>l.id);
  const visSel=L.filter(l=>sel.has(l.id));
  const list=orderedViews();resolveNames(list.map(v=>v.createdBy));
  M.innerHTML=`<div class="lwrap"><aside class="lists"><div class="ghead"><h3>Lead Groups</h3>${list.length>1?`<select data-gsort aria-label="Sort Lead Groups"><option value="">Sort…</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="owner">Owner</option></select>`:""}</div>
@@ -539,7 +563,7 @@ function renderList(M){
  <tbody>${(()=>{const C=curCols(),m=colMeta();return L.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")})()}</tbody></table></div>
  ${L.length?"":`<p class="empty">No leads match these filters.</p>`}</div></div>`;
 }
-const blankF=()=>({q:"",stage:"",owner:"",tag:"",source:"",contacted:"",task:"",vmin:"",vmax:""});
+const blankF=()=>({q:"",status:"",ids:"",stage:"",owner:"",tag:"",source:"",contacted:"",task:"",vmin:"",vmax:""});
 
 function renderTasks(M){
  const t=today();let T=tasks.slice();
@@ -619,6 +643,10 @@ function renderSettings(M){
   ${draftStages.map((s,i)=>`<div class="srow"><input type="text" value="${esc(s.n)}" data-sn="${i}" aria-label="Stage name"><input type="color" value="${esc(s.c)}" data-sc="${i}" aria-label="Colour"><select data-st="${i}" aria-label="Type"><option value="open" ${s.t==="open"?"selected":""}>Open</option><option value="won" ${s.t==="won"?"selected":""}>Won</option><option value="lost" ${s.t==="lost"?"selected":""}>Lost</option></select><button class="sm ghost" data-sup="${i}" aria-label="Move up" ${i?"":"disabled"}>↑</button><button class="sm ghost" data-sdn="${i}" aria-label="Move down" ${i<draftStages.length-1?"":"disabled"}>↓</button><button class="sm danger" data-sdel="${i}" ${cnt(s.k)||draftStages.length<2?"disabled":""} title="${cnt(s.k)} leads">✕</button></div>`).join("")}
   <div class="btns" style="margin-top:8px"><button class="ghost sm" data-sadd>+ Add stage</button><button class="pri sm" data-ssave>Save stages</button><button class="ghost sm" data-sreset>Undo changes</button></div>
  </section>
+ <section class="box"><h3>Lead statuses</h3><p class="mute">The Status picked at the top of each lead (from Close). One per line, in the order you want them. Call results (dispositions) are separate.</p>
+  <textarea id="stList" rows="8" style="font-family:inherit">${esc(statuses().join("\n"))}</textarea>
+  <div class="btns" style="margin-top:8px"><button class="pri sm" data-stsave>Save statuses</button><span class="mute" style="font-size:13px;align-self:center">${statuses().length} statuses · ${leads.filter(l=>statusOf(l)).length} leads have one</span></div>
+ </section>
  <section class="box"><h3>Custom fields</h3><p class="mute">Rename, change type, hide, or hide when empty. Set who can see and edit each field${serverMode?" (enforced by the server)":" (enforced in the full version)"}. Hiding keeps the data. <b>Delete</b> permanently erases the field and its data from every lead (admins only).</p>
   ${fieldEditor(draftFields,"f",fields())}
   <div class="btns" style="margin-top:8px"><button class="ghost sm" data-fadd>+ Add field</button><button class="pri sm" data-fsave>Save fields</button></div>
@@ -658,7 +686,14 @@ document.addEventListener("change",e=>{const i=e.target;if(!(i.matches&&i.matche
  const parts=i.dataset.cf?[i.value]:i.value.split(",");const ok=parts.every(x=>phoneOk(x.trim()));
  if(ok)i.value=parts.map(x=>showPhone(fixPhone(x.trim()))).filter(Boolean).join(", ");i.classList.toggle("bad-phone",!ok);i.title=ok?"":"This doesn't look like a whole phone number"});
 function readContacts(){return [...document.querySelectorAll("#fContacts .crow")].map(readContactRow).filter(c=>c.name||c.phone||c.email||c.title||(c.otherPhones||[]).length||(c.otherEmails||[]).length||Object.keys(c.custom||{}).length)}
-let showAllNow=false,actF="all";
+let showAllNow=false,actF="all",navIds=[],formDirty=false;
+/* next / previous lead, in the order the Leads table or Pipeline last showed them */
+function navList(){const ids=navIds.filter(id=>leads.some(l=>l.id===id));return ids.length?ids:filtered().map(l=>l.id)}
+function drawNav(){const L=navList(),i=cur?L.indexOf(cur.id):-1;$("dNav").style.display=cur&&L.length>1&&i>=0?"":"none";
+ if(i<0)return;$("dPos").textContent=`${(i+1).toLocaleString()} of ${L.length.toLocaleString()}`;$("dPrev").disabled=i===0;$("dNext").disabled=i===L.length-1}
+function stepLead(d){if(!cur)return;const L=navList(),i=L.indexOf(cur.id),n=L[i+d];if(i<0||!n)return;
+ if(formDirty&&!confirm("You have unsaved changes on this lead. Leave without saving?"))return;
+ try{history.replaceState(null,"",leadHref(n))}catch(e){}openLead(n)}
 const RANKS={viewer:0,rep:1,manager:2,admin:3,owner:3},NEEDS={"":0,everyone:0,manager:2,admin:3};
 const myRank=()=>serverMode?(RANKS[role]??1):3;
 const canSeeF=f=>myRank()>=(NEEDS[f.view||""]||0);
@@ -677,13 +712,13 @@ function customInputs(l){const n=hiddenCount(l);return `<label class="showall fu
  if(f.type==="select")return `<label>${esc(f.n)}${lockTag(f)}<select data-cust="${esc(f.k)}"${dis}><option value=""></option>${(f.options||[]).map(o=>`<option ${o===v?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
  return `<label>${esc(f.n)}${lockTag(f)}<input data-cust="${esc(f.k)}" type="${f.type==="number"?"number":f.type==="date"?"date":"text"}" value="${esc(v)}"${dis}></label>`}).join("")}
 async function openLead(id){
- cur=id?leads.find(l=>l.id===id):null;const l=cur||{stage:stages()[0].k,owner:me};showAllNow=!!l.showAllFields;actF="all";
+ cur=id?leads.find(l=>l.id===id):null;formDirty=false;const l=cur||{stage:stages()[0].k,owner:me};showAllNow=!!l.showAllFields;actF="all";
  $("dName").textContent=cur?cur.name:"New lead";
- $("fName").value=l.name||"";$("fStage").innerHTML=stageOpts(stg(l.stage).k);$("fValue").value=l.value||"";$("fSource").value=l.source||"";$("fDesc").value=l.desc||"";$("fUrl").value=l.url||"";$("fAddr").value=l.address||"";$("fTags").value=(l.tags||[]).join(", ");
+ $("fStatus").innerHTML=statusOpts(statusOf(l));$("fName").value=l.name||"";$("fStage").innerHTML=stageOpts(stg(l.stage).k);$("fValue").value=l.value||"";$("fSource").value=l.source||"";$("fDesc").value=l.desc||"";$("fUrl").value=l.url||"";$("fAddr").value=l.address||"";$("fTags").value=(l.tags||[]).join(", ");
  $("fCustom").innerHTML=customInputs(l);
  const cs=contactsOf(l);$("fContacts").innerHTML=(cs.length?cs.map((c,i)=>contactRow(c,i)):[contactRow({},"new")]).join("");
  $("fDel").style.display=cur?"":"none";$("dMore").style.display=cur?"":"none";$("fSave").textContent=cur?"Save changes":"Create lead";
- $("fOwner").innerHTML=ownerOpts(l.owner||"");drawDetail();openOv("drawer");setTimeout(()=>$("fName").focus(),30);
+ $("fOwner").innerHTML=ownerOpts(l.owner||"");drawDetail();drawNav();if(cur&&window.CalUI)CalUI.leadBox(cur.id);const wasOpen=$("drawer").classList.contains("open");openOv("drawer");if(!wasOpen)setTimeout(()=>$("fName").focus(),30);
  await loadPeople();$("fOwner").innerHTML=ownerOpts($("fOwner").value||l.owner||"");
 }
 /* lead window: dock / floating / maximized */
@@ -741,6 +776,7 @@ function readForm(old){
  const now=Date.now(),custom={...(old.custom||{})};document.querySelectorAll("[data-cust]").forEach(i=>{if(i.value!=="")custom[i.dataset.cust]=i.type==="number"?+i.value:i.value;else delete custom[i.dataset.cust]});
  const d={...strip(old),name:$("fName").value.trim(),contacts:readContacts(),stage:$("fStage").value,value:+$("fValue").value||0,owner:$("fOwner").value,source:$("fSource").value.trim(),desc:$("fDesc").value.trim(),url:$("fUrl").value.trim(),address:$("fAddr").value.trim(),
   tags:[...new Set($("fTags").value.split(",").map(s=>s.trim()).filter(Boolean))],custom,showAllFields:showAllNow,createdAt:old.createdAt||now,createdBy:old.createdBy||me||"",updatedAt:now,wonAt:old.wonAt||0,lastContact:old.lastContact||0};
+ d.status=$("fStatus").value;delete d.custom.close_status;
  delete d.contact;delete d.phone;delete d.email;
  if(stg(d.stage).t==="won"&&stg(old.stage||"").t!=="won")d.wonAt=now;
  return d;
@@ -751,6 +787,7 @@ async function saveLead(e){
  if(!d.name){$("fName").focus();return}
  try{await putLead(id,d);
   if(cur&&old.stage!==d.stage)logAct(id,"stage","",`${stg(old.stage).n} → ${stg(d.stage).n}`);
+  formDirty=false;
   if(!cur){cur={id,...d};try{history.replaceState(null,"",leadHref(id))}catch(e){}$("dName").textContent=d.name;$("fDel").style.display="";$("dMore").style.display="";$("fSave").textContent="Save changes";drawDetail();toast("Lead created")}else{$("dName").textContent=d.name;toast("Saved")}}
  catch(err){toast(serverMode&&err&&err.message?err.message:"Couldn't save. You may only have view access.")}
 }
@@ -905,6 +942,12 @@ $("addLead").onclick=()=>openLead(null);$("importBtn").onclick=openImport;
 $("addContact").onclick=()=>{$("fContacts").insertAdjacentHTML("beforeend",contactRow({},"new"));$("fContacts").lastElementChild.querySelector("input").focus()};
 $("q").value=F.q||"";
 let qt=0;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{setF({q:e.target.value.trim()});if(view==="tasks"||view==="settings")location.hash="#leads"},150)});
+$("dPrev").onclick=()=>stepLead(-1);$("dNext").onclick=()=>stepLead(1);
+$("f").addEventListener("input",()=>{formDirty=true});$("f").addEventListener("change",()=>{formDirty=true});
+document.addEventListener("keydown",e=>{if(!$("drawer").classList.contains("open")||!cur||e.ctrlKey||e.metaKey||e.altKey)return;const t=e.target;
+ if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
+ if(["dupOv","fdelOv","saveList","imp"].some(id=>$(id).classList.contains("open")))return;
+ if(e.key==="j"||e.key==="ArrowRight"&&e.shiftKey){e.preventDefault();stepLead(1)}else if(e.key==="k"||e.key==="ArrowLeft"&&e.shiftKey){e.preventDefault();stepLead(-1)}});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")["dupOv","fdelOv","saveList","imp","drawer"].forEach(id=>$(id).classList.contains("open")&&closeOv(id));
  if(e.key==="Enter"){const c=e.target.closest&&e.target.closest(".card,[data-open]");if(c&&!e.target.matches("input,select,textarea,a"))location.hash=leadHref(c.dataset.id||c.dataset.open)}});
 $("tf").addEventListener("submit",async e=>{e.preventDefault();const text=$("tText").value.trim();if(!text||!cur)return;
@@ -983,6 +1026,7 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-sdn]")){const n=i("data-sdn");[draftStages[n+1],draftStages[n]]=[draftStages[n],draftStages[n+1]];render();return}
  if(t.closest("[data-sdel]")){draftStages.splice(i("data-sdel"),1);render();return}
  if(t.closest("[data-sreset]")){draftStages=null;render();return}
+ if(t.closest("[data-stsave]")){const L=[...new Set($("stList").value.split("\n").map(x=>x.trim()).filter(Boolean))];await saveCfg({...(cfg||{}),statuses:L});toast(`Saved ${L.length} statuses`);return}
  if(t.closest("[data-ssave]")){if(!draftStages.some(s=>s.t==="open")){toast("Keep at least one open stage");return}const ks=new Set(draftStages.map(s=>s.k));if(leads.some(l=>!ks.has(l.stage)&&l.stage)){toast("Move leads out of removed stages first");return}
   await saveCfg({...(cfg||{}),stages:draftStages.map(s=>({...s,n:s.n.trim()||"Stage"})),fields:fields(),contactFields:cfields()});draftStages=null;toast("Stages saved");return}
  if(t.closest("[data-fadd]")){draftFields.push({k:"f"+uid().slice(0,8),n:"",type:"text",options:[]});render();return}
@@ -1106,7 +1150,7 @@ async function start(){
  const lt=setTimeout(()=>{if(!ready.l)$("msg").textContent="Still waiting for your team's data. Check your connection, or make sure you're signed in to Claude."},10000);
  if(typeof claude==="undefined"){
   let m=null;try{const r=await fetch("/api/me",{credentials:"same-origin"});if(r.ok&&(r.headers.get("content-type")||"").includes("json"))m=await r.json();else if(r.status===401||r.status===403){location.href="/login/?next="+encodeURIComponent(location.pathname+location.hash);return}}catch(e){}
-  if(m){serverMode=true;meInfo=m;db=serverDb();user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render);for(const f of ["email.js","admin.js","phone.js"]){const es=document.createElement("script");es.src="/app/"+f;es.onload=()=>{if(["email","admin","phone","dialer"].includes(view))render()};document.head.appendChild(es)}}
+  if(m){serverMode=true;meInfo=m;db=serverDb();user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render);for(const f of ["email.js","admin.js","phone.js","calendar.js"]){const es=document.createElement("script");es.src="/app/"+f;es.onload=()=>{if(["email","admin","phone","dialer","calendar"].includes(view))render();if(f==="calendar.js"&&cur&&window.CalUI)CalUI.leadBox(cur.id)};document.head.appendChild(es)}}
   else{db=localDb();me="local";names.local="Me"}}
  else{
   try{db=await claude.use("db")}catch(e){db=null}

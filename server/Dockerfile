@@ -4,7 +4,7 @@ WORKDIR /app/server
 COPY server/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY server/ /app/server/
-COPY index.html email.js admin.js phone.js /app/
+COPY index.html email.js admin.js phone.js calendar.js /app/
 COPY vendor/ /app/vendor/
 RUN python manage.py collectstatic --noinput -v 0
 EXPOSE 8000

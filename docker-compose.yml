@@ -44,6 +44,8 @@ services:
       context: .
       dockerfile: server/Dockerfile
     command: ["sh", "-c", "sleep 8 && python manage.py mail_worker"]
+    volumes:
+      - crmninja_media:/app/server/media  # email attachments
     env_file:
       - path: .env
         required: false

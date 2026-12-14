@@ -5,6 +5,7 @@ from core import views
 from mail import views as mv
 from core import adminapi as aa
 from phone import views as pv
+from cal import views as cv
 from phone import webhooks as wh
 from aicalls import views as av
 
@@ -25,6 +26,8 @@ urlpatterns = [
     path("api/admin/teams/<int:tid>", views.admin_team),
     path("api/admin/settings", views.admin_settings),
     path("api/admin/audit", views.admin_audit),
+    path("api/admin/close/check", views.close_check),
+    path("api/admin/close/import", views.close_import),
     path("app/email.js", views.email_js),
     path("app/<str:name>", views.app_file),
     # Admin screen
@@ -50,6 +53,20 @@ urlpatterns = [
     path("api/phone/sms/thread", pv.sms_thread),
     path("api/phone/sms/send", pv.sms_send),
     path("api/phone/sms/bulk", pv.sms_bulk),
+    path("api/cal/events", cv.events),
+    path("api/cal/events/<int:aid>", cv.event),
+    path("api/cal/lead/<str:lead_id>", cv.lead_events),
+    path("api/cal/accounts", cv.accounts),
+    path("api/cal/accounts/<int:aid>", cv.account),
+    path("api/cal/connect/<str:provider>", cv.connect),
+    path("api/cal/settings", cv.cal_settings),
+    path("api/cal/calendly", cv.calendly_connect),
+    path("cal/oauth/<str:provider>/callback", cv.oauth_callback),
+    path("cal/calendly", cv.calendly_hook),
+    path("api/phone/live-call", pv.live_call),
+    path("api/phone/calls/<int:cid>/room", pv.call_room),
+    path("api/phone/sms/templates", pv.sms_templates),
+    path("api/phone/sms/templates/<int:tid>", pv.sms_template),
     path("api/phone/admin", pv.admin_overview),
     path("api/phone/providers", pv.providers),
     path("api/phone/providers/<int:pid>", pv.provider),
@@ -90,8 +107,12 @@ urlpatterns = [
     path("tw/<int:pid>/client-status", wh.client_status),
     path("tw/<int:pid>/vm-done", wh.vm_done),
     path("tw/<int:pid>/dialer", wh.dialer_answer),
+    path("tw/<int:pid>/bc-key", wh.bc_key),
     path("tw/<int:pid>/status", wh.status),
     path("tw/<int:pid>/recording", wh.recording),
+    path("tw/<int:pid>/dial-done", wh.dial_done),
+    path("tw/<int:pid>/room", wh.room),
+    path("tw/<int:pid>/room-part", wh.room_part),
     path("tw/<int:pid>/ai", wh.ai_answer),
     path("tw/<int:pid>/ai-transfer", wh.ai_transfer),
     path("tw/<int:pid>/ai-transfer-done", wh.ai_transfer_done),
@@ -109,6 +130,9 @@ urlpatterns = [
     path("api/mail/messages/<int:mid>", mv.message),
     path("api/mail/lead/<str:lead_id>", mv.lead_mail),
     path("api/mail/send", mv.send),
+    path("api/mail/review", mv.review),
+    path("api/mail/files", mv.upload_file),
+    path("api/mail/files/<path:path>", mv.download_file),
     path("api/mail/preview", mv.preview),
     path("api/mail/templates", mv.templates),
     path("api/mail/templates/<int:tid>", mv.template),

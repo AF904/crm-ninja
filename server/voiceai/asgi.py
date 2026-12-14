@@ -3,6 +3,10 @@
   GET  /voice-ai/health     is it up
   WS   /voice-ai/stream     Twilio Media Streams (bidirectional). The call's <Stream> carries a signed,
                             single-use token as a custom parameter; anything else is refused.
+  WS   /voice-ai/listen     a manager listens to a live AI phone call, and can barge in (talk to the caller
+                            while the AI waits), coach the AI, or hand the call back. Signed-in users with
+                            dialer or admin access, same-site Origin only. Audio out: 1 tag byte (1 caller,
+                            2 AI, 3 another manager) + 8 kHz mu-law. Audio in (barging): 16 kHz 16-bit PCM.
   WS   /voice-ai/practice   the browser practice page (signed-in users with dialer or admin access;
                             same-site Origin only). Mic audio in (16 kHz 16-bit PCM), AI audio out
                             (24 kHz float32 PCM), plus JSON events for the live transcript.
@@ -30,7 +34,7 @@ from starlette.routing import Route, WebSocketRoute  # noqa: E402
 from starlette.websockets import WebSocket, WebSocketDisconnect  # noqa: E402
 
 from . import store  # noqa: E402
-from .audio import PhoneEncoder  # noqa: E402
+from .audio import PhoneEncoder, mulaw_encode  # noqa: E402
 from .engine import SPEECH_ERRORS, Conversation  # noqa: E402
 from .store import db  # noqa: E402
 
@@ -79,6 +83,20 @@ class Sender:
                 pass
 
 
+# Live phone calls in this process, by AICall id, so managers can listen in. (One uvicorn process: see the
+# docstring. With several workers a listener would have to land on the right one.)
+LIVE = {}
+
+
+def pcm16_to_mulaw8k(b):
+    """16 kHz 16-bit PCM from the browser -> 8 kHz mu-law for the phone (average pairs: a simple low-pass)."""
+    import numpy as np
+    x = np.frombuffer(b[: len(b) - len(b) % 4], dtype="<i2").astype(np.float64) / 32768.0
+    if not len(x):
+        return b""
+    return mulaw_encode((x[0::2] + x[1::2]) / 2)
+
+
 # ---------------- Twilio ----------------
 class TwilioTransport:
     def __init__(self, ws):
@@ -88,19 +106,40 @@ class TwilioTransport:
         self.enc = PhoneEncoder()
         self.id = None
         self.conv = None
+        self.listeners = set()  # Senders of managers listening
+        self.barger = None      # the listener who is talking to the caller now
+
+    async def to_listeners(self, tag, mulaw):
+        for s in list(self.listeners):
+            if s.closed:
+                self.listeners.discard(s)
+            elif s is not self.barger or tag != 3:
+                await s.bytes(bytes([tag]) + mulaw)
+
+    async def manager_audio(self, sender, pcm):
+        if self.barger is not sender:
+            return
+        mulaw = pcm16_to_mulaw8k(pcm)
+        if mulaw:
+            await self._media(mulaw)
+            await self.to_listeners(3, mulaw)
 
     async def send_audio(self, pcm):
         frames = self.enc.feed(pcm)
         if frames:
-            await self._media(b"".join(frames))
+            await self._media(b"".join(frames), ai=True)
 
-    async def _media(self, mulaw):
+    async def _media(self, mulaw, ai=False):
+        if ai and self.barger:
+            return  # a manager has the floor
         await self.out.text({"event": "media", "streamSid": self.stream, "media": {"payload": base64.b64encode(mulaw).decode()}})
+        if ai and self.listeners:
+            await self.to_listeners(2, mulaw)
 
     async def end_of_reply(self, mark):
         rest = self.enc.flush()
         if rest:
-            await self._media(b"".join(rest))
+            await self._media(b"".join(rest), ai=True)
         await self.out.text({"event": "mark", "streamSid": self.stream, "mark": {"name": mark}})
 
     async def clear(self):
@@ -136,6 +175,7 @@ class TwilioTransport:
                         await self.hangup()
                         return
                     self.conv = Conversation(cfg, self, "pcm_mulaw", 8000)
+                    LIVE[self.id] = self
                     try:
                         await self.conv.start()
                     except SPEECH_ERRORS as e:
@@ -143,7 +183,10 @@ class TwilioTransport:
                         await self.hangup()
                         return
                 elif ev == "media" and self.conv:
-                    await self.conv.audio_in(base64.b64decode((m.get("media") or {}).get("payload") or ""))
+                    chunk = base64.b64decode((m.get("media") or {}).get("payload") or "")
+                    await self.conv.audio_in(chunk)
+                    if self.listeners:
+                        await self.to_listeners(1, chunk)
                 elif ev == "mark" and self.conv:
                     self.conv.played((m.get("mark") or {}).get("name"))
                 elif ev == "stop":
@@ -154,6 +197,10 @@ class TwilioTransport:
             log.exception("media stream failed")
             error = f"{type(e).__name__}: {e}"
         finally:
+            LIVE.pop(self.id, None)
+            for s in list(self.listeners):
+                await s.text({"type": "ended"})
+                await s.close()
             if self.conv:
                 await self.conv.close(error)
             elif self.id and error:
@@ -266,6 +313,69 @@ async def practice(ws: WebSocket):
         await out.close()
 
 
+async def listen(ws: WebSocket):
+    """A manager listens to a live AI call. Text messages: {type: barge|release|coach|takeover, text}."""
+    if not origin_ok(ws):
+        await ws.close(1008)
+        return
+    user = await db(store.user_from_session)(ws.cookies.get(settings.SESSION_COOKIE_NAME))
+    if not user:
+        await ws.close(1008)
+        return
+    await ws.accept()
+    out = Sender(ws)
+    aid = int(ws.query_params.get("ai")) if (ws.query_params.get("ai") or "").isdigit() else 0
+    tx = LIVE.get(aid)
+    if not tx or not tx.conv:
+        await out.text({"type": "error", "message": "That call isn't live any more."})
+        await out.close()
+        return
+    who = (getattr(user, "display_name", "") or user.get_username())[:60]
+    tx.listeners.add(out)
+    await out.text({"type": "ready", "id": aid, "held": tx.conv.held})
+    await db(store.audit_listen)(user.pk, aid, "listen")
+    try:
+        while True:
+            m = await ws.receive()
+            if m.get("type") == "websocket.disconnect":
+                break
+            if m.get("bytes"):
+                await tx.manager_audio(out, m["bytes"])
+                continue
+            try:
+                j = json.loads(m.get("text") or "{}")
+            except ValueError:
+                continue
+            kind = j.get("type")
+            if kind == "barge":
+                if tx.barger and tx.barger is not out:
+                    await out.text({"type": "error", "message": "Someone else is already talking on this call."})
+                    continue
+                tx.barger = out
+                await tx.conv.hold(who)
+                await db(store.audit_listen)(user.pk, aid, "barge")
+                for s in list(tx.listeners):
+                    await s.text({"type": "held", "held": True, "by": who})
+            elif kind == "release" and tx.barger is out:
+                tx.barger = None
+                await tx.conv.release(who)
+                for s in list(tx.listeners):
+                    await s.text({"type": "held", "held": False})
+            elif kind == "coach":
+                tx.conv.coach(str(j.get("text") or ""))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        tx.listeners.discard(out)
+        if tx.barger is out:  # left while talking: give the call back to the AI
+            tx.barger = None
+            try:
+                await tx.conv.release(who)
+            except Exception:
+                log.exception("release after a manager left failed")
+        await out.close()
+
+
 async def health(request):
     return JSONResponse({"ok": True})
 
@@ -274,4 +384,5 @@ app = Starlette(routes=[
     Route("/voice-ai/health", health),
     WebSocketRoute("/voice-ai/stream", twilio_stream),
     WebSocketRoute("/voice-ai/practice", practice),
+    WebSocketRoute("/voice-ai/listen", listen),
 ])

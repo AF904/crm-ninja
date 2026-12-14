@@ -47,12 +47,14 @@ def lead_ctx(lead):
 def build_ctx(lead=None, contact=None, sender=None, account=None, token=None):
     from .models import MailSettings
     ms = MailSettings.get()
+    uname = account.from_name if account and account.from_name else (sender.display_name if sender else "")
+    company = {"name": ms.company, "address": ms.mailing_address}
     return {
         "lead": lead_ctx(lead), "contact": contact_ctx(contact),
-        "user": {"name": (account.from_name if account and account.from_name else (sender.display_name if sender else "")),
+        "user": {"name": uname, "first_name": (uname.split() or [""])[0], "last_name": " ".join(uname.split()[1:]),
                  "email": account.email if account else (sender.email if sender else ""),
                  "signature": account.signature if account else ""},
-        "company": {"name": ms.company, "address": ms.mailing_address},
+        "company": company, "organization": company,  # organization.*: Close's name for it, in imported templates
         "unsubscribe_url": unsubscribe_url(token) if token else "#",
         "today": timezone.localdate().strftime("%B %-d, %Y"),
     }

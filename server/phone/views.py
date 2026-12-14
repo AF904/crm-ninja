@@ -2,6 +2,7 @@
 import csv
 import datetime
 import io
+import re
 import secrets
 
 from django.db.models import Count, Max, Q
@@ -11,7 +12,7 @@ from django.views.decorators.csrf import csrf_exempt
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from core.access import strip_hidden, visible_lead_ids
+from core.access import lead_scope, strip_hidden, visible_lead_ids
 from core.models import AuditLog, Record, User
 from . import dialer as D
 from . import providers as P
@@ -64,7 +65,7 @@ def number_json(n):
 
 
 SETTINGS_FIELDS = ["record_calls", "recording_notice", "voicemail_greeting", "ring_secs", "default_country", "calling_hours",
-                   "hours_start", "hours_end", "dnc_check", "sms_opt_out_text", "sms_per_minute"]
+                   "hours_start", "hours_end", "dnc_check", "sms_opt_out_text", "sms_per_minute", "line_lookup"]
 
 
 def settings_json(s):
@@ -521,10 +522,71 @@ def sms_send(request):
     if not (d.get("body") or "").strip() and not d.get("media"):
         return err("Write a message first.")
     try:
-        m = S.send_sms(request.user, d.get("to"), d.get("body") or "", d.get("leadId") or "", d.get("from") or "", media=d.get("media") or None)
+        body = d.get("body") or ""
+        if "{{" in body and d.get("leadId"):
+            rec = Record.objects.filter(Q(collection="leads") & lead_scope(request.user), rid=d["leadId"]).first()
+            if rec:
+                to = re.sub(r"[^\d+]", "", d.get("to") or "")
+                contact = next((c for c in (rec.data or {}).get("contacts") or [] if re.sub(r"[^\d+]", "", c.get("phone") or "")[-10:] == to[-10:]), None)
+                body = fill_sms(body, request.user, rec.data, contact)
+        m = S.send_sms(request.user, d.get("to"), body, d.get("leadId") or "", d.get("from") or "", media=d.get("media") or None)
     except P.ProviderError as e:
         return err(str(e))
     return Response(sms_json(m))
+
+
+def fill_sms(body, user, lead=None, contact=None):
+    """Merge fields in a text: {{contact.first_name}}, {{user.first_name}}, {{lead.name}} (as in email and Close),
+    and the older short ones {{first_name}}, {{name}}, {{company}}."""
+    from mail import render
+    c = contact or {}
+    first = (c.get("name") or "").split(" ")[0]
+    body = body.replace("{{first_name}}", first or "there").replace("{{name}}", c.get("name") or "").replace("{{company}}", (lead or {}).get("name", ""))
+    if "{{" not in body:
+        return body
+    ctx = render.build_ctx(lead=lead or {}, contact=c, sender=user)
+    return render.merge(body, ctx, html=False)
+
+
+def tpl_json(t, u):
+    return {"id": t.id, "name": t.name, "body": t.body, "shared": t.shared, "mine": t.owner_id == u.id,
+            "owner": t.owner.display_name if t.owner else "", "can_edit": t.owner_id == u.id or u.is_admin_role}
+
+
+@api_view(["GET", "POST"])
+def sms_templates(request):
+    from .models import SmsTemplate
+    u = request.user
+    if request.method == "GET":
+        qs = SmsTemplate.objects.filter(Q(shared=True) | Q(owner=u)).select_related("owner")
+        return Response([tpl_json(t, u) for t in qs])
+    if u.role == "viewer":
+        return err("View-only users can't add templates.", 403)
+    d = request.data
+    if not (d.get("body") or "").strip():
+        return err("Write the text first.")
+    t = SmsTemplate.objects.create(name=(d.get("name") or "Untitled")[:150], body=d["body"], shared=bool(d.get("shared", True)), owner=u)
+    return Response(tpl_json(t, u))
+
+
+@api_view(["PUT", "DELETE"])
+def sms_template(request, tid):
+    from .models import SmsTemplate
+    u = request.user
+    t = SmsTemplate.objects.filter(pk=tid).filter(Q(shared=True) | Q(owner=u)).first()
+    if not t:
+        return err("Not found", 404)
+    if not (t.owner_id == u.id or u.is_admin_role):
+        return err("Only the person who made this template, or an admin, can change it.", 403)
+    if request.method == "DELETE":
+        t.delete()
+        return Response({"ok": True})
+    d = request.data
+    for f in ("name", "body", "shared"):
+        if f in d:
+            setattr(t, f, d[f])
+    t.save()
+    return Response(tpl_json(t, u))
 
 
 @api_view(["POST"])
@@ -544,8 +606,7 @@ def sms_bulk(request):
             skipped.append((rec.data or {}).get("name", rec.rid))
             continue
         c = phones[0]
-        first = (c["name"] or "").split(" ")[0]
-        text = body.replace("{{first_name}}", first or "there").replace("{{name}}", c["name"] or "").replace("{{company}}", (rec.data or {}).get("name", ""))
+        text = fill_sms(body, request.user, rec.data or {}, {"name": c["name"] or "", "phone": c["phone"]})
         try:
             S.send_sms(request.user, c["phone"], text, rec.rid, d.get("from") or "", batch=batch, queue=True)
             queued += 1
@@ -608,7 +669,10 @@ CAMP_FIELDS = {"name": str, "mode": str, "caller_ids": list, "local_presence": b
                "dispositions": list, "lead_group": str, "lead_group_name": str}
 # AI agent settings (Admin > AI calling has the keys and voices). Mode "ai" makes the AI talk to everyone who answers.
 AI_FIELDS = {"ai_concurrent": int, "ai_enabled": bool, "ai_voice_id": str, "ai_voice_name": str, "ai_opening_line": str, "ai_script": str, "ai_goal": str,
-             "ai_transfer_to": str, "ai_transfer_number": str, "ai_max_minutes": int, "ai_consent_only": bool}
+             "ai_transfer_to": str, "ai_transfer_number": str, "ai_max_minutes": int, "ai_consent_only": bool,
+             "ai_email_tpl": int, "ai_email_from": int, "ai_email_review": bool, "ai_email_outcomes": list,
+             "consent_landlines": bool, "nonconsent_campaign_id": int,
+             "bc_message_text": str, "bc_message_url": str, "bc_press1": bool, "bc_no_agent_text": str, "bc_voicemail_only": bool}
 CAMP_FIELDS.update(AI_FIELDS)
 
 
@@ -710,7 +774,7 @@ def save_campaign(request, c, d):
     for k, typ in CAMP_FIELDS.items():
         if k in d:
             v = d[k]
-            if k == "max_abandon_pct" and (v in ("", None)):
+            if k in ("max_abandon_pct", "ai_email_tpl", "ai_email_from", "nonconsent_campaign_id") and (v in ("", None)):
                 v = None
             elif v is not None and typ in (float, int):
                 try:
@@ -724,6 +788,12 @@ def save_campaign(request, c, d):
         c.agents.set(User.objects.filter(pk__in=[int(x) for x in d["agents"] if str(x).isdigit()]))
     if c.mode not in dict(DialerCampaign.MODES):
         return err("Pick a dialing mode.")
+    if c.nonconsent_campaign_id and (c.nonconsent_campaign_id == c.pk or not DialerCampaign.objects.filter(pk=c.nonconsent_campaign_id).exclude(mode__in=["ai", "broadcast"]).exists()):
+        return err("Leads without consent can only move to a campaign that people call (not AI or broadcast).")
+    if c.mode == "broadcast" and not (c.bc_message_text.strip() or c.bc_message_url.strip()) and not c.bc_voicemail_only:
+        return err("Write or link the message people hear.")
+    if c.mode == "broadcast" and c.bc_voicemail_only and not (c.vm_drop_text.strip() or c.vm_drop_url.strip()):
+        return err("Write or link the voicemail message.")
     if c.ai_transfer_to == "number" and not c.ai_transfer_number:
         return err("Enter the phone number the AI should transfer calls to.")
     c.save()
@@ -1069,3 +1139,52 @@ def report(request):
                      "talk": qs.aggregate(t=Sum("duration"))["t"] or 0, "abandoned": qs.filter(status="abandoned").count(),
                      "agents": sorted(agents, key=lambda a: -a["calls"]), "days": days, "dispositions": dispo, "statuses": status,
                      "smsSent": sms.filter(direction="out").count(), "smsReceived": sms.filter(direction="in").count()})
+
+
+# ================= transfers and conference calls =================
+@api_view(["GET"])
+def live_call(request):
+    """The call I'm on now, who's in it, and who I could add."""
+    from core.models import Team
+    from . import rooms
+    u = request.user
+    c = rooms.active_call_for(u)
+    people = [{"id": x.pk, "name": x.display_name or x.username} for x in User.objects.filter(is_active=True).exclude(pk=u.pk).order_by("first_name", "username")]
+    teams = [{"id": t.pk, "name": t.name} for t in Team.objects.order_by("name")]
+    return Response({"call": ({"id": c.id, "kind": c.kind, "lead": c.lead_name, "contact": c.contact_name,
+                               "number": S.pretty(c.from_number if c.direction == "in" else c.to_number), **rooms.room_json(c)} if c else None),
+                     "people": people, "teams": teams})
+
+
+@api_view(["POST"])
+def call_room(request, cid):
+    """{action: add|transfer|hold|unhold|leave|remove, to: number|user:<id>|team:<id>, key}"""
+    from . import rooms
+    c = Call.objects.select_related("provider", "agent").filter(pk=cid).first()
+    u = request.user
+    if not c or not rooms.can_control(u, c):
+        return err("Not found.", 404)
+    d = request.data
+    a = d.get("action")
+    try:
+        if a in ("add", "transfer"):
+            if c.kind == "dialer" and a == "add":
+                return err("On dialer calls you can transfer, but not add people. Use Transfer.")
+            rooms.add(c, u, d.get("to"), transfer=(a == "transfer"))
+            AuditLog.objects.create(user=u, action=a[:12], collection="calls", rid=str(c.pk), after={"to": str(d.get("to"))[:60]})
+            if c.kind == "dialer":
+                D.handed_on(c)  # the agent goes to wrap-up; the customer stays on with the new person
+        elif a in ("hold", "unhold"):
+            rooms.hold(c, a == "hold")
+        elif a == "leave":
+            rooms.leave(c)
+        elif a == "remove":
+            rooms.remove(c, d.get("key"))
+        else:
+            return err("Unknown action.")
+    except rooms.RoomError as e:
+        return err(str(e))
+    except P.ProviderError as e:
+        return err(str(e))
+    c.refresh_from_db()
+    return Response({"ok": True, **rooms.room_json(c)})

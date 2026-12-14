@@ -270,7 +270,8 @@ class AIDialerTests(TestCase):
         self.camp.save()
         ok, = self.queue(1, "+19025550142", "L1")
         no, = self.queue(1, "+19025550143", "L2")
-        got = D.due_leads(self.camp, 5)
+        with mock.patch("phone.services.line_type", return_value="mobile"):
+            got = D.due_leads(self.camp, 5)
         self.assertEqual([x.pk for x in got], [ok.pk])
         no.refresh_from_db()
         self.assertEqual((no.status, no.last_result), ("skipped", "No AI call consent"))
@@ -861,3 +862,45 @@ class ElevenLabsEngineTests(EngineTests):
         from . import eleven_rt as R
         self.assertEqual(E.speech_classes({"speech": "elevenlabs"}), (R.Transcriber, R.Speaker))
         self.assertEqual(E.speech_classes({"speech": "mistral"}), (E.Transcriber, E.Speaker))
+
+
+class BargeInTests(EngineTests):
+    """Round 3: a manager barges in on an AI call, coaches it, and hands it back."""
+
+    def test_hold_keeps_the_ai_quiet_then_release_carries_on(self):
+        async def script(conv, tx):
+            await self.settle(conv, tx, 1)
+            await conv.hold("Pat")
+            marks = len(tx.marks)
+            await self.say(conv, "Who is this now?")
+            await asyncio.sleep(0.1)
+            self.assertEqual(len(tx.marks), marks)  # the AI didn't answer while held
+            self.assertIsNone(conv.current)
+            await conv.release("Pat")
+            await self.settle(conv, tx, marks + 1)
+
+        conv, tx, _ = self.run_conv([("Thanks for holding. Where were we?", [])], script)
+        whos = [x["who"] for x in conv.lines]
+        self.assertEqual(whos[:4], ["ai", "note", "caller", "note"])
+        self.assertIn("Pat joined", conv.lines[1]["text"])
+        self.assertEqual(conv.lines[-1]["who"], "ai")
+        self.assertFalse(conv.held)
+
+    def test_coach_note_reaches_the_ai(self):
+        async def script(conv, tx):
+            await self.settle(conv, tx, 1)
+            conv.coach("Mention the 2-week free trial")
+            self.assertIn("free trial", conv.brain._note)
+
+        conv, _, _ = self.run_conv([], script)
+        self.assertTrue(any(x["who"] == "note" and "Coach" in x["text"] for x in conv.lines))
+
+
+class ListenAudioTests(TestCase):
+    def test_browser_pcm_becomes_phone_mulaw(self):
+        import numpy as np
+        from voiceai.asgi import pcm16_to_mulaw8k
+        pcm = (np.sin(np.arange(640) / 5) * 8000).astype("<i2").tobytes()  # 40 ms at 16 kHz
+        out = pcm16_to_mulaw8k(pcm)
+        self.assertEqual(len(out), 320)  # 40 ms at 8 kHz, one byte a sample
+        self.assertEqual(pcm16_to_mulaw8k(b""), b"")

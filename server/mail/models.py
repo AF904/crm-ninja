@@ -30,7 +30,11 @@ class MailAccount(models.Model):
     email = models.EmailField()
     from_name = models.CharField(max_length=120, blank=True)
     reply_to = models.EmailField(blank=True)
-    shared = models.BooleanField(default=False, help_text="Anyone on the team can send campaigns from it (admins only).")
+    shared = models.BooleanField(default=False, help_text="Everyone can send from it (admins only).")
+    # Shared mailboxes (marketing@, accounting@, service@): these people, and members of these teams, can read
+    # its mail and send from it. Set by Owners and Admins.
+    share_users = models.ManyToManyField(USER, blank=True, related_name="shared_mailboxes")
+    share_teams = models.ManyToManyField("core.Team", blank=True, related_name="shared_mailboxes")
     # IMAP / SMTP
     username = models.CharField(max_length=200, blank=True)
     smtp_host = models.CharField(max_length=200, blank=True)
@@ -86,6 +90,8 @@ class Template(models.Model):
     design = models.JSONField(default=dict, blank=True, help_text="Drag-and-drop blocks; empty when built in code.")
     shared = models.BooleanField(default=True)
     owner = models.ForeignKey(USER, null=True, on_delete=models.SET_NULL, related_name="+")
+    files = models.JSONField(default=list, blank=True, help_text="Attachments sent with every email from this template: [{name,path,size,type}]")
+    close_id = models.CharField(max_length=80, blank=True, db_index=True, help_text="Close template it was imported from")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -139,7 +145,7 @@ class Enrollment(models.Model):
 
 class Message(models.Model):
     FOLDERS = [("inbox", "Inbox"), ("sent", "Sent"), ("draft", "Drafts"), ("scheduled", "Scheduled"), ("outbox", "Outbox"),
-               ("archive", "Archive"), ("trash", "Trash"), ("failed", "Failed")]
+               ("archive", "Archive"), ("trash", "Trash"), ("failed", "Failed"), ("review", "To review")]
     token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     account = models.ForeignKey(MailAccount, null=True, on_delete=models.SET_NULL, related_name="messages")
     user = models.ForeignKey(USER, null=True, on_delete=models.SET_NULL, related_name="+")
@@ -161,6 +167,7 @@ class Message(models.Model):
     text = models.TextField(blank=True)
     snippet = models.CharField(max_length=300, blank=True)
     attachments = models.JSONField(default=list, blank=True, help_text="[{name,size,type}] (received only, names)")
+    files = models.JSONField(default=list, blank=True, help_text="Attachments to send: [{name,path,size,type}]")
     date = models.DateTimeField(null=True, blank=True, db_index=True)
     scheduled_at = models.DateTimeField(null=True, blank=True, db_index=True)
     sent_at = models.DateTimeField(null=True, blank=True)
@@ -175,6 +182,8 @@ class Message(models.Model):
     first_open_at = models.DateTimeField(null=True, blank=True)
     imap_folder = models.CharField(max_length=120, blank=True)
     imap_uid = models.CharField(max_length=40, blank=True)
+    ai_call = models.PositiveIntegerField(null=True, blank=True, db_index=True, help_text="AI call this follow-up was written from")
+    ai_state = models.CharField(max_length=8, blank=True, help_text="writing, ready or error (AI follow-ups)")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

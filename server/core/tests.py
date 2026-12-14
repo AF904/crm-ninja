@@ -1,0 +1,159 @@
+"""Round 1: lead Status, Import from Close (helpers), text templates, email attachments."""
+import os
+import tempfile
+from unittest import mock
+
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from core import closeimport as CI
+from core.models import Record, User
+
+
+class CloseHelpersTests(TestCase):
+    STATUSES = {"stat_a": "Interested", "stat_b": "Call Back"}
+
+    def q(self, *conds):
+        return {"type": "and", "queries": [{"type": "object_type", "object_type": "lead"}, *conds]}
+
+    def status_cond(self, *ids, negate=False):
+        c = {"type": "field_condition", "field": {"type": "regular_field", "object_type": "lead", "field_name": "status_id"},
+             "condition": {"type": "reference", "reference_type": "status.lead", "object_ids": list(ids)}}
+        if negate:
+            c["negate"] = True
+        return c
+
+    def test_one_status_is_live(self):
+        self.assertEqual(CI.status_only(self.q(self.status_cond("stat_a")), self.STATUSES), "Interested")
+
+    def test_other_queries_are_fixed(self):
+        self.assertIsNone(CI.status_only(self.q(self.status_cond("stat_a", "stat_b")), self.STATUSES))
+        self.assertIsNone(CI.status_only(self.q(self.status_cond("stat_a", negate=True)), self.STATUSES))
+        self.assertIsNone(CI.status_only(self.q(self.status_cond("stat_a"), {"type": "text", "value": "tow"}), self.STATUSES))
+        self.assertIsNone(CI.status_only(None, self.STATUSES))
+
+    def test_lead_from_close(self):
+        L = {"id": "lead_1", "display_name": "Acme Towing", "status_label": "Interested", "description": "big fleet",
+             "url": "https://acme.test", "date_created": "2025-01-02T03:04:05.000000+00:00",
+             "addresses": [{"address_1": "1 Main", "city": "Tampa", "state": "FL", "zipcode": "33601"}],
+             "contacts": [{"name": "Jo Smith", "title": "Owner", "phones": [{"phone": "+18135550100"}, {"phone": "+18135550101"}],
+                           "emails": [{"email": "jo@acme.test"}], "urls": []}],
+             "custom": {"# Trucks in Fleet": 12, "Industry": "Towing", "Empty": ""}}
+        d = CI.lead_from_close(L)
+        self.assertEqual(d["status"], "Interested")
+        self.assertEqual(d["closeId"], "lead_1")
+        self.assertEqual(d["contacts"][0]["phone"], "+18135550100")
+        self.assertEqual(d["contacts"][0]["otherPhones"], ["+18135550101"])
+        self.assertEqual(d["address"], "1 Main, Tampa, FL 33601")
+        self.assertEqual(d["custom"], {"close_num_trucks_in_fleet": 12, "close_industry": "Towing"})
+
+
+class CloseImportApiTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user("boss", password="x", role="admin")
+        self.rep = User.objects.create_user("rep", password="x", role="rep")
+        self.c = APIClient()
+
+    def test_reps_cannot_import(self):
+        self.c.force_authenticate(self.rep)
+        self.assertEqual(self.c.post("/api/admin/close/check", {"key": "k"}, format="json").status_code, 403)
+        self.assertEqual(self.c.get("/api/admin/close/import").status_code, 403)
+
+    def test_bad_key_is_explained(self):
+        self.c.force_authenticate(self.admin)
+        with mock.patch.object(CI, "check_key", side_effect=CI.CloseError("Close didn't accept that API key.")):
+            r = self.c.post("/api/admin/close/check", {"key": "nope"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("API key", r.data["detail"])
+
+    def test_smart_views_become_lead_groups(self):
+        """A one-status Smart View becomes a live group; another becomes a fixed list, bringing missing leads."""
+        Record.objects.create(collection="leads", rid="r1", data={"name": "Here already", "closeId": "lead_1"})
+        statuses = [{"id": "stat_a", "label": "Interested"}]
+        views = [{"id": "save_live", "name": "Interested ones", "type": "lead",
+                  "query": {"type": "and", "queries": [{"type": "field_condition", "field": {"field_name": "status_id"},
+                                                        "condition": {"type": "reference", "object_ids": ["stat_a"]}}]}},
+                 {"id": "save_fixed", "name": "Tow show", "type": "lead", "query": {"type": "text"}}]
+
+        def get_all(key, path, limit=100):
+            return statuses if path.startswith("/status") else views if path.startswith("/saved_search") else []
+
+        def req(key, method, path, body=None, raw=False):
+            assert path.startswith("/lead/?")
+            return {"data": [{"id": "lead_2", "display_name": "New one", "status_label": "Interested", "contacts": []}]}
+
+        with mock.patch.object(CI, "get_all", side_effect=get_all), \
+                mock.patch.object(CI, "search_ids", return_value=["lead_1", "lead_2"]), \
+                mock.patch.object(CI, "_req", side_effect=req):
+            CI.run("key", self.admin.pk, ["views"], [], True)
+        job = CI.job_row().data
+        self.assertTrue(job["ok"], job)
+        groups = {r.data["name"]: r.data for r in Record.objects.filter(collection="views")}
+        self.assertEqual(groups["Interested ones"]["filter"]["status"], "Interested")
+        new = Record.objects.get(collection="leads", data__closeId="lead_2")
+        self.assertEqual(set(groups["Tow show"]["filter"]["ids"].split(",")), {"r1", new.rid})
+        # running again updates instead of copying
+        with mock.patch.object(CI, "get_all", side_effect=get_all), \
+                mock.patch.object(CI, "search_ids", return_value=["lead_1", "lead_2"]), \
+                mock.patch.object(CI, "_req", side_effect=req):
+            CI.run("key", self.admin.pk, ["views"], [], True)
+        self.assertEqual(Record.objects.filter(collection="views").count(), 2)
+        self.assertEqual(Record.objects.filter(collection="leads").count(), 2)
+
+
+class SmsTemplateTests(TestCase):
+    def setUp(self):
+        self.u = User.objects.create_user("ann", password="x", role="rep", name="Ann Lee")
+        self.c = APIClient()
+        self.c.force_authenticate(self.u)
+
+    def test_crud(self):
+        r = self.c.post("/api/phone/sms/templates", {"name": "Hi", "body": "Hi {{contact.first_name}}"}, format="json")
+        self.assertEqual(r.status_code, 200)
+        tid = r.data["id"]
+        self.assertEqual(len(self.c.get("/api/phone/sms/templates").data), 1)
+        self.c.put(f"/api/phone/sms/templates/{tid}", {"body": "Hello"}, format="json")
+        self.assertEqual(self.c.get("/api/phone/sms/templates").data[0]["body"], "Hello")
+        other = User.objects.create_user("bob", password="x", role="rep")
+        c2 = APIClient()
+        c2.force_authenticate(other)
+        self.assertEqual(c2.delete(f"/api/phone/sms/templates/{tid}").status_code, 403)
+        self.assertEqual(self.c.delete(f"/api/phone/sms/templates/{tid}").status_code, 200)
+
+    def test_merge_fields(self):
+        from phone.views import fill_sms
+        lead = {"name": "Acme Towing"}
+        c = {"name": "Jo Smith"}
+        self.assertEqual(fill_sms("Hey {{ contact.first_name }}, it's {{ user.first_name }} re {{lead.name}}", self.u, lead, c),
+                         "Hey Jo, it's Ann re Acme Towing")
+        self.assertEqual(fill_sms("Hi {{first_name}} at {{company}}", self.u, lead, c), "Hi Jo at Acme Towing")
+
+
+class AttachmentTests(TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.ov = override_settings(MAIL_FILES_DIR=self.tmp)
+        self.ov.enable()
+        self.u = User.objects.create_user("ann", password="x", role="rep")
+        self.c = APIClient()
+        self.c.force_authenticate(self.u)
+
+    def tearDown(self):
+        self.ov.disable()
+
+    def test_upload_template_and_mime(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from mail import providers
+        from mail.models import MailAccount
+        r = self.c.post("/api/mail/files", {"file": SimpleUploadedFile("rates.pdf", b"%PDF-1.4 hi", content_type="application/pdf")})
+        self.assertEqual(r.status_code, 200)
+        f = r.data
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, f["path"])))
+        t = self.c.post("/api/mail/templates", {"name": "With file", "html": "<p>Hi</p>", "files": [f, {"name": "x", "path": "../../etc/passwd"}]}, format="json").data
+        self.assertEqual([x["name"] for x in t["files"]], ["rates.pdf"])
+        self.assertEqual(self.c.get("/api/mail/files/" + f["path"]).status_code, 200)
+        self.assertEqual(self.c.get("/api/mail/files/nothere/x.pdf").status_code, 404)
+        acct = MailAccount(email="ann@test.com", provider="other")
+        m = providers.build_mime(acct, to=["a@b.com"], cc=[], bcc=[], subject="s", html="<p>x</p>", text="x", files=t["files"])
+        names = [p.get_filename() for p in m.iter_attachments()]
+        self.assertEqual(names, ["rates.pdf"])

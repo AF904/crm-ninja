@@ -50,7 +50,9 @@ nav a .ph-n{margin-left:6px}
 .ph-msgs{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
 .ph-b{max-width:72%;padding:8px 12px;border-radius:14px;white-space:pre-wrap;word-break:break-word}.ph-b.in{background:var(--panel2);align-self:flex-start;border-bottom-left-radius:4px}
 .ph-b.out{background:var(--blue);color:#fff;align-self:flex-end;border-bottom-right-radius:4px}.ph-b small{display:block;font-size:11px;opacity:.75;margin-top:2px}.ph-b.failed{background:#e8452c55}
-.ph-comp{border-top:1px solid var(--line);padding:10px;display:flex;gap:8px;align-items:flex-end;background:var(--bg)}.ph-comp textarea{min-height:44px;max-height:160px;resize:vertical}
+#ph-xfer{position:fixed;right:16px;bottom:16px;z-index:61;width:min(400px,calc(100vw - 32px));background:var(--card,#1b2030);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:0 10px 30px rgba(0,0,0,.35);max-height:80vh;overflow:auto}
+#ai-listen{position:fixed;right:16px;bottom:16px;z-index:60;width:min(420px,calc(100vw - 32px));background:var(--card,#1b2030);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.ph-comp{border-top:1px solid var(--line);padding:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;background:var(--bg)}.ph-comp textarea{min-height:44px;max-height:160px;resize:vertical}
 .dl-wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px}@media(max-width:1000px){.dl-wrap{grid-template-columns:minmax(0,1fr)}}
 .dl-state{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:14px;background:var(--panel);margin-bottom:14px;flex-wrap:wrap}
 .dl-state .big{font:800 22px "Red Hat Display",system-ui,sans-serif}.dl-state .tm{font:700 20px "Red Hat Display",system-ui,sans-serif;color:var(--mute)}
@@ -126,7 +128,7 @@ function paintDock(){
  if(S.call||S.callRow&&S.callRow.status!=="logged"&&!S.callRow.endedAt){const r=S.callRow||{};const o=S.pending||{};
   const t=S.startT?dur((Date.now()-S.startT)/1000):(r.status==="ringing"||!r.status?"Ringing…":"");
   P.innerHTML=`<div class="ph-st">${stLine()}</div><div class="ph-who"><b>${esc(o.contact||r.contact||o.leadName||r.leadName||pretty(o.to||r.to))}</b><span class="mute">${esc(pretty(o.to||r.to||r.from))}${(o.leadName||r.leadName)&&(o.contact||r.contact)?" · "+esc(o.leadName||r.leadName):""}</span><div class="t" id="ph-t">${t}</div></div>
-  <div class="ph-row" style="margin-bottom:8px">${S.call?`<button class="ghost" data-phmute aria-pressed="${S.muted}">${S.muted?"🔇 Unmute":"🎙 Mute"}</button><button class="ghost" data-phkeys>⌨ Keypad</button>`:""}${(o.leadId||r.leadId)?`<a class="ebtn" href="${C.leadHref(o.leadId||r.leadId)}" style="justify-content:center">Open lead</a>`:""}</div>
+  <div class="ph-row" style="margin-bottom:8px">${S.call?`<button class="ghost" data-phmute aria-pressed="${S.muted}">${S.muted?"🔇 Unmute":"🎙 Mute"}</button><button class="ghost" data-phkeys>⌨ Keypad</button><button class="ghost" data-xfer>⇄ Transfer / add</button>`:""}${(o.leadId||r.leadId)?`<a class="ebtn" href="${C.leadHref(o.leadId||r.leadId)}" style="justify-content:center">Open lead</a>`:""}</div>
   <div id="ph-dtmf" style="display:none" class="ph-pad">${"123456789*0#".split("").map(k=>`<button data-dtmf="${k}">${k}</button>`).join("")}</div>
   <textarea id="ph-notes" placeholder="Notes while you talk…" rows="2" style="margin-bottom:8px">${esc(S.notes||"")}</textarea>
   <button class="ph-big ph-end" data-phhang>Hang up</button>`;return}
@@ -214,9 +216,25 @@ function pollLoop(){clearInterval(S.poll);S.lastPoll=new Date().toISOString();
   if(changed)paintDock()}catch(e){}},8000)}
 
 /* ================= texts ================= */
+/* text templates: picked from a list above the message box; {{contact.first_name}} etc. are filled in when sent */
+let smsTpls=null;
+async function loadSmsTpls(force){if(smsTpls&&!force)return smsTpls;try{smsTpls=await api("GET","/api/phone/sms/templates")}catch(e){smsTpls=[]}document.querySelectorAll("select[data-smstpl]").forEach(x=>x.outerHTML=tplPick());return smsTpls}
+function tplPick(){if(!smsTpls){loadSmsTpls();return `<select data-smstpl style="display:none"></select>`}if(!smsTpls.length)return `<select data-smstpl style="display:none"></select>`;
+ return `<select data-smstpl aria-label="Use a text template" style="flex:1 0 100%;width:100%;min-height:34px;font-size:13px"><option value="">Use a template…</option>${smsTpls.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>`}
+document.addEventListener("change",e=>{const t=e.target;if(!t.matches||!t.matches("select[data-smstpl]")||!t.value)return;const T=(smsTpls||[]).find(x=>x.id===+t.value);const ta=t.form&&t.form.querySelector("textarea");if(T&&ta){ta.value=T.body;ta.focus()}t.value=""});
+function pTemplates(P){
+ if(!smsTpls){P.innerHTML=`<p class="mute">Loading…</p>`;loadSmsTpls(true).then(()=>C.view==="phone"&&C.render());return}
+ P.innerHTML=`<div class="set" style="max-width:820px"><section class="box"><h3>Text templates</h3><p class="mute">Pick one above any text box. Merge fields: {{contact.first_name}}, {{contact.name}}, {{lead.name}}, {{user.first_name}}, {{company.name}}.</p>
+ ${smsTpls.map(t=>`<form class="pcard" data-smsform="${t.id}" style="display:grid;gap:6px"><div class="btns"><input name="name" value="${esc(t.name)}" aria-label="Name" style="flex:1" ${t.can_edit?"":"disabled"}><label class="cb" style="font-size:13px"><input type="checkbox" name="shared" ${t.shared?"checked":""} ${t.can_edit?"":"disabled"}> Team</label></div><textarea name="body" rows="3" ${t.can_edit?"":"disabled"}>${esc(t.body)}</textarea>${t.can_edit?`<div class="btns"><button class="pri sm">Save</button><button type="button" class="danger sm" data-smsdel="${t.id}">Delete</button></div>`:`<p class="mute" style="font-size:12px">By ${esc(t.owner)}</p>`}</form>`).join("")||`<p class="empty">No text templates yet.</p>`}
+ <form class="pcard" data-smsform="new" style="display:grid;gap:6px"><b>New template</b><input name="name" placeholder="Name, e.g. Missed you" required><textarea name="body" rows="3" placeholder="Hi {{contact.first_name}}, …" required></textarea><label class="cb" style="font-size:13px"><input type="checkbox" name="shared" checked> Share with the team</label><div><button class="pri sm">Add template</button></div></form>
+ </section></div>`;
+ P.onsubmit=async e=>{const f=e.target.closest("[data-smsform]");if(!f)return;e.preventDefault();const id=f.dataset.smsform,b={name:f.name.value.trim(),body:f.body.value,shared:f.shared.checked};
+  try{await api(id==="new"?"POST":"PUT","/api/phone/sms/templates"+(id==="new"?"":"/"+id),b);await loadSmsTpls(true);toast("Saved");pTemplates(P)}catch(err){toast(err.message)}};
+ P.onclick=async e=>{const d=e.target.closest("[data-smsdel]");if(!d||!confirm("Delete this text template?"))return;try{await api("DELETE","/api/phone/sms/templates/"+d.dataset.smsdel);await loadSmsTpls(true);pTemplates(P)}catch(err){toast(err.message)}};
+}
 async function text(o){
  openModal(`Text ${esc(o.contact||o.leadName||pretty(o.to))}`,`<div id="ph-mthread" style="max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:10px"><p class="mute">Loading…</p></div>
- <form id="ph-msend" class="ph-comp" style="border:0;padding:0" data-to="${esc(o.to)}" data-lead="${esc(o.leadId||"")}"><textarea name="body" placeholder="Write a text…" required></textarea><button class="pri">Send</button></form>`);
+ <form id="ph-msend" class="ph-comp" style="border:0;padding:0" data-to="${esc(o.to)}" data-lead="${esc(o.leadId||"")}">${tplPick()}<textarea name="body" placeholder="Write a text…" required></textarea><button class="pri">Send</button></form>`);
  try{const t=await api("GET","/api/phone/sms/thread?number="+encodeURIComponent(o.to));$q("#ph-mthread").innerHTML=bubbles(t.messages)||`<p class="mute">No texts yet.</p>`;if(t.dnc)$q("#ph-mthread").insertAdjacentHTML("afterbegin",`<p class="warnc">This number is on the Do Not Call list.</p>`);const b=$q("#ph-mthread");b.scrollTop=b.scrollHeight}catch(e){$q("#ph-mthread").textContent=e.message}
 }
 const bubbles=ms=>ms.map(m=>`<div class="ph-b ${m.direction} ${["failed","undelivered"].includes(m.status)?"failed":""}">${esc(m.body)}${(m.media||[]).map(u=>`<br><a href="${esc(u)}" target="_blank" rel="noopener" style="color:inherit">📎 picture</a>`).join("")}<small>${dt(m.at)}${m.direction==="out"?` · ${esc(m.status)}${m.user?" · "+esc(m.user):""}`:""}${m.error?" · "+esc(m.error):""}</small></div>`).join("");
@@ -240,11 +258,11 @@ function noProvider(M){M.innerHTML=`<div class="welcome"><h2>Phone isn't set up 
 
 function pagePhone(M){
  if(!ready())return noProvider(M);
- const tab=["calls","texts","report"].includes(sub())?sub():"calls";
- const tabs=[["calls","Calls",S.me.missed],["texts","Texts",S.me.unreadSms]];if(can("calls")||can("dialer"))tabs.push(["report","Report",0]);
+ const tab=["calls","texts","templates","report"].includes(sub())?sub():"calls";
+ const tabs=[["calls","Calls",S.me.missed],["texts","Texts",S.me.unreadSms],["templates","Text templates",0]];if(can("calls")||can("dialer"))tabs.push(["report","Report",0]);
  M.innerHTML=`<div id="ph-root"><div class="ph-tabs"><h2>Phone</h2>${tabs.map(([k,n,b])=>`<a href="#phone/${k}" ${tab===k?'aria-current="page"':""}>${n}${b?` <span class="ph-n">${b}</span>`:""}</a>`).join("")}<span style="flex:1"></span><button class="pri" data-newcall>📞 New call</button><button class="ghost" data-newtext>💬 New text</button></div><div id="ph-p"></div></div>`;
  root=$q("#ph-root");bindPage(root);const P=$q("#ph-p");
- if(tab==="texts")return pTexts(P);if(tab==="report")return pReport(P);pCalls(P);
+ if(tab==="texts")return pTexts(P);if(tab==="templates")return pTemplates(P);if(tab==="report")return pReport(P);pCalls(P);
 }
 async function loadCalls(off){const p=new URLSearchParams({offset:off||0,...S.cq});[...p.keys()].forEach(k=>{if(!p.get(k))p.delete(k)});try{S.calls=await api("GET","/api/phone/calls?"+p)}catch(e){S.calls={rows:[],total:0,error:e.message}}if(C.view==="phone")C.render()}
 function pCalls(P){
@@ -289,7 +307,7 @@ function paintConv(keep){const el=$q("#ph-conv");if(!el)return;const t=S.thread;
  if(!S.tnum||!t){el.innerHTML=`<div class="em-empty" style="display:grid;place-items:center;height:100%;color:var(--mute)">Pick a conversation</div>`;return}
  el.innerHTML=`<div class="ph-ch"><button class="ghost sm" data-phtback style="display:none">‹</button><b style="font-size:18px">${esc(t.contact||t.leadName||t.pretty)}</b><span class="mute">${esc(t.pretty)}</span>${t.leadId?leadLink(t.leadId,t.leadName):""}${t.dnc?`<span class="pill" style="color:#ff8c78">Do Not Call</span>`:""}<span style="flex:1"></span><button class="ghost sm" data-redial="${esc(t.number)}" data-lead="${esc(t.leadId)}" data-lname="${esc(t.leadName)}" data-contact="${esc(t.contact||"")}">📞 Call</button></div>
  <div class="ph-msgs" id="ph-msgs">${bubbles(t.messages)||`<p class="mute">No texts yet.</p>`}</div>
- <form class="ph-comp" id="ph-tsend" data-to="${esc(t.number)}" data-lead="${esc(t.leadId)}"><textarea placeholder="Write a text… (Ctrl+Enter sends)" required></textarea><button class="pri">Send</button></form>`;
+ <form class="ph-comp" id="ph-tsend" data-to="${esc(t.number)}" data-lead="${esc(t.leadId)}">${tplPick()}<textarea placeholder="Write a text… (Ctrl+Enter sends)" required></textarea><button class="pri">Send</button></form>`;
  const m=$q("#ph-msgs");m.scrollTop=m.scrollHeight;if(innerWidth<800)$q("[data-phtback]").style.display="";const wrap=$q(".ph-texts");if(wrap)wrap.classList.toggle("sel",!!S.tnum)}
 
 async function pReport(P){
@@ -347,7 +365,7 @@ function paintDial(){const el=$q("#dl-dial");if(!el)return;const a=S.agent||{sta
  const leadCard=L?leadHtml(L,c,a):"";
  el.innerHTML=`<div class="dl-state ${a.state}"><span class="big">${label}</span><span class="tm" data-since="${esc(a.since)}">${dur(since(a.since))}</span>${a.state==="paused"?`<span class="pill">${esc(a.pauseReason)}</span>`:""}${a.pauseAfter&&a.state!=="paused"?`<span class="pill">Pausing after this call</span>`:""}<span style="flex:1"></span>
  ${a.state==="paused"?`<button class="pri" data-astate="ready">Resume</button>`:a.state!=="connecting"?`<select data-apause style="width:auto;min-height:40px"><option value="">${a.state==="ready"?"Pause…":"Pause after this call…"}</option>${PAUSES.map(p=>`<option>${p}</option>`).join("")}</select>`:""}
- ${a.state==="on_call"?`<button class="ghost" data-amute aria-pressed="${!!S.agentMuted}">${S.agentMuted?"🔇 Unmute":"🎙 Mute"}</button><button class="ph-end" data-ahang>Hang up</button>`:""}<button class="ghost" data-aleave>Sign out</button></div>
+ ${a.state==="on_call"?`<button class="ghost" data-amute aria-pressed="${!!S.agentMuted}">${S.agentMuted?"🔇 Unmute":"🎙 Mute"}</button><button class="ghost" data-xfer>⇄ Transfer</button><button class="ph-end" data-ahang>Hang up</button>`:""}<button class="ghost" data-aleave>Sign out</button></div>
  <div class="dl-wrap"><div>
  ${a.state==="ready"&&!L&&c.mode!=="preview"?`<section class="box" style="text-align:center;padding:40px 20px"><div style="font-size:44px">🎧</div><h3>Waiting for a live person</h3><p class="mute">The dialer is calling ${st.agents?"":""}for you. When someone answers you'll hear them and their lead opens here.</p></section>`:""}
  ${a.state==="connecting"?`<section class="box" style="text-align:center;padding:40px 20px"><p class="mute">Connecting… If your browser asks to use the microphone, click Allow.</p><button class="ghost" data-areconnect>Try again</button></section>`:""}
@@ -409,12 +427,12 @@ async function pCampaigns(P){
 async function pCampaign(P,id){
  if(!S.camp||S.camp.id!==id){P.innerHTML=`<p class="mute">Loading…</p>`;try{S.camp=await api("GET","/api/dialer/campaigns/"+id);S.queue=null}catch(e){P.innerHTML=esc(e.message);return}}
  const c=S.camp,st=c.stats,d=S.camps,tab=S.ctab;
- const T=[["general","General"],["leads",`Leads (${c.queued})`],["pacing","Pacing & abandons"],["amd","Answering machines"],["callerid","Caller ID"],["hours","Hours & retries"],["script","Script"],["disp","Dispositions"],["ai","AI agent"]];
+ const T=[["general","General"],["leads",`Leads (${c.queued})`],["pacing","Pacing & abandons"],["amd","Answering machines"],["callerid","Caller ID"],["hours","Hours & retries"],["script","Script"],["disp","Dispositions"],["ai","AI agent"],["bcast","Voice broadcast"]];
  const numsOf=d.numbers.filter(n=>!c.provider||n.provider===c.provider);
  const users=(C.users||[]);
  const body={
  general:`<label>Name<input name="name" value="${esc(c.name)}"></label>
-  <label>Dialing mode<select name="mode">${[["predictive","Predictive: dials several lines per agent, fastest"],["power","Power: one line per ready agent, never abandons"],["preview","Preview: agent sees the lead first, then clicks Call"],["ai","AI agent: the AI talks to everyone who answers (set it up in the AI agent tab)"]].map(([v,n])=>`<option value="${v}" ${c.mode===v?"selected":""}>${n}</option>`).join("")}</select></label>
+  <label>Dialing mode<select name="mode">${[["predictive","Predictive: dials several lines per agent, fastest"],["power","Power: one line per ready agent, never abandons"],["preview","Preview: agent sees the lead first, then clicks Call"],["ai","AI agent: the AI talks to everyone who answers (set it up in the AI agent tab)"],["broadcast","Voice broadcast: plays a recorded message, press 1 for an agent (set it up in the Voice broadcast tab)"]].map(([v,n])=>`<option value="${v}" ${c.mode===v?"selected":""}>${n}</option>`).join("")}</select></label>
   <label>Phone provider<select name="provider">${d.providers.map(p=>`<option value="${p.id}" ${c.provider===p.id?"selected":""}>${esc(p.name)}</option>`).join("")}</select></label>
   <label class="cb"><input type="checkbox" name="record" ${c.record?"checked":""}> Record calls</label>
   <label>Agents<span class="help">Nobody ticked: anyone who can use the dialer.</span><div class="chk">${users.map(u=>`<label><input type="checkbox" data-agent value="${esc(u.id)}" ${c.agents.includes(String(u.id))?"checked":""}>${esc(u.name)}</label>`).join("")}</div></label>`,
@@ -446,6 +464,7 @@ async function pCampaign(P,id){
   <label class="cb"><input type="checkbox" name="all_numbers" ${c.all_numbers?"checked":""}> Try every contact's number on the lead</label>`,
  script:`<label>What agents see while they talk<textarea name="script" rows="14" style="font-size:15px">${esc(c.script)}</textarea></label><p class="help">Fill-ins: {{contact.first_name}} {{contact.name}} {{lead.name}} {{agent.first_name}} {{lead.phone}} and any custom field as {{lead.field_key}}. Add a fallback with a bar: {{contact.first_name|there}}.</p>`,
  ai:aiTab(c),
+ bcast:bcTab(c),
  disp:`<p class="mute">Shown as buttons after each call (keys 1–9). Pick what each one does to the lead.</p><div id="drows">${c.dispositions.map(dRow).join("")}</div><button type="button" class="ghost sm" data-dadd>+ Add disposition</button>`};
  P.innerHTML=`<section class="box"><div class="btns" style="align-items:center;margin-bottom:10px"><a href="#dialer/campaigns" class="ebtn">‹ Campaigns</a><h3 style="margin:0;flex:1">${esc(c.name)} <span class="st-pill st-${c.status}">${esc(c.status)}</span></h3>
  ${c.status==="running"?`<button class="ghost" data-cact="pause" data-cid="${c.id}">Pause</button>`:`<button class="pri" data-cact="start" data-cid="${c.id}">Start</button>`}${c.status!=="done"?`<button class="ghost" data-cact="finish" data-cid="${c.id}">Finish</button>`:""}<a class="ebtn" href="#dialer/monitor">Live monitor</a><button class="danger sm" data-dlcdel="${c.id}">Delete</button></div>
@@ -474,24 +493,129 @@ function aiTab(c){
   <label>Transfer phone number<input name="ai_transfer_number" type="tel" value="${esc(c.ai_transfer_number)}" placeholder="Used when the choice above is a phone number"></label>
   <label>Longest AI call (minutes)<input type="number" name="ai_max_minutes" min="1" max="60" value="${c.ai_max_minutes}"></label>
   <label>Concurrent AI calls<input type="number" name="ai_concurrent" min="1" max="50" value="${c.ai_concurrent||3}"></label><p class="help">How many calls the AI has going at once (ringing or talking). Still limited by the provider's calls per second, calling hours, Do Not Call and retries.</p>
+  ${consentBox(c)}
+  ${aiEmailBox(c)}`}
+/* Who AI and broadcast calls may go to. Consent, or a landline (looked up), and where everyone else goes. */
+function consentBox(c){const owner=C.meInfo&&C.meInfo.role==="owner",others=((S.camps&&S.camps.campaigns)||[]).filter(x=>x.id!==c.id&&!["ai","broadcast"].includes(x.mode));
+ return `<div class="pcard" style="margin-top:14px"><h4 style="margin:0 0 4px">Who these calls may go to</h4>
   <label class="cb"><input type="checkbox" name="ai_consent_only" ${c.ai_consent_only?"checked":""}> Only call contacts with consent (suggested)</label>
-  <p class="help">Tick “Agreed to AI calls” on a contact to mark consent. In the US, AI voice calls to cell phones need prior express consent. ${owner?"":"Only the Owner can turn this off."}</p>`}
+  <label class="cb"><input type="checkbox" name="consent_landlines" ${c.consent_landlines!==false?"checked":""} ${c.ai_consent_only?"":"disabled"}> …but landlines are fine without it (business landlines)</label>
+  <p class="help">Each number is looked up once with Twilio (landline, cell or internet phone; about $0.008 each). Cell phones and internet (VoIP) numbers still need consent: tick “Agreed to AI calls” on the contact. In the US, AI-voice and recorded calls to cell phones need prior express consent (written consent for sales calls). ${owner?"":"Only the Owner can turn consent off."}</p>
+  <label>Leads these calls can't go to<select name="nonconsent_campaign_id"><option value="">Skip them</option>${others.map(x=>`<option value="${x.id}" ${+c.nonconsent_campaign_id===x.id?"selected":""}>Move to “${esc(x.name)}” for people to call</option>`).join("")}</select></label></div>`}
+/* Voice broadcast: a recorded message, press 1 for an agent, press 9 to opt out, voicemail drop on machines. */
+function bcTab(c){const on=c.mode==="broadcast";
+ return `${on?"":`<p class="warn">This campaign isn't a voice broadcast. Set Dialing mode to “Voice broadcast” in the General tab to use these settings.</p>`}
+  <label class="cb"><input type="checkbox" name="bc_voicemail_only" ${c.bc_voicemail_only?"checked":""}> Voicemail only: leave the message on answering machines; people who answer hear the short line below and the call ends</label>
+  <label>Message people hear (read out)<textarea name="bc_message_text" rows="5" placeholder="Hi, this is Adam from BillerBolt with a quick update on fuel card pricing…">${esc(c.bc_message_text)}</textarea></label>
+  <label>…or a recording link (mp3)<input name="bc_message_url" value="${esc(c.bc_message_url)}" placeholder="https://…/broadcast.mp3"></label>
+  <p class="help">Start by saying who is calling (the law requires it for recorded calls). After the message they hear “Press 1 to speak with someone now. To stop receiving these calls, press 9.” Pressing 9 adds them to Do Not Call.</p>
+  <label class="cb"><input type="checkbox" name="bc_press1" ${c.bc_press1!==false?"checked":""}> Press 1 to talk to an agent signed in to this campaign</label>
+  <label>If nobody is free when they press 1<input name="bc_no_agent_text" value="${esc(c.bc_no_agent_text)}"></label><p class="help">A call-back task is made for the campaign owner.</p>
+  <label>Voicemail message (read out)<textarea name="vm_drop_text" rows="4" placeholder="Hi, this is Adam from BillerBolt…">${esc(c.vm_drop_text)}</textarea></label><label>…or a recording link (mp3)<input name="vm_drop_url" value="${esc(c.vm_drop_url)}" placeholder="https://…/voicemail.mp3"></label>
+  <p class="help">Left after the beep when a machine answers. Empty: hang up on machines.</p>
+  <label>People answering (short line, voicemail-only mode)<textarea name="abandon_message" rows="2">${esc(c.abandon_message)}</textarea></label>
+  <label>Calls at once<input type="number" name="ai_concurrent" min="1" max="100" value="${c.ai_concurrent||3}"></label><p class="help">How many broadcast calls ring or play at the same time. Agents aren't needed unless you use press 1.</p>
+  ${consentBox(c)}`}
+/* Follow-up email the AI writes after each call (from a template, filled with what was said). */
+function aiEmailBox(c){
+ if(!S.mailOpts){S.mailOpts={loading:true};Promise.all([api("GET","/api/mail/templates").catch(()=>[]),api("GET","/api/mail/meta").catch(()=>({accounts:[]}))]).then(([t,m])=>{S.mailOpts={tpls:t||[],accts:(m.accounts||[])}}).finally(()=>{if(S.ctab==="ai")C.render()})}
+ const o=S.mailOpts,outs=c.ai_email_outcomes||[];
+ return `<div class="pcard" style="margin-top:14px"><h4 style="margin:0 0 4px">Follow-up email after the call</h4><p class="help" style="margin:0 0 8px">After each answered call the AI fills in this template with what was said (names, what they asked for, next steps). ${c.ai_email_review!==false?"Emails wait in <a class=\"lnk\" href=\"#email/review\">Email → To review</a> until someone approves them.":"Emails go out on their own."}</p>
+  <label>Email template<select name="ai_email_tpl"><option value="">No follow-up email</option>${o.loading?(c.ai_email_tpl?`<option value="${c.ai_email_tpl}" selected>Loading…</option>`:""):(o.tpls||[]).map(t=>`<option value="${t.id}" ${+c.ai_email_tpl===t.id?"selected":""}>${esc((t.category?t.category+" · ":"")+t.name)}</option>`).join("")}</select></label>
+  <label>Send from<select name="ai_email_from"><option value="">The lead owner's mailbox</option>${o.loading?(c.ai_email_from?`<option value="${c.ai_email_from}" selected>Loading…</option>`:""):(o.accts||[]).map(a=>`<option value="${a.id}" ${+c.ai_email_from===a.id?"selected":""}>${esc(a.label||a.email)}${a.label?" ("+esc(a.email)+")":""}</option>`).join("")}</select></label>
+  <label class="cb"><input type="checkbox" name="ai_email_review" ${c.ai_email_review!==false?"checked":""}> Review each email before it's sent (suggested)</label>
+  <p style="margin:10px 0 4px;font-weight:600">Send it when the call ends as</p><div class="chk">${(c.dispositions||[]).filter(d=>!d.dnc).map(d=>`<label><input type="checkbox" data-aiout value="${esc(d.k)}" ${outs.includes(d.k)?"checked":""}>${esc(d.n)}</label>`).join("")}</div><p class="help">Tick none to send after every answered call (never after Do Not Call).</p></div>`}
 const ACTS=[["done","Lead is finished"],["retry","Call again later"],["callback","Schedule a call back"],["next_number","Try the next number"],["dnc","Add to Do Not Call"]];
 function dRow(d){const act=d.dnc?"dnc":d.callback?"callback":d.next_number?"next_number":d.retry?"retry":"done";
  return `<div class="drow"><input data-dn value="${esc(d.n)}" aria-label="Name"><select data-da aria-label="Then">${ACTS.map(([v,n])=>`<option value="${v}" ${act===v?"selected":""}>${n}</option>`).join("")}</select><select data-ds aria-label="Move lead to stage"><option value="">Stage: no change</option>${(C.stages()||[]).map(s=>`<option value="${esc(s.k)}" ${d.stage===s.k?"selected":""}>Stage: ${esc(s.n)}</option>`).join("")}</select><button type="button" class="ghost sm" data-ddel aria-label="Remove">✕</button></div>`}
 function queueHtml(){const q=S.queue;return `<div class="scroll" style="max-height:420px;overflow:auto"><table class="stack"><thead><tr><th>Lead</th><th>Number</th><th>Status</th><th>Tries</th><th>Next</th><th>Last result</th><th></th></tr></thead><tbody>${q.rows.map(x=>`<tr><td data-l="Lead">${leadLink(x.leadId,x.leadName)}<br><small class="mute">${esc(x.contact)}</small></td><td data-l="Number">${esc(x.pretty)}</td><td data-l="Status">${esc(x.statusLabel)}</td><td data-l="Tries">${x.attempts}</td><td data-l="Next">${x.nextAt?dt(x.nextAt):""}</td><td data-l="Last">${esc(x.lastDisposition||x.lastResult)}</td><td><button type="button" class="ghost sm" data-qnow="${x.id}" title="Call next">⇧</button> <button type="button" class="ghost sm" data-qdel="${x.id}" aria-label="Remove">✕</button></td></tr>`).join("")||`<tr><td colspan="7" class="empty">Nothing here.</td></tr>`}</tbody></table></div>${q.total>q.rows.length?`<p class="mute" style="font-size:13px">Showing ${q.rows.length} of ${q.total}.</p>`:""}`}
 async function loadQueue(){const p=new URLSearchParams();if(S.qst)p.set("status",S.qst);if(S.qq)p.set("q",S.qq);try{S.queue=await api("GET",`/api/dialer/campaigns/${S.camp.id}/queue?`+p)}catch(e){S.queue={rows:[],total:0}}const b=$q("#qbox");if(b)b.innerHTML=queueHtml()}
 function readCampaign(f){const fd=new FormData(f),o={};const tab=S.ctab;
- const bools={general:["record"],pacing:["auto_ratio"],amd:["amd"],callerid:["local_presence"],hours:["calling_hours","all_numbers"],ai:["ai_consent_only"]}[tab]||[];
+ const bools={general:["record"],pacing:["auto_ratio"],amd:["amd"],callerid:["local_presence"],hours:["calling_hours","all_numbers"],ai:["ai_consent_only","consent_landlines","ai_email_review"],bcast:["ai_consent_only","consent_landlines","bc_press1","bc_voicemail_only"]}[tab]||[];
  for(const [k,v] of fd.entries())o[k]=v;bools.forEach(k=>o[k]=!!fd.get(k));
  if(tab==="general"){o.agents=$$("[data-agent]:checked",f).map(x=>x.value);o.provider=+o.provider||null}
  if(tab==="callerid")o.caller_ids=$$("[data-cid-num]:checked",f).map(x=>+x.value);
  if(tab==="hours"){o.days=$$("[data-day]:checked",f).map(x=>+x.value);o.retry_on=$$("[data-retry]:checked",f).map(x=>x.value)}
  if(tab==="pacing"&&o.max_abandon_pct==="")o.max_abandon_pct=null;
+ if(tab==="bcast")o.ai_concurrent=+o.ai_concurrent||3;
+ if("nonconsent_campaign_id" in o)o.nonconsent_campaign_id=+o.nonconsent_campaign_id||null;
  if(tab==="ai"&&S.aiv&&S.aiv.loading){delete o.ai_voice_id}
  else if(tab==="ai"){const sel=$q('[name="ai_voice_id"]',f);o.ai_voice_name=sel&&sel.value?sel.selectedOptions[0].textContent.split(" · ")[0]:"";o.ai_max_minutes=+o.ai_max_minutes||5;o.ai_concurrent=+o.ai_concurrent||3}
+ if(tab==="ai"){if(S.mailOpts&&S.mailOpts.loading){delete o.ai_email_tpl;delete o.ai_email_from}else{o.ai_email_tpl=+o.ai_email_tpl||null;o.ai_email_from=+o.ai_email_from||null}o.ai_email_outcomes=$$("[data-aiout]:checked",f).map(x=>x.value)}
  if(tab==="disp"){o.dispositions=$$(".drow",f).map((r,i)=>{const n=$q("[data-dn]",r).value.trim(),a=$q("[data-da]",r).value,st=$q("[data-ds]",r).value;if(!n)return null;const d={k:(n.toLowerCase().replace(/[^a-z0-9]+/g,"_")||"d"+i).slice(0,40),n};d[a]=true;if(a!=="done"&&a!=="retry"&&a!=="callback"&&a!=="next_number"&&a!=="dnc")d.done=true;if(a==="dnc")d.done=true;if(st)d.stage=st;return d}).filter(Boolean)}
  return o}
+
+/* ---------- transfers and conference calls ---------- */
+const XF={open:false,data:null,t:0};
+async function xferOpen(){XF.open=true;await xferLoad();XF.t=setInterval(()=>{if(!XF.open){clearInterval(XF.t);return}xferLoad()},2000)}
+async function xferLoad(){try{XF.data=await api("GET","/api/phone/live-call")}catch(e){XF.data={error:e.message}}xferDraw()}
+function xferClose(){XF.open=false;clearInterval(XF.t);const el=document.getElementById("ph-xfer");if(el)el.remove()}
+function xferDraw(){if(!XF.open)return;let el=document.getElementById("ph-xfer");
+ if(!el){document.body.insertAdjacentHTML("beforeend",`<section id="ph-xfer" role="dialog" aria-label="Transfer or add people"></section>`);el=document.getElementById("ph-xfer")}
+ const d=XF.data||{},c=d.call;if(document.activeElement&&el.contains(document.activeElement)&&document.activeElement.matches("input,select"))return;
+ const old=el.querySelector("#ph-xform"),keep=old?Object.fromEntries(new FormData(old)):null;
+ const st={ringing:"Ringing…","in-call":"On the call",left:"Left","no-answer":"No answer",missed:"Missed"};
+ el.innerHTML=`<div class="btns" style="align-items:center"><b style="flex:1">⇄ ${c?esc(c.lead||c.contact||c.number):"Transfer"}</b><button class="ghost sm" data-xclose aria-label="Close">✕</button></div>
+ ${d.error?`<p class="help">${esc(d.error)}</p>`:!c?`<p class="help">You're not on a call right now.</p>`:`
+ ${c.parts.length?`<div style="margin:8px 0">${c.parts.map(p=>`<div class="btns" style="align-items:center;margin:4px 0"><span style="flex:1">${p.kind==="number"?"📞":"👤"} ${esc(p.label)} <small class="mute">${esc(st[p.status]||p.status)}${p.transfer?" · transfer":""}</small></span>${["ringing","in-call"].includes(p.status)?`<button class="ghost sm" data-xremove="${esc(p.key)}">${p.status==="ringing"?"Cancel":"Remove"}</button>`:""}</div>`).join("")}</div>`:""}
+ <form id="ph-xform"><label>Who<select name="kind"><option value="user">A teammate</option><option value="team">A team (rings everyone, first to answer gets it)</option><option value="number">A phone number</option></select></label>
+ <label data-xk="user">Teammate<select name="user">${(d.people||[]).map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>
+ <label data-xk="team" style="display:none">Team<select name="team">${(d.teams||[]).map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join("")||`<option value="">No teams yet (Admin → Users)</option>`}</select></label>
+ <label data-xk="number" style="display:none">Phone number<input name="number" type="tel" placeholder="e.g. 858-555-0100"></label>
+ <div class="btns" style="margin-top:8px"><button class="pri" name="go" value="transfer" title="They ring; you drop off as soon as they answer">Transfer</button>${c.kind==="dialer"?"":`<button name="go" value="add" title="They join and you stay on: a three-way call">Add to call</button>`}</div></form>
+ <p class="help" style="margin:6px 0 0">${c.kind==="dialer"?"The customer hears hold music until they answer. You go to wrap-up.":"To talk to them first, use Add to call, then Leave the call when you're ready."}</p>
+ ${c.kind==="dialer"?"":`<div class="btns" style="margin-top:10px">${c.room?`<button class="ghost sm" data-xhold="${c.held?"unhold":"hold"}">${c.held?"▶ Take off hold":"⏸ Hold the customer"}</button>`:`<button class="ghost sm" data-xhold="hold">⏸ Hold the customer</button>`}${c.room&&c.parts.some(p=>p.status==="in-call")?`<button class="ghost sm" data-xleave>Leave the call</button>`:""}</div>`}`}`;
+ const f=el.querySelector("#ph-xform");if(f){if(keep)for(const[k,v]of Object.entries(keep))if(f[k])f[k].value=v;const sync=()=>el.querySelectorAll("[data-xk]").forEach(x=>x.style.display=x.dataset.xk===f.kind.value?"":"none");f.kind.onchange=sync;sync()}}
+async function xferAct(body){const c=XF.data&&XF.data.call;if(!c)return;try{await api("POST",`/api/phone/calls/${c.id}/room`,body);await xferLoad()}catch(e){toast(e.message)}}
+document.addEventListener("click",e=>{const t=e.target;
+ if(t.closest("[data-xfer]")){e.preventDefault();xferOpen();return}
+ if(!t.closest("#ph-xfer"))return;
+ if(t.closest("[data-xclose]")){xferClose();return}
+ const r=t.closest("[data-xremove]");if(r){xferAct({action:"remove",key:r.dataset.xremove});return}
+ const h=t.closest("[data-xhold]");if(h){xferAct({action:h.dataset.xhold});return}
+ if(t.closest("[data-xleave]")){if(confirm("Leave the call? Everyone else stays on.")){xferAct({action:"leave"}).then(xferClose)}return}});
+document.addEventListener("submit",async e=>{if(e.target.id!=="ph-xform")return;e.preventDefault();const f=e.target,go=(e.submitter&&e.submitter.value)||"transfer",k=f.kind.value;
+ const to=k==="user"?"user:"+f.user.value:k==="team"?"team:"+f.team.value:f.number.value.trim();if(!to||to==="team:"){toast("Pick who to call");return}
+ const b=f.querySelector("button[name=go]");if(b)b.disabled=true;await xferAct({action:go,to});toast(go==="transfer"?"Ringing… you'll drop off when they answer":"Ringing…");if(b)b.disabled=false});
+
+/* ---------- listen in on a live AI call, barge in, coach the AI ---------- */
+const LI_WORKLET=`class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Int16Array(640);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){const v=Math.max(-1,Math.min(1,c[k]));this.b[this.n++]=v<0?v*32768:v*32767;if(this.n===640){this.port.postMessage(this.b.buffer.slice(0));this.n=0}}}return true}}registerProcessor("cap",Cap)`;
+const MULAW=(()=>{const t=new Float32Array(256);for(let i=0;i<256;i++){const u=~i&255,sg=u&128,e=(u>>4)&7,m=u&15;let s=(((m<<3)+132)<<e)-132;t[i]=(sg?-s:s)/32768}return t})();
+const LI={ws:null,ctx:null,id:0,play:{},held:false,me:false,mic:null,node:null,lines:[],name:""};
+async function listenAI(id,name){
+ if(LI.ws)listenStop();
+ let base="";try{base=(await api("GET","/api/ai/calls?kind=practice")).wsBase}catch(e){}
+ if(!base){toast("The AI calling service address isn't set (Admin > AI calling).");return}
+ try{LI.ctx=new AudioContext({sampleRate:16000});const u=URL.createObjectURL(new Blob([LI_WORKLET],{type:"text/javascript"}));await LI.ctx.audioWorklet.addModule(u);URL.revokeObjectURL(u)}catch(e){toast("This browser can't play live audio");return}
+ Object.assign(LI,{id,name:name||"AI call",play:{},held:false,me:false,err:""});listenDraw();
+ const ws=LI.ws=new WebSocket(base.replace(/\/$/,"")+"/voice-ai/listen?ai="+id);ws.binaryType="arraybuffer";
+ ws.onmessage=e=>{if(LI.ws!==ws)return;if(typeof e.data!=="string"){listenPlay(e.data);return}let m;try{m=JSON.parse(e.data)}catch(x){return}
+  if(m.type==="ready"){LI.held=m.held}else if(m.type==="held"){LI.held=m.held;LI.by=m.by||"";if(!m.held&&LI.me){LI.me=false;listenMic(false)}}
+  else if(m.type==="error"){LI.err=m.message;toast(m.message)}else if(m.type==="ended"){LI.err="The call has ended."}listenDraw()};
+ ws.onclose=()=>{if(LI.ws!==ws)return;LI.err=LI.err||"Stopped listening.";listenMic(false);LI.ws=null;listenDraw()}}
+function listenPlay(buf){if(!LI.ctx)return;const a=new Uint8Array(buf),tag=a[0],n=a.length-1;if(n<=0)return;
+ const f=new Float32Array(n);for(let i=0;i<n;i++)f[i]=MULAW[a[i+1]];const b=LI.ctx.createBuffer(1,n,8000);b.copyToChannel(f,0);
+ const s=LI.ctx.createBufferSource();s.buffer=b;s.connect(LI.ctx.destination);const now=LI.ctx.currentTime,p=LI.play[tag]||0,t=p>now+0.02?p:now+0.2;s.start(t);LI.play[tag]=t+b.duration}
+async function listenMic(on){
+ if(!on){if(LI.mic){LI.mic.getTracks().forEach(t=>t.stop());LI.mic=null}if(LI.node){LI.node.disconnect();LI.node=null}return true}
+ try{LI.mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}})}catch(e){toast("No microphone");return false}
+ const src=LI.ctx.createMediaStreamSource(LI.mic);LI.node=new AudioWorkletNode(LI.ctx,"cap");LI.node.port.onmessage=e=>{if(LI.ws&&LI.ws.readyState===1&&LI.me)LI.ws.send(e.data)};src.connect(LI.node);return true}
+async function listenBarge(){if(!LI.ws)return;if(LI.me){LI.ws.send(JSON.stringify({type:"release"}));LI.me=false;listenMic(false);listenDraw();return}
+ if(!await listenMic(true))return;LI.me=true;LI.ws.send(JSON.stringify({type:"barge"}));listenDraw()}
+function listenStop(){const w=LI.ws;LI.ws=null;if(w&&w.readyState<2)w.close();listenMic(false);LI.me=false;if(LI.ctx){const c=LI.ctx;LI.ctx=null;c.close().catch(()=>{})}const el=document.getElementById("ai-listen");if(el)el.remove()}
+function listenDraw(){let el=document.getElementById("ai-listen");if(!el){document.body.insertAdjacentHTML("beforeend",`<section id="ai-listen" role="dialog" aria-label="Listening to an AI call"></section>`);el=document.getElementById("ai-listen")}
+ const live=!!LI.ws&&!LI.err;
+ el.innerHTML=`<div class="btns" style="align-items:center"><b style="flex:1">🎧 ${esc(LI.name)}</b><button class="ghost sm" data-listop aria-label="Stop listening">✕</button></div>
+ <p class="help" style="margin:6px 0">${LI.err?esc(LI.err):LI.me?"<b style=\"color:var(--grn,#3fb950)\">You're talking to the caller.</b> The AI is waiting.":LI.held?`${esc(LI.by||"A manager")} is talking to the caller.`:"Listening. The caller and the AI can't hear you."}</p>
+ ${live?`<div class="btns"><button class="${LI.me?"pri":""}" data-libarge>${LI.me?"↩ Hand back to the AI":"📢 Barge in"}</button><button class="ghost" data-litake title="Send the call to your browser phone; the AI leaves">Take over</button><button class="ghost" data-lihang>Hang up</button></div>
+ <form data-licoach class="btns" style="margin-top:8px"><input name="t" placeholder="Coach the AI (the caller can't hear this)" style="flex:1" aria-label="Advice for the AI"><button class="ghost sm">Send</button></form>`:""}`}
+
+document.addEventListener("click",async e=>{const t=e.target;if(!t.closest("#ai-listen"))return;
+ if(t.closest("[data-listop]")){listenStop();return}
+ if(t.closest("[data-libarge]")){listenBarge();return}
+ if(t.closest("[data-litake]")){try{await api("POST",`/api/ai/calls/${LI.id}/takeover`);toast("The call is coming to your browser phone");listenStop()}catch(err){toast(err.message)}return}
+ if(t.closest("[data-lihang]")){if(!confirm("Hang up this AI call?"))return;try{await api("POST",`/api/ai/calls/${LI.id}/hangup`);listenStop()}catch(err){toast(err.message)}return}});
+document.addEventListener("submit",e=>{const f=e.target.closest("[data-licoach]");if(!f)return;e.preventDefault();const v=f.t.value.trim();if(!v||!LI.ws)return;LI.ws.send(JSON.stringify({type:"coach",text:v}));f.t.value="";toast("Sent to the AI")});
 
 /* ---------- live monitor ---------- */
 function stopMon(){clearInterval(S.monT);S.monT=0}
@@ -503,7 +627,7 @@ function paintMon(){const el=$q("#dl-mon");if(!el)return;const m=S.mon;if(m.erro
  <td>${a.canListen&&S.me.browserKind==="twilio"?(S.monitoring&&S.monitoring.session===a.id?`<span class="pill">${esc(S.monitoring.how)}ing</span> <button class="ph-end sm" data-mstop>Stop</button>`:`<button class="ghost sm" data-mon="listen" data-s="${a.id}" title="Listen without being heard">🎧 Listen</button><button class="ghost sm" data-mon="whisper" data-s="${a.id}" title="Only the agent hears you">🗣 Whisper</button><button class="ghost sm" data-mon="barge" data-s="${a.id}" title="Join the call">📢 Barge</button>`):""}
  <button class="ghost sm" data-force="pause" data-s="${a.id}">Pause</button><button class="ghost sm" data-force="logout" data-s="${a.id}">Sign out</button></td></tr>`).join("")||`<tr><td colspan="7" class="empty">No agents dialing.</td></tr>`}</tbody></table></div>
  ${x.live.length?`<h3 style="margin-top:12px">Calls right now</h3><div class="scroll"><table><tbody>${x.live.map(l=>`<tr><td>${esc(l.statusLabel)}${l.ai?` <span class="pill">AI</span>`:""}</td><td>${esc(l.leadName)}</td><td>${esc(l.toPretty)}</td><td>${esc(l.user||"")}</td><td data-since="${esc(l.answeredAt||l.at)}">${dur(since(l.answeredAt||l.at))}</td>
- <td>${l.ai&&l.ai.status!=="ended"?`<button class="ghost sm" data-aitake="${l.ai.id}" title="Send this call to your browser phone">Take over</button><button class="ghost sm" data-aihang="${l.ai.id}">Hang up</button>`:""}</td></tr>
+ <td>${l.ai&&l.ai.status!=="ended"?`<button class="ghost sm" data-ailisten="${l.ai.id}" data-name="${esc(l.leadName||"AI call")}" title="Hear the call live; barge in or coach the AI">🎧 Listen</button><button class="ghost sm" data-aitake="${l.ai.id}" title="Send this call to your browser phone">Take over</button><button class="ghost sm" data-aihang="${l.ai.id}">Hang up</button>`:""}</td></tr>
  ${l.ai&&l.ai.transcript&&l.ai.transcript.length?`<tr><td colspan="6" style="padding-top:0"><div class="mute" style="font-size:13px;max-height:110px;overflow:auto">${l.ai.transcript.slice(-6).map(t=>`<div><b>${t.who==="ai"?"AI":t.who==="caller"?"Caller":"Note"}:</b> ${esc(t.text)}</div>`).join("")}</div></td></tr>`:""}`).join("")}</tbody></table></div>`:""}</section>`}).join(""):`<section class="box"><p class="empty">No campaign is running or paused.</p></section>`)
  +((m.aiTests||[]).length?`<section class="box" style="margin-bottom:14px"><h3>AI test calls right now</h3>${m.aiTests.map(a=>`<div class="pcard"><b>${esc(a.phone)}</b> <span class="mute">by ${esc(a.user)}</span> <button class="ghost sm" data-aitake="${a.id}">Take over</button><button class="ghost sm" data-aihang="${a.id}">Hang up</button><div class="mute" style="font-size:13px;margin-top:4px">${a.transcript.map(t=>`<div><b>${t.who==="ai"?"AI":t.who==="caller"?"Caller":"Note"}:</b> ${esc(t.text)}</div>`).join("")}</div></div>`).join("")}</section>`:"")
  +(m.recent.length?`<section class="box"><h3>Latest dialer calls</h3><div class="scroll"><table class="ph-list stack"><tbody>${m.recent.map(r=>`<tr><td data-l="When">${dt(r.endedAt||r.at)}</td><td data-l="Lead">${leadLink(r.leadId,r.leadName)}</td><td data-l="Number">${esc(r.toPretty)}</td><td data-l="Agent">${esc(r.user)}</td><td data-l="Result">${esc(r.disposition||r.statusLabel)}${r.ai?` <span class="pill">AI</span>${r.ai.transferred?" · transferred":""}${r.ai.summary?`<br><small class="mute">${esc(r.ai.summary)}</small>`:""}`:""}</td><td data-l="Length">${r.duration?dur(r.duration):""}</td><td>${r.recording?`<audio controls preload="none" src="/api/phone/recordings/${r.id}"></audio>`:""}</td></tr>`).join("")}</tbody></table></div></section>`:"");
@@ -586,6 +710,7 @@ function bindPage(r){if(r._b)return;r._b=1;
    const to=($q("[data-setupto]")||{}).value||"";if(!to.trim()){toast("Enter your phone number");return}localStorage.setItem("crm.aiSetupPhone",to.trim());
    AIPractice.call({to:to.trim(),campaign:camp.id,setup:true,voiceId:camp.ai_voice_id||"",voiceName:camp.ai_voice_name||""},{title:"Set-up call: "+camp.name,onApply:again});return}
   if(t.closest("[data-aipractice-c]")&&S.camp){const f=$q("#ce");if(f){try{S.camp=await api("PATCH","/api/dialer/campaigns/"+S.camp.id,readCampaign(f))}catch(err){toast(err.message);return}}if(window.AIPractice)AIPractice.open({campaign:S.camp.id,voice:S.camp.ai_voice_id,voiceName:S.camp.ai_voice_name,title:"Practice: "+S.camp.name});return}
+  const li=t.closest("[data-ailisten]");if(li){listenAI(+li.dataset.ailisten,li.dataset.name);return}
   const ai2=t.closest("[data-aitake],[data-aihang]");if(ai2){const take=ai2.hasAttribute("data-aitake"),id=ai2.dataset.aitake||ai2.dataset.aihang;if(!take&&!confirm("Hang up this AI call?"))return;
    try{await api("POST",`/api/ai/calls/${id}/${take?"takeover":"hangup"}`);toast(take?"The call is coming to your browser phone":"Hanging up")}catch(err){toast(err.message)}return}
   const fo=t.closest("[data-force]");if(fo){if(fo.dataset.force==="logout"&&!confirm("Sign this agent out of the dialer?"))return;try{await api("POST","/api/dialer/monitor/"+fo.dataset.s,{action:fo.dataset.force});toast("Done")}catch(err){toast(err.message)}return}

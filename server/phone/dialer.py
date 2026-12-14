@@ -23,7 +23,7 @@ from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
-from core.models import Record
+from core.models import Record, User
 from . import providers as P
 from . import services as S
 from .models import DEFAULT_DISPOSITIONS, AgentSession, Call, DialerCampaign, DialerLead, PhoneNumber, PhoneSettings
@@ -153,13 +153,14 @@ def due_leads(c, n, session=None):
             dl.save()
             if dl.status == "dnc":
                 continue
-        if c.mode == "ai" and c.ai_consent_only and not S.ai_consent(dl.lead_id, dl.phone):
-            while not S.ai_consent(dl.lead_id, dl.phone):
+        if c.mode in ("ai", "broadcast") and c.ai_consent_only and not S.call_allowed(c, dl.lead_id, dl.phone):
+            while not S.call_allowed(c, dl.lead_id, dl.phone):
                 if not advance_phone(dl, save=False):
-                    dl.status, dl.last_result = "skipped", "No AI call consent"
+                    dl.status, dl.last_result = "skipped", "No AI call consent" if c.mode == "ai" else "No consent for recorded calls"
                     break
             dl.save()
             if dl.status == "skipped":
+                hand_to_people(c, dl)
                 continue
         if c.calling_hours and not S.in_hours(dl.phone, c.hours_start, c.hours_end, c.days or None):
             dl.next_at = S.next_open(dl.phone, c.hours_start, c.hours_end, c.days or None)
@@ -167,6 +168,19 @@ def due_leads(c, n, session=None):
             continue
         out.append(dl)
     return out
+
+
+def hand_to_people(c, dl):
+    """A lead the AI / broadcast can't call goes to the campaign's human campaign, if it has one."""
+    to = c.nonconsent_campaign
+    if not to or to.pk == c.pk or to.mode in ("ai", "broadcast"):
+        return None
+    new, made = DialerLead.objects.get_or_create(campaign=to, lead_id=dl.lead_id, defaults={
+        "lead_name": dl.lead_name, "phones": dl.phones, "phone": (dl.phones or [{}])[0].get("phone", "") if dl.phones else dl.phone,
+        "contact_name": (dl.phones or [{}])[0].get("name", "") if dl.phones else dl.contact_name, "priority": dl.priority})
+    dl.last_result = f"Moved to {to.name} (no consent, not a landline)"[:100]
+    dl.save(update_fields=["last_result"])
+    return new
 
 
 def advance_phone(dl, save=True):
@@ -204,11 +218,12 @@ def place(c, dl, session=None):
         call.meta = {"sim": simulate_plan(c)}
         call.save(update_fields=["sid", "meta"])
         return call
-    amd_mode = "DetectMessageEnd" if c.amd and c.amd_action == "voicemail" else "Enable"
+    bc = c.mode == "broadcast"
+    amd_mode = "DetectMessageEnd" if bc or (c.amd and c.amd_action == "voicemail") else "Enable"
     try:
         call.sid = P.checked(p, lambda a: a.call(frm, dl.phone, P.hook(p, "dialer", call=call.pk), P.hook(p, "status", call=call.pk),
                                                timeout=c.ring_timeout, record=c.record, rec_url=P.hook(p, "recording", call=call.pk),
-                                               amd=c.amd, amd_mode=amd_mode))
+                                               amd=c.amd or bc, amd_mode=amd_mode))
         call.save(update_fields=["sid"])
     except P.ProviderError as e:
         return fail(call, str(e))
@@ -230,6 +245,16 @@ def answered(call, answered_by="", waited=0):
     if not call.answered_at:
         call.answered_at = now()
     call.save(update_fields=["answered_by", "answered_at"])
+    if c.mode == "broadcast":
+        if answered_by and answered_by not in HUMAN:
+            call.status = "machine"
+            call.save(update_fields=["status"])
+            return {"action": "voicemail" if (c.vm_drop_text or c.vm_drop_url) else "hangup"}
+        call.status = "in-progress"
+        call.save(update_fields=["status"])
+        if call.dialer_lead_id:
+            DialerLead.objects.filter(pk=call.dialer_lead_id).update(status="connected")
+        return {"action": "bc_skip" if c.bc_voicemail_only else "broadcast"}
     if c.amd and answered_by and answered_by not in HUMAN:
         call.status = "machine"
         call.save(update_fields=["status"])
@@ -266,6 +291,40 @@ def answered(call, answered_by="", waited=0):
     return {"action": "abandon"}
 
 
+def broadcast_key(call, digit):
+    """Someone pressed a key during a voice broadcast. 1: an agent (if one is free). 9: stop calling me."""
+    c = call.campaign
+    meta = dict(call.meta or {})
+    if digit == "9":
+        S.add_dnc(call.to_number, f"Pressed 9 on broadcast {c.name}"[:120], source="broadcast")
+        meta["bc"] = "Opted out (pressed 9)"
+        Call.objects.filter(pk=call.pk).update(meta=meta)
+        if call.dialer_lead_id:
+            DialerLead.objects.filter(pk=call.dialer_lead_id).update(status="dnc", last_result="Pressed 9 (Do Not Call)")
+            S.log_activity(call.lead_id, "call", f"Pressed 9 on voice broadcast \"{c.name}\": added {S.pretty(call.to_number)} to Do Not Call", "Do Not Call",
+                           extra={"callId": call.pk})
+        return {"action": "optout"}
+    if digit == "1" and c.bc_press1:
+        with transaction.atomic():
+            s = (AgentSession.objects.select_for_update(skip_locked=True)
+                 .filter(campaign=c, state="ready").order_by("idle_since", "since").first())
+            if s:
+                meta["bc"] = "Pressed 1, talked to an agent"
+                Call.objects.filter(pk=call.pk).update(meta=meta)
+                call.meta = meta
+                connect(call, s)
+                return {"action": "connect", "session": s}
+        meta["bc"] = "Pressed 1, no agent free: callback task made"
+        Call.objects.filter(pk=call.pk).update(meta=meta)
+        dl = call.dialer_lead
+        if dl:
+            owner = c.owner or User.objects.filter(is_active=True, role=User.Role.OWNER).first()
+            if owner:
+                _task(dl, owner, now())
+        return {"action": "no_agent"}
+    return {"action": "hangup"}
+
+
 def connect(call, s):
     s.state, s.current_call, s.current_lead, s.since = "on_call", call, call.dialer_lead, now()
     s.calls += 1
@@ -294,6 +353,8 @@ def ended(call, status, duration=None):
     elif call.answered_at:
         call.duration = int((call.ended_at - call.answered_at).total_seconds())
     call.save(update_fields=["status", "ended_at", "duration"])
+    if (call.meta or {}).get("room"):
+        return  # transferred: the agent was already let go (handed_on) and the lead is theirs to disposition
     s = AgentSession.objects.filter(pk=call.agent_id).first() if call.agent_id else None
     talked = s and s.current_call_id == call.pk and s.state == "on_call"
     if s and s.current_call_id == call.pk:
@@ -307,6 +368,14 @@ def ended(call, status, duration=None):
             s.state, s.current_call, s.current_lead, s.since, s.idle_since = "ready", None, None, now(), now()
             s.save(update_fields=["state", "current_call", "current_lead", "since", "idle_since"])
     dl = call.dialer_lead
+    if dl and not talked and call.campaign and call.campaign.mode == "broadcast" and final == "completed" and call.answered_at:
+        dl.refresh_from_db()
+        if dl.status in ("dialing", "connected"):
+            what = (call.meta or {}).get("bc") or ("Answered (voicemail-only campaign)" if call.campaign.bc_voicemail_only else "Heard the message")
+            dl.status, dl.last_result, dl.held_by = "done", what[:100], None
+            dl.save(update_fields=["status", "last_result", "held_by"])
+            S.log_activity(dl.lead_id, "call", f"Voice broadcast \"{call.campaign.name}\" to {S.pretty(dl.phone)}: {what}", what[:60], extra={"callId": call.pk})
+        return
     if dl and not talked and call.campaign and call.campaign.mode == "ai" and final == "completed" and call.answered_at:
         # The AI talked to someone. Its disposition (if it picked one) arrives from the voiceai service.
         dl.refresh_from_db()
@@ -320,12 +389,25 @@ def ended(call, status, duration=None):
             result = {"no-answer": "no-answer", "busy": "busy", "failed": "failed", "canceled": "failed",
                       "abandoned": "abandoned", "machine": "machine"}.get(final, final)
             dl.last_result = result
-            if final == "machine" and call.campaign.amd_action == "voicemail":
+            if final == "machine" and (call.campaign.amd_action == "voicemail" or call.campaign.mode == "broadcast") and \
+                    (call.campaign.vm_drop_text or call.campaign.vm_drop_url):
                 S.log_activity(dl.lead_id, "call", f"Dialer left a voicemail ({S.pretty(dl.phone)})", "Voicemail left", extra={"callId": call.pk})
             retry(dl, result)
     if not talked and call.lead_id and final in ("abandoned",):
         S.log_activity(call.lead_id, "call", f"Dialer call to {S.pretty(call.to_number)} was answered but no agent was free (abandoned).",
                        "Abandoned", extra={"callId": call.pk}, touch=False)
+
+
+def handed_on(call):
+    """A dialer call was transferred to someone else: the agent moves to wrap-up as if it had ended for them."""
+    s = AgentSession.objects.filter(pk=call.agent_id).first() if call.agent_id else None
+    if s and s.current_call_id == call.pk and s.state == "on_call":
+        c = call.campaign
+        s.state, s.since = "wrap", now()
+        if call.answered_at:
+            s.talk_secs += int((now() - call.answered_at).total_seconds())
+        s.wrap_until = now() + datetime.timedelta(seconds=c.wrap_secs) if c and c.wrap_secs else None
+        s.save(update_fields=["state", "since", "talk_secs", "wrap_until"])
 
 
 def retry(dl, result):
@@ -387,9 +469,12 @@ def _apply_to_lead(dl, d, user, callback_at, callback_user=None):
         dl.next_at = callback_at or (now() + datetime.timedelta(hours=1))
         dl.callback_user = callback_user
         dl.save()
-        owner = callback_user or dl.campaign.owner
-        if owner:
-            _task(dl, owner, dl.next_at)
+        if dl.campaign.mode == "ai" and not callback_user:
+            _ai_task(dl, dl.next_at)  # the AI calls back itself
+        else:
+            owner = callback_user or dl.campaign.owner
+            if owner:
+                _task(dl, owner, dl.next_at)
     elif d.get("next_number"):
         if advance_phone(dl, save=False):
             dl.status, dl.next_at = "pending", now()
@@ -413,6 +498,7 @@ def ai_dispose(call, key, notes="", callback_at=None):
         S.set_stage(call.lead_id, d["stage"], None)
     dl = call.dialer_lead
     if dl:
+        close_ai_tasks(dl, f"AI called back: {d['n']}")
         dl.refresh_from_db()
         dl.last_disposition, dl.held_by = d["n"], None
         _apply_to_lead(dl, d, None, callback_at)
@@ -425,6 +511,25 @@ def _task(dl, user, at):
     Record.objects.create(collection="tasks", rid=uuid.uuid4().hex, lead_id=dl.lead_id, created_by=user,
                           data={"leadId": dl.lead_id, "text": f"Call back {dl.contact_name or dl.lead_name} ({S.pretty(dl.phone)}) at {local:%-I:%M %p}",
                                 "due": local.strftime("%Y-%m-%d"), "owner": str(user.pk), "done": False, "createdAt": int(time.time() * 1000)})
+
+
+def _ai_task(dl, at):
+    """A call-back the AI agent owns. It shows on the lead and in Tasks as "AI agent"; the dialer makes the call when it's due."""
+    import uuid
+    close_ai_tasks(dl, "Rescheduled")
+    local = timezone.localtime(at)
+    c = dl.campaign
+    Record.objects.create(collection="tasks", rid=uuid.uuid4().hex, lead_id=dl.lead_id, created_by=c.owner,
+                          data={"leadId": dl.lead_id, "text": f"AI agent calls back {dl.contact_name or dl.lead_name} ({S.pretty(dl.phone)}) at {local:%-I:%M %p}"
+                                + (" (within calling hours)" if c.calling_hours else ""),
+                                "due": local.strftime("%Y-%m-%d"), "dueAt": int(at.timestamp() * 1000), "owner": "ai", "done": False,
+                                "ai": True, "dialerLead": dl.pk, "campaign": c.pk, "campaignName": c.name, "createdAt": int(time.time() * 1000)})
+
+
+def close_ai_tasks(dl, note=""):
+    for r in Record.objects.filter(collection="tasks", lead_id=dl.lead_id, data__dialerLead=dl.pk, data__done=False):
+        r.data = {**r.data, "done": True, "doneAt": int(time.time() * 1000), **({"result": note} if note else {})}
+        r.save(update_fields=["data", "updated_at"])
 
 
 def preview_next(s):
@@ -508,8 +613,8 @@ def run_campaign(c):
     p = c.provider
     if not p or not p.enabled or not P.get(p).dialer:
         return
-    if c.mode == "ai":
-        return run_ai_campaign(c, p)
+    if c.mode in ("ai", "broadcast"):
+        return run_ai_campaign(c, p)  # paced by lines at once, not by ready agents
     ready = list(AgentSession.objects.filter(campaign=c, state="ready").order_by("idle_since"))
     if c.mode == "preview" or not ready:
         if c.cur_ratio:
@@ -563,7 +668,7 @@ def practice_tick():
             act = answered(call, "machine_end_beep" if o == "machine" else "human", 0)
             sim["act"], sim["t_ans"] = act["action"], time.time()
             Call.objects.filter(pk=call.pk).update(meta={**call.meta, "sim": sim})
-            if act["action"] in ("hangup", "abandon"):
+            if act["action"] in ("hangup", "abandon", "bc_skip"):
                 ended(call, "completed")
             continue
         act = sim.get("act")
@@ -579,6 +684,16 @@ def practice_tick():
             ended(call, "completed", 8)
         elif act == "connect" and time.time() - sim.get("t_ans", 0) >= sim["talk"]:
             ended(call, "completed")
+        elif act == "broadcast" and time.time() - sim.get("t_ans", 0) >= 12:
+            # practice: about one in four presses 1
+            if call.campaign.bc_press1 and random.random() < 0.25:
+                a2 = broadcast_key(call, "1")
+                sim["act"], sim["t_ans"] = a2["action"], time.time()
+                Call.objects.filter(pk=call.pk).update(meta={**(Call.objects.get(pk=call.pk).meta or {}), "sim": sim})
+                if a2["action"] != "connect":
+                    ended(call, "completed")
+            else:
+                ended(call, "completed")
         elif act == "ai" and time.time() - sim.get("t_ans", 0) >= min(sim["talk"], 20):
             practice_ai_call(call, int(time.time() - sim["t_ans"]))
             ended(call, "completed")
