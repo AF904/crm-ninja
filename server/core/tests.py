@@ -48,6 +48,32 @@ class CloseHelpersTests(TestCase):
         self.assertEqual(d["custom"], {"close_num_trucks_in_fleet": 12, "close_industry": "Towing"})
 
 
+class ClosePhoneTests(TestCase):
+    """Every number on a Close contact comes over, with its label, and re-importing fills in what's missing."""
+    CLOSE = {"id": "lead_9", "display_name": "Rio Linda Gas", "contacts": [
+        {"name": "Bailey", "phones": [{"phone": "+19169915421", "type": "office"}, {"phone": "+14088050108", "type": "mobile"}],
+         "emails": [{"email": "rl@gas.test"}]},
+        {"name": "Night Manager", "phones": [{"phone": "+19165550000", "type": "mobile"}], "emails": []}]}
+
+    def test_all_numbers_and_labels(self):
+        c = CI.lead_from_close(self.CLOSE)["contacts"][0]
+        self.assertEqual([c["phone"]] + c["otherPhones"], ["+19169915421", "+14088050108"])
+        self.assertEqual(c["phoneTypes"], {"+19169915421": "office", "+14088050108": "mobile"})
+
+    def test_merge_adds_missing_without_removing(self):
+        d = {"contacts": [{"name": "bailey", "phone": "+1 916-991-5421", "otherPhones": [], "email": "rl@gas.test", "notes": "keep me"},
+                          {"name": "Someone we added", "phone": "+15555550123"}]}
+        self.assertTrue(CI.merge_contacts(d, self.CLOSE))
+        b, extra, night = d["contacts"]
+        self.assertEqual(b["phone"], "+1 916-991-5421")            # what's there stays as typed
+        self.assertEqual(b["otherPhones"], ["+14088050108"])       # the missing mobile is added
+        self.assertEqual(b["notes"], "keep me")
+        self.assertEqual(b["phoneTypes"]["+14088050108"], "mobile")
+        self.assertEqual(extra["name"], "Someone we added")
+        self.assertEqual(night["phone"], "+19165550000")           # a missing contact is added
+        self.assertFalse(CI.merge_contacts(d, self.CLOSE))         # nothing more to do the second time
+
+
 class CloseImportApiTests(TestCase):
     def setUp(self):
         self.admin = User.objects.create_user("boss", password="x", role="admin")

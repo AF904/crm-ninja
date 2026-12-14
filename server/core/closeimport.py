@@ -129,14 +129,76 @@ def field_key(name):
     return "close_" + (s or "field")
 
 
+def contact_from_close(c):
+    """Every phone and email on a Close contact. phoneTypes keeps Close's label (office, mobile, home, fax...) per number."""
+    phones = [p.get("phone") for p in c.get("phones") or [] if p.get("phone")]
+    emails = [e.get("email") for e in c.get("emails") or [] if e.get("email")]
+    types = {p["phone"]: p.get("type") for p in c.get("phones") or [] if p.get("phone") and p.get("type") and p.get("type") != "other"}
+    out = {"name": c.get("name") or "", "title": c.get("title") or "", "phone": phones[0] if phones else "",
+           "email": emails[0] if emails else "", "otherPhones": phones[1:], "otherEmails": emails[1:],
+           "urls": [u.get("url") for u in c.get("urls") or [] if u.get("url")]}
+    if types:
+        out["phoneTypes"] = types
+    return out
+
+
+def _digits(p):
+    d = re.sub(r"\D", "", p or "")
+    return d[-10:] if len(d) >= 10 else d
+
+
+def merge_contacts(data, L):
+    """Bring a lead that was imported before up to date with Close's contacts: add numbers, emails, labels and
+    contacts it doesn't have yet. Never removes or overwrites anything typed in the CRM. Returns True if it changed."""
+    have = [c for c in (data.get("contacts") or []) if isinstance(c, dict)]
+    changed = False
+    for cc in L.get("contacts") or []:
+        new = contact_from_close(cc)
+        n_ph = [p for p in [new["phone"]] + new["otherPhones"] if p]
+        n_em = [e.lower() for e in [new["email"]] + new["otherEmails"] if e]
+
+        def same(c):
+            ph = {_digits(p) for p in [c.get("phone")] + list(c.get("otherPhones") or []) if p}
+            em = {e.lower() for e in [c.get("email")] + list(c.get("otherEmails") or []) if e}
+            return (new["name"] and (c.get("name") or "").strip().lower() == new["name"].strip().lower()) or \
+                (ph & {_digits(p) for p in n_ph}) or (em & set(n_em))
+        cur = next((c for c in have if same(c)), None)
+        if cur is None:
+            have.append(new)
+            changed = True
+            continue
+        ph_have = {_digits(p) for p in [cur.get("phone")] + list(cur.get("otherPhones") or []) if p}
+        for p in n_ph:
+            if _digits(p) not in ph_have:
+                if not cur.get("phone"):
+                    cur["phone"] = p
+                else:
+                    cur["otherPhones"] = list(cur.get("otherPhones") or []) + [p]
+                ph_have.add(_digits(p))
+                changed = True
+        em_have = {e.lower() for e in [cur.get("email")] + list(cur.get("otherEmails") or []) if e}
+        for e in [new["email"]] + new["otherEmails"]:
+            if e and e.lower() not in em_have:
+                if not cur.get("email"):
+                    cur["email"] = e
+                else:
+                    cur["otherEmails"] = list(cur.get("otherEmails") or []) + [e]
+                em_have.add(e.lower())
+                changed = True
+        types = dict(cur.get("phoneTypes") or {})
+        for p, t in (new.get("phoneTypes") or {}).items():
+            if not any(_digits(k) == _digits(p) for k in types):
+                types[p] = t
+                changed = True
+        if types:
+            cur["phoneTypes"] = types
+    if changed:
+        data["contacts"] = have
+    return changed
+
+
 def lead_from_close(L):
-    contacts = []
-    for c in L.get("contacts") or []:
-        phones = [p.get("phone") for p in c.get("phones") or [] if p.get("phone")]
-        emails = [e.get("email") for e in c.get("emails") or [] if e.get("email")]
-        contacts.append({"name": c.get("name") or "", "title": c.get("title") or "", "phone": phones[0] if phones else "",
-                         "email": emails[0] if emails else "", "otherPhones": phones[1:], "otherEmails": emails[1:],
-                         "urls": [u.get("url") for u in c.get("urls") or [] if u.get("url")]})
+    contacts = [contact_from_close(c) for c in L.get("contacts") or []]
     addr = (L.get("addresses") or [{}])[0] if L.get("addresses") else {}
     address = ", ".join(x for x in [addr.get("address_1"), addr.get("address_2"), addr.get("city"),
                                     " ".join(y for y in [addr.get("state"), addr.get("zipcode")] if y)] if x)
@@ -282,7 +344,8 @@ def run(key, user_id, parts, view_ids, bring_leads):
                 cid = (r.data or {}).get("closeId")
                 if cid:
                     existing_views[cid] = r
-            added_leads = 0
+            added_leads = updated_leads = 0
+            refreshed = set()
             for i, v in enumerate(views):
                 name = v.get("name") or "Smart View"
                 progress(step=f"Smart View {i + 1} of {len(views)}: {name}")
@@ -298,13 +361,25 @@ def run(key, user_id, parts, view_ids, bring_leads):
                     except CloseError as e:
                         log(f"Skipped Smart View {name}: {e}")
                         continue
-                    want = [c for c in cids if c not in by_close]
+                    # new leads are added; leads imported before get any phones, emails or contacts they're missing
+                    want = [c for c in cids if c not in by_close or c not in refreshed]
                     if want and bring_leads:
                         for j in range(0, len(want), 100):
                             chunk = want[j:j + 100]
                             progress(step=f"Smart View {i + 1} of {len(views)}: {name}, bringing leads {j + len(chunk)} of {len(want)}")
                             j2 = _req(key, "GET", "/lead/?" + urllib.parse.urlencode({"id__in": ",".join(chunk), "_limit": 100}))
                             for L in j2.get("data") or []:
+                                refreshed.add(L["id"])
+                                if L["id"] in by_close:
+                                    rec = Record.objects.filter(collection="leads", rid=by_close[L["id"]]).first()
+                                    if rec:
+                                        d = dict(rec.data or {})
+                                        if merge_contacts(d, L):
+                                            d["updatedAt"] = int(time.time() * 1000)
+                                            rec.data = d
+                                            rec.save(update_fields=["data", "updated_at"])
+                                            updated_leads += 1
+                                    continue
                                 rid = uuid.uuid4().hex
                                 Record.objects.create(collection="leads", rid=rid, data=lead_from_close(L), created_by=user)
                                 by_close[L["id"]] = rid
@@ -326,6 +401,9 @@ def run(key, user_id, parts, view_ids, bring_leads):
             summary["leads_added"] = added_leads
             if added_leads:
                 log(f"Brought over {added_leads} leads from Close.")
+            summary["leads_updated"] = updated_leads
+            if updated_leads:
+                log(f"Added missing phones, emails or contacts to {updated_leads} leads imported before.")
         progress(step="Done", done=True, ok=True, summary=summary, finished=timezone.now().isoformat())
     except CloseError as e:
         progress(step="Stopped", done=True, ok=False, error=str(e))
