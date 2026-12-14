@@ -112,15 +112,32 @@ def setup(aicall_id, claim=True):
     first = " ".join(x for x in (disclosure, opening) if x).strip() or "Hi, do you have a minute?"
     outcomes = [(d.get("k"), d.get("n") or d.get("k")) for d in (D.dispositions(c) if c else DEFAULT_DISPOSITIONS) if d.get("k")]
     can_transfer, _, _ = transfer_target(a, check_only=True)
-    voice = a.voice_id or (c.ai_voice_id if c else "") or s.default_voice_id or FALLBACK_VOICE
+    voice = pick_voice(s, a.voice_id, c.ai_voice_id if c else "")
     info = {"company": company, "contact_name": ctx["contact.name"], "lead_name": ctx["lead.name"] or a.lead_name,
             "local_time": _local_time(a.phone) if a.kind != "practice" else "", "goal": goal, "opening": first,
             "instructions": s.instructions, "knowledge": s.knowledge, "reply_length": s.reply_length,
             "max_minutes": (c.ai_max_minutes if c else 3) or 5, "disclose": bool(s.disclosure_on), "script": script, "can_transfer": can_transfer}
-    return {"id": a.pk, "kind": a.kind, "mistral_key": s.mistral_api_key, "anthropic_key": s.anthropic_api_key,
-            "voice_id": voice, "tts_model": settings.MISTRAL_TTS_MODEL, "opening": first, "outcomes": outcomes,
+    return {"id": a.pk, "kind": a.kind, **speech_cfg(s), "anthropic_key": s.anthropic_api_key,
+            "voice_id": voice, "opening": first, "outcomes": outcomes,
             "can_transfer": can_transfer, "max_secs": int(info["max_minutes"]) * 60,
             "system": B.system_prompt(info), "tools": B.tools(outcomes, can_transfer), **behaviour(s)}
+
+
+def speech_cfg(s):
+    """The voice service in use (Mistral or ElevenLabs), its key and voice model."""
+    from aicalls import providers as AP
+    p = s.speech_provider or "mistral"
+    return {"speech": p, "speech_key": s.speech_key, "mistral_key": s.mistral_api_key, "tts_model": AP.tts_model(p)}
+
+
+def pick_voice(s, *choices):
+    """The first voice (the call's, then the campaign's, then the default) that belongs to the voice service in use."""
+    from aicalls import providers as AP
+    p = s.speech_provider or "mistral"
+    for v in (*choices, s.default_voice["id"]):
+        if AP.voice_fits(p, v):
+            return v
+    return AP.FALLBACK_VOICE.get(p, FALLBACK_VOICE)
 
 
 SILENCE_MS = {"fast": 350, "normal": 500, "patient": 800}
@@ -137,14 +154,14 @@ def _setup_cfg(a, s, c, company):
     from phone.views import AI_FIELDS
     cur = {k: getattr(c, k) for k in [*AI_FIELDS, "calling_hours", "hours_start", "hours_end", "days", "max_attempts", "retry_minutes"]} if c else {}
     cur["dispositions"] = D.dispositions(c) if c else []
-    voices = AP.voices(s.mistral_api_key)[0] if s.mistral_api_key else []
+    voices = AP.voices(s.speech_key, provider=s.speech_provider)[0] if s.speech_key else []
     first = (a.user.display_name.split() or [""])[0] if a.user else ""
     opening = (f"Hi {first}! " if first else "Hi! ") + (f"I'm here to help you set up the AI agent for {c.name}. " if c else "") + \
         "To start, what are these calls for, and who will the AI be calling?"
     info = {"user": a.user.display_name if a.user else "", "company": company, "campaign": c.name if c else "", "current": cur,
             "voices": [{"id": v["id"], "name": v.get("name"), "languages": v.get("languages"), "gender": v.get("gender")} for v in voices]}
-    return {"id": a.pk, "kind": "setup", "mistral_key": s.mistral_api_key, "anthropic_key": s.anthropic_api_key,
-            "voice_id": a.voice_id or (c.ai_voice_id if c else "") or s.default_voice_id or FALLBACK_VOICE, "tts_model": settings.MISTRAL_TTS_MODEL,
+    return {"id": a.pk, "kind": "setup", **speech_cfg(s), "anthropic_key": s.anthropic_api_key,
+            "voice_id": pick_voice(s, a.voice_id, c.ai_voice_id if c else ""),
             "opening": opening, "outcomes": [], "can_transfer": False, "max_secs": 25 * 60,
             "system": B.setup_prompt(info), "tools": B.setup_tools(), "voice_ids": {v["id"]: v.get("name") or v["id"] for v in voices}, **behaviour(s)}
 

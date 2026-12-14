@@ -646,8 +646,8 @@ def _check_ai(request, c, d):
     if d.get("mode") == "ai":
         from aicalls.models import AISettings
         s = AISettings.load()
-        if not (s.mistral_api_key and s.anthropic_api_key):
-            return err("AI mode needs the Mistral and Anthropic API keys. Add them in Admin > AI calling.")
+        if not (s.speech_key and s.anthropic_api_key):
+            return err(f"AI mode needs the {s.speech_name} and Anthropic API keys. Add them in Admin > AI calling.")
     return None
 
 

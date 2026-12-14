@@ -1,7 +1,7 @@
 """One live AI conversation, the same for a phone call (Twilio) and the browser practice page.
 
-  caller audio -> Mistral realtime transcription (it also decides when the caller finished a turn)
-  finished turn -> Claude, streaming -> each piece of text goes straight into Mistral realtime speech
+  caller audio -> Mistral (or ElevenLabs) realtime transcription (it also decides when the caller finished a turn)
+  finished turn -> Claude, streaming -> each piece of text goes straight into Mistral (or ElevenLabs) realtime speech
   speech audio -> the transport (Twilio frames, or the browser)
 
 Latency: the speech session for the next reply is opened ahead of time, Claude's text is spoken as it
@@ -25,10 +25,20 @@ from websockets.protocol import State
 
 from . import brain as B
 from . import store
+from . import eleven_rt
+from .eleven_rt import ElevenError
 from .mistral_rt import MistralError, Speaker, Transcriber
 from .store import db
 
 log = logging.getLogger("voiceai.engine")
+SPEECH_ERRORS = (MistralError, ElevenError)
+
+
+def speech_classes(cfg):
+    """(Transcriber, Speaker) for the voice service in cfg["speech"]: Mistral unless it says elevenlabs."""
+    if cfg.get("speech") == "elevenlabs":
+        return eleven_rt.Transcriber, eleven_rt.Speaker
+    return Transcriber, Speaker
 SENTENCE_END = re.compile(r"[.!?…][\"')\]]?(\s|$)")
 TURN_GRACE = float(os.environ.get("AI_TURN_GRACE_SECS", "0.12"))  # wait for the last words' text after turn.end
 SPECULATE = os.environ.get("AI_SPECULATE", "1") not in ("0", "false", "no")
@@ -86,11 +96,14 @@ class Conversation:
         self.id = cfg["id"]
         self.tx = transport
         self.brain = B.Brain(cfg["anthropic_key"], cfg["system"], cfg["tools"])
-        self.stt = Transcriber(cfg["mistral_key"], self.on_stt, stt_encoding, stt_rate, silence_ms=cfg.get("silence_ms"))
+        self.speech_key = cfg.get("speech_key") or cfg.get("mistral_key")
+        stt_cls, self.speaker_cls = speech_classes(cfg)
+        self.stt = stt_cls(self.speech_key, self.on_stt, stt_encoding, stt_rate, silence_ms=cfg.get("silence_ms"))
         self.interrupt = cfg.get("interruptions") or "normal"
         self.t0 = time.monotonic()
         self.last_activity = self.t0
         self.heard = ""
+        self.heard_base = ""  # heard before this turn, for services that resend the whole turn (transcription.text.set)
         self.current = None  # the reply being generated or played
         self.spec = None     # a reply started early (speculative)
         self.pending_marks = set()
@@ -156,7 +169,7 @@ class Conversation:
 
     # ---------------- speech sessions ----------------
     def _prewarm(self):
-        self._next = asyncio.create_task(Speaker(self.cfg["mistral_key"], self.cfg["voice_id"], self.cfg["tts_model"]).open())
+        self._next = asyncio.create_task(self.speaker_cls(self.speech_key, self.cfg["voice_id"], self.cfg["tts_model"]).open())
         self._next_at = time.monotonic()
 
     async def _speaker(self):
@@ -167,9 +180,9 @@ class Conversation:
             if age < SPEAKER_MAX_IDLE and sp.ws.state == State.OPEN:
                 return sp
             await sp.close()
-        except MistralError as e:
+        except SPEECH_ERRORS as e:
             log.warning("pre-opened speech session failed: %s", e)
-        return await Speaker(self.cfg["mistral_key"], self.cfg["voice_id"], self.cfg["tts_model"]).open()
+        return await self.speaker_cls(self.speech_key, self.cfg["voice_id"], self.cfg["tts_model"]).open()
 
     async def _close_speaker(self, r):
         if r and r.speaker:
@@ -198,8 +211,11 @@ class Conversation:
     async def on_stt(self, t, m):
         if self.done:
             return
-        if t == "transcription.text.delta":
-            self.heard += m.get("text") or ""
+        if t in ("transcription.text.delta", "transcription.text.set"):
+            if t == "transcription.text.set":  # ElevenLabs: the whole turn so far, possibly with earlier words corrected
+                self.heard = self.heard_base + (m.get("text") or "")
+            else:
+                self.heard += m.get("text") or ""
             self.last_activity = time.monotonic()
             await self.tx.event({"type": "partial", "text": self.heard.strip()})
             # Interrupt the AI only for real words: not noise, not "mm-hmm", not its own voice echoing back.
@@ -208,6 +224,7 @@ class Conversation:
                 await self.tx.event({"type": "state", "state": "listening"})
         elif t == "turn.start":
             self.user_talking, self.nudged = True, False
+            self.heard_base = self.heard.strip() + " " if self.heard.strip() else ""
             self.last_activity = time.monotonic()
             if not self.busy():
                 await self.tx.event({"type": "state", "state": "listening"})
@@ -243,7 +260,7 @@ class Conversation:
 
     async def _turn_ended(self, t_end):
         await asyncio.sleep(TURN_GRACE)
-        text, self.heard = self.heard.strip(), ""
+        text, self.heard, self.heard_base = self.heard.strip(), "", ""
         if text and self.busy() and not self.wants_floor(text) and (is_echo(_norm(text), self._ai_words()) or is_backchannel(_norm(text))):
             text = ""  # an echo or an "uh-huh" while the AI talks: not a turn
         if not text or self.ending:

@@ -148,7 +148,7 @@ force them.
 
 ## AI calling (full version)
 
-An AI agent talks to the people the dialer reaches, in a Mistral voice you pick, follows your campaign's
+An AI agent talks to the people the dialer reaches, in a Mistral or ElevenLabs voice you pick, follows your campaign's
 instructions, picks a result from the campaign's dispositions, and hands calls to a person when needed.
 
 How a call works: Twilio streams the call's audio both ways to the **voiceai** service. Mistral realtime
@@ -156,13 +156,21 @@ speech-to-text turns the caller's words into text and decides when they've finis
 (Anthropic) writes the reply, streaming. Mistral realtime text-to-speech speaks it as it's written, converted to
 phone audio (8 kHz μ-law). If the caller talks over the AI, it stops and listens, like a person would.
 
+**ElevenLabs instead of Mistral**: pick **Voice service: ElevenLabs** in Admin > AI calling and add an ElevenLabs key.
+ElevenLabs Scribe realtime then does the listening (it decides when the caller has finished) and ElevenLabs
+text-to-speech does the talking; Claude still writes the words. Each service keeps its own default voice, and a
+campaign voice from the other service is skipped (the default voice is used instead). The ElevenLabs key needs access
+to Text to Speech, Speech to Text, Voices and Models. With ElevenLabs, replies aren't started early (it has no
+"probably finished" signal), so turn-taking can be a touch slower than Mistral's.
+
 - **Admin > AI calling** (Owners and Admins only):
-  - **Mistral** and **Anthropic** API keys. They're stored encrypted and never shown again (only the last 4 characters).
+  - **Voice service**: Mistral or ElevenLabs, for speech-to-text and the AI's voice.
+  - **Mistral**, **ElevenLabs** and **Anthropic** API keys (you need the key of the voice service you picked, plus Anthropic). They're stored encrypted and never shown again (only the last 4 characters).
     **Test** checks each key by listing the models it can use.
   - **Try it**: **Practice in the browser** (talk with your mic, or type, and hear the AI; no phone call) and
     **Test AI call** (the AI calls your cell through Twilio while you watch the transcript live, with Hang up and
     Take over).
-  - **Voice library**: every Mistral voice your key can use. **▶ Play sample** makes a sample once and keeps it.
+  - **Voice library**: every voice of the chosen service your key can use (with ElevenLabs: premade, cloned and library voices). **▶ Play sample** makes a sample once and keeps it.
     **Make default** picks the voice campaigns use unless they choose their own.
   - **AI disclosure**: the AI says it's an AI in its first line (on by default). `{{company}}` is your company name from Email settings.
   - **Recent AI calls**: outcome, summary, cost estimate and the full transcript of each AI call.
@@ -206,18 +214,20 @@ Settings (`.env`, all optional):
 | `AI_EFFORT` | Claude effort: `low` is fastest | `low` |
 | `MISTRAL_TTS_MODEL` | Mistral text-to-speech model (calls and samples) | `voxtral-mini-tts-3-0` |
 | `MISTRAL_STT_MODEL` | Mistral realtime speech-to-text model | `voxtral-mini-transcribe-realtime-3-0` |
+| `ELEVENLABS_TTS_MODEL` | ElevenLabs text-to-speech model (calls and samples) | `eleven_flash_v2_5` |
+| `ELEVENLABS_STT_MODEL` | ElevenLabs realtime speech-to-text model | `scribe_v2_realtime` |
 | `AI_LANGUAGE` | Language hint for speech-to-text, e.g. `en` | (detected) |
 | `AI_TURN_SILENCE_MS` | Silence that ends the caller's turn | `500` |
 | `AI_SPECULATE` | Start the reply early when the caller has probably finished (`0` to turn off) | `1` |
 | `VOICEAI_PORT` | Local port of the voiceai service | `8091` |
 | `AI_RATE_CLAUDE_IN_PER_M`, `AI_RATE_CLAUDE_OUT_PER_M` | Claude price per million tokens, for the cost estimate | `2`, `10` |
-| `AI_RATE_TTS_PER_1K_CHARS`, `AI_RATE_STT_PER_MIN`, `AI_RATE_PHONE_PER_MIN` | Mistral speech and Twilio prices, for the cost estimate | not set (left out of the estimate) |
+| `AI_RATE_TTS_PER_1K_CHARS`, `AI_RATE_STT_PER_MIN`, `AI_RATE_PHONE_PER_MIN` | Speech (Mistral or ElevenLabs) and Twilio prices, for the cost estimate | not set (left out of the estimate) |
 | `AI_MEDIA_DIR` | Where voice samples are cached | `server/media/ai` |
 
 Claude requests use server-side fallbacks (`fallbacks: "default"`): if Claude declines a request, the API retries it
 on a fallback model instead of the call going silent.
 
-**Costs**: you pay Anthropic (Claude tokens: a few cents for a typical 2 to 3 minute call), Mistral (speech-to-text by
+**Costs**: you pay Anthropic (Claude tokens: a few cents for a typical 2 to 3 minute call), Mistral or ElevenLabs (speech-to-text by
 the minute, text-to-speech by the character) and Twilio (call minutes, plus recording if it's on). Each AI call
 shows an estimate. The Claude part uses the rates above; add your Mistral and Twilio rates in `.env` to include them.
 Voice samples cost once each; testing a key is free.

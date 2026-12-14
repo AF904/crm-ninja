@@ -7,7 +7,9 @@ from django.db import models
 
 from mail.crypto import decrypt, encrypt
 
-PROVIDERS = [("mistral", "Mistral"), ("anthropic", "Anthropic")]
+PROVIDERS = [("mistral", "Mistral"), ("elevenlabs", "ElevenLabs"), ("anthropic", "Anthropic")]
+# Who does the talking and listening on AI calls (speech-to-text and text-to-speech). Claude writes the words either way.
+SPEECH_PROVIDERS = [("mistral", "Mistral"), ("elevenlabs", "ElevenLabs")]
 DEFAULT_DISCLOSURE = "Hi, this is an AI assistant calling on behalf of {{company}}."
 
 
@@ -23,11 +25,18 @@ class AISettings(models.Model):
     mistral_api_key_enc = models.TextField(blank=True, help_text="Mistral API key, encrypted.")
     mistral_last_check = models.DateTimeField(null=True, blank=True)
     mistral_last_error = models.TextField(blank=True)
+    elevenlabs_api_key_enc = models.TextField(blank=True, help_text="ElevenLabs API key, encrypted.")
+    elevenlabs_last_check = models.DateTimeField(null=True, blank=True)
+    elevenlabs_last_error = models.TextField(blank=True)
+    speech_provider = models.CharField(max_length=12, default="mistral", choices=SPEECH_PROVIDERS,
+                                       help_text="Voice service for AI calls: speech-to-text and the AI's voice.")
     anthropic_api_key_enc = models.TextField(blank=True, help_text="Anthropic API key, encrypted.")
     anthropic_last_check = models.DateTimeField(null=True, blank=True)
     anthropic_last_error = models.TextField(blank=True)
     default_voice_id = models.CharField(max_length=120, blank=True, help_text="Mistral voice used when a campaign doesn't pick one.")
     default_voice_name = models.CharField(max_length=120, blank=True)
+    elevenlabs_voice_id = models.CharField(max_length=120, blank=True, help_text="ElevenLabs voice used when a campaign doesn't pick one.")
+    elevenlabs_voice_name = models.CharField(max_length=120, blank=True)
     disclosure_on = models.BooleanField(default=True, help_text="Suggested: the AI says it's an AI in its first line.")
     disclosure_text = models.CharField(max_length=300, blank=True, default=DEFAULT_DISCLOSURE)
     # Agent training: applies to every AI call. Campaign instructions add to it.
@@ -64,6 +73,33 @@ class AISettings(models.Model):
     @anthropic_api_key.setter
     def anthropic_api_key(self, v):
         self.anthropic_api_key_enc = encrypt(v) if v else ""
+
+    @property
+    def elevenlabs_api_key(self):
+        return decrypt(self.elevenlabs_api_key_enc)
+
+    @elevenlabs_api_key.setter
+    def elevenlabs_api_key(self, v):
+        self.elevenlabs_api_key_enc = encrypt(v) if v else ""
+
+    @property
+    def speech_key(self):
+        """The API key of the voice service in use."""
+        return self.get_key(self.speech_provider or "mistral")
+
+    @property
+    def speech_name(self):
+        return dict(SPEECH_PROVIDERS).get(self.speech_provider, "Mistral")
+
+    def voice_fields(self, provider=None):
+        """The (id, name) field names of the default voice for a voice service: each service keeps its own."""
+        return ("elevenlabs_voice_id", "elevenlabs_voice_name") if (provider or self.speech_provider) == "elevenlabs" \
+            else ("default_voice_id", "default_voice_name")
+
+    @property
+    def default_voice(self):
+        f_id, f_name = self.voice_fields()
+        return {"id": getattr(self, f_id), "name": getattr(self, f_name)}
 
     def get_key(self, provider):
         return getattr(self, f"{provider}_api_key")

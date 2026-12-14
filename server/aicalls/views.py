@@ -10,7 +10,7 @@ from rest_framework.response import Response
 
 from core.models import AuditLog
 from . import providers as P
-from .models import PROVIDERS, AISettings, mask
+from .models import PROVIDERS, SPEECH_PROVIDERS, AISettings, mask
 
 
 def err(msg, code=400):
@@ -40,7 +40,9 @@ def settings_json(s):
         key = s.get_key(k)
         out[k] = {"name": name, "hasKey": bool(key), "masked": mask(key),
                   "lastCheck": iso(getattr(s, f"{k}_last_check")), "lastError": getattr(s, f"{k}_last_error")}
-    out["defaultVoice"] = {"id": s.default_voice_id, "name": s.default_voice_name}
+    out["defaultVoice"] = s.default_voice
+    out["speechProvider"] = s.speech_provider
+    out["speechName"] = s.speech_name
     out["disclosureOn"] = s.disclosure_on
     out["disclosureText"] = s.disclosure_text
     out["instructions"] = s.instructions
@@ -60,6 +62,7 @@ def settings_json(s):
 def ai_settings(request):
     """GET: masked status. POST/PUT/PATCH: {mistralKey, anthropicKey} set a key (blank or
     missing leaves it as is); {clearMistral: true} or {clearAnthropic: true} removes it;
+    {speechProvider: "mistral"|"elevenlabs"} picks the voice service for AI calls;
     {disclosureOn, disclosureText} change the AI disclosure line."""
     if (r := admin_only(request)):
         return r
@@ -81,6 +84,11 @@ def ai_settings(request):
                 return err(f"That doesn't look like a {name} API key.")
             s.set_key(k, val)
             changed = True
+    if "speechProvider" in d:
+        v = str(d["speechProvider"] or "")
+        if v not in dict(SPEECH_PROVIDERS):
+            return err("Unknown voice service.")
+        s.speech_provider, changed = v, True
     if "disclosureOn" in d:
         s.disclosure_on = bool(d["disclosureOn"]) and d["disclosureOn"] not in ("false", "0")
         changed = True
@@ -145,29 +153,34 @@ def ai_test(request, provider):
 
 @api_view(["GET"])
 def voices(request):
-    """Mistral voices, or the built-in preset list if Mistral can't be reached. ?refresh=1 skips the 10-minute cache."""
+    """Voices of the voice service in use (Mistral or ElevenLabs), or its built-in preset list if it can't be reached.
+    ?refresh=1 skips the 10-minute cache."""
     if (r := voice_access(request)):
         return r
     s = AISettings.load()
-    vs, source, error = P.voices(s.mistral_api_key, refresh=request.GET.get("refresh") == "1")
+    vs, source, error = P.voices(s.speech_key, refresh=request.GET.get("refresh") == "1", provider=s.speech_provider)
     return Response({"voices": vs, "source": source, "error": error, "canManage": request.user.is_admin_role,
-                     "defaultVoice": {"id": s.default_voice_id, "name": s.default_voice_name}})
+                     "provider": s.speech_provider, "providerName": s.speech_name, "defaultVoice": s.default_voice})
 
 
 @api_view(["POST"])
 def voice_default(request):
-    """Make a voice the default. Body: {id, name}."""
+    """Make a voice the default for the voice service in use. Body: {id, name}."""
     if (r := admin_only(request)):
         return r
     vid, name = str(request.data.get("id") or "").strip(), str(request.data.get("name") or "").strip()[:120]
     if vid and not P.VOICE_ID.match(vid):
         return err("That isn't a voice id.")
     s = AISettings.load()
-    before = {"id": s.default_voice_id, "name": s.default_voice_name}
-    s.default_voice_id, s.default_voice_name = vid, (name or vid)[:120] if vid else ""
-    s.save(update_fields=["default_voice_id", "default_voice_name", "updated_at"])
-    audit(request, "update", "ai:settings", "main", {"defaultVoice": before}, {"defaultVoice": {"id": s.default_voice_id, "name": s.default_voice_name}})
-    return Response({"defaultVoice": {"id": s.default_voice_id, "name": s.default_voice_name}})
+    if vid and not P.voice_fits(s.speech_provider, vid):
+        return err(f"That isn't a {s.speech_name} voice.")
+    before = s.default_voice
+    f_id, f_name = s.voice_fields()
+    setattr(s, f_id, vid)
+    setattr(s, f_name, (name or vid)[:120] if vid else "")
+    s.save(update_fields=[f_id, f_name, "updated_at"])
+    audit(request, "update", "ai:settings", "main", {"defaultVoice": before}, {"defaultVoice": s.default_voice})
+    return Response({"defaultVoice": s.default_voice})
 
 
 def ai_call_json(a, full=False):
@@ -214,8 +227,8 @@ def test_call(request):
     from phone.models import Call, DialerCampaign, PhoneNumber, PhoneSettings
     from .models import AICall
     s = AISettings.load()
-    if not (s.mistral_api_key and s.anthropic_api_key):
-        return err("Add both the Mistral and Anthropic API keys first.")
+    if not (s.speech_key and s.anthropic_api_key):
+        return err(f"Add both the {s.speech_name} and Anthropic API keys first.")
     to = S.norm(request.data.get("to"))
     if not to:
         return err("Enter the phone number to call, e.g. your cell.")
@@ -325,11 +338,12 @@ def ai_call_action(request, aid, action):
 
 @api_view(["GET"])
 def voice_sample(request, voice_id):
-    """An mp3 of the voice reading a short line. Made once with Mistral, then served from the cache on disk."""
+    """An mp3 of the voice reading a short line. Made once with the voice service in use, then served from the cache on disk."""
     if (r := voice_access(request)):
         return r
+    s = AISettings.load()
     try:
-        path = P.sample(AISettings.load().mistral_api_key, voice_id)
+        path = P.sample(s.speech_key, voice_id, s.speech_provider)
     except P.ProviderError as e:
         return err(str(e))
     resp = FileResponse(open(path, "rb"), content_type="audio/mpeg")

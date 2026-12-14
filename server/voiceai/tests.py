@@ -778,3 +778,86 @@ class InterruptionLevelTests(EngineTests):
         self.assertFalse(self.floor("hard", "how much"))
         self.assertTrue(self.floor("hard", "wait"))
         self.assertTrue(self.floor("hard", "how much does it cost"))
+
+
+class ElevenLabsTests(TestCase):
+    """ElevenLabs as the voice service: settings, voice choice, the engine's event mapping. No network."""
+
+    def setUp(self):
+        s = AISettings.load()
+        s.mistral_api_key, s.anthropic_api_key = "mk-test-000000000000", "sk-ant-test-0000000000"
+        s.elevenlabs_api_key = "el-test-0000000000000"
+        s.default_voice_id, s.default_voice_name = "voice_485", "Eric"
+        s.save()
+
+    def test_pick_voice_follows_the_service(self):
+        s = AISettings.load()
+        self.assertEqual(store.pick_voice(s, "", "voice_483"), "voice_483")
+        s.speech_provider = "elevenlabs"
+        # a Mistral campaign voice is skipped; no ElevenLabs default yet -> the ElevenLabs fallback
+        self.assertEqual(store.pick_voice(s, "", "voice_483"), "21m00Tcm4TlvDq8ikWAM")
+        s.elevenlabs_voice_id = "pNInz6obpgDQGcFmaJgB"
+        self.assertEqual(store.pick_voice(s, "", "voice_483"), "pNInz6obpgDQGcFmaJgB")
+        self.assertEqual(store.pick_voice(s, "EXAVITQu4vr4xnSDxMaL", ""), "EXAVITQu4vr4xnSDxMaL")
+        cfg = store.speech_cfg(s)
+        self.assertEqual((cfg["speech"], cfg["speech_key"], cfg["tts_model"]), ("elevenlabs", "el-test-0000000000000", "eleven_flash_v2_5"))
+
+    def test_settings_api_switches_service_and_default_voice(self):
+        u = User.objects.create_user("own", password="x", role="owner")
+        c = APIClient()
+        c.force_authenticate(u)
+        self.assertEqual(c.post("/api/ai/settings", {"speechProvider": "nope"}, format="json").status_code, 400)
+        j = c.post("/api/ai/settings", {"speechProvider": "elevenlabs"}, format="json").json()
+        self.assertEqual((j["speechProvider"], j["elevenlabs"]["hasKey"], j["defaultVoice"]["id"]), ("elevenlabs", True, ""))
+        self.assertEqual(c.post("/api/ai/voices/default", {"id": "voice_478", "name": "Sarah"}, format="json").status_code, 400)
+        self.assertEqual(c.post("/api/ai/voices/default", {"id": "pNInz6obpgDQGcFmaJgB", "name": "Adam"}, format="json").status_code, 200)
+        s = AISettings.load()
+        self.assertEqual((s.elevenlabs_voice_id, s.default_voice_id), ("pNInz6obpgDQGcFmaJgB", "voice_485"))  # Mistral's default kept
+        with mock.patch("aicalls.providers.eleven_voices", return_value=[]) as ev:
+            v = c.get("/api/ai/voices").json()
+        ev.assert_called_once_with("el-test-0000000000000")
+        self.assertEqual((v["provider"], v["source"], v["voices"][0]["id"]), ("elevenlabs", "presets", "21m00Tcm4TlvDq8ikWAM"))
+
+    def test_eleven_voice_list_mapping(self):
+        from aicalls import providers as AP
+        page = {"voices": [{"voice_id": "pNInz6obpgDQGcFmaJgB", "name": "Adam", "category": "premade",
+                            "labels": {"gender": "male", "accent": "american"}, "verified_languages": [{"language": "en"}]},
+                           {"voice_id": "abcdefghijABCDEFGHIJ", "name": "My clone", "category": "cloned", "labels": {}}],
+                "has_more": False}
+        with mock.patch("aicalls.providers.requests.get", return_value=SimpleNamespace(status_code=200, json=lambda: page)) as g:
+            vs = AP.eleven_voices("k")
+        self.assertEqual(g.call_args.kwargs["headers"], {"xi-api-key": "k"})
+        self.assertEqual([(x["name"], x["gender"], x["languages"], x["custom"]) for x in vs],
+                         [("Adam", "male", ["en"], False), ("My clone", "", [], True)])
+
+    def test_pcm16_becomes_float32(self):
+        from . import eleven_rt as R
+        out = np.frombuffer(R.s16_to_f32(np.array([0, 16384, -32768], dtype="<i2").tobytes()), dtype="<f4")
+        self.assertEqual(list(out), [0.0, 0.5, -1.0])
+        sp = R.Speaker("k", "v", "m")
+        a, b = sp._pcm(b"\x00\x40\x00"), sp._pcm(b"\x80")  # a sample split across two chunks
+        self.assertEqual(len(a) + len(b), 8)
+
+
+class ElevenLabsEngineTests(EngineTests):
+    def test_resent_transcripts_replace_instead_of_append(self):
+        """ElevenLabs sends the whole utterance each time (transcription.text.set), sometimes corrected."""
+        heard = []
+
+        async def script(conv, tx):
+            await self.settle(conv, tx, 1)
+            await conv.on_stt("turn.start", {})
+            await conv.on_stt("transcription.text.set", {"text": "How match"})
+            await conv.on_stt("transcription.text.set", {"text": "How much is it?"})
+            heard.append(conv.heard)
+            await conv.on_stt("turn.end", {})
+            await self.settle(conv, tx, 2)
+
+        conv, tx, _ = self.run_conv([("It depends on your fleet size.", [])], script)
+        self.assertEqual(heard, ["How much is it?"])
+        self.assertEqual([x["text"] for x in conv.lines if x["who"] == "caller"], ["How much is it?"])
+
+    def test_elevenlabs_classes_are_picked(self):
+        from . import eleven_rt as R
+        self.assertEqual(E.speech_classes({"speech": "elevenlabs"}), (R.Transcriber, R.Speaker))
+        self.assertEqual(E.speech_classes({"speech": "mistral"}), (E.Transcriber, E.Speaker))

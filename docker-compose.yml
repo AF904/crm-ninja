@@ -77,7 +77,7 @@ services:
       web:
         condition: service_started
   voiceai:
-    # AI calling: live call audio (Twilio Media Streams, and the browser practice page) <-> Mistral
+    # AI calling: live call audio (Twilio Media Streams, and the browser practice page) <-> Mistral or ElevenLabs
     # speech-to-text and text-to-speech, with Claude doing the talking. Shares the database with web.
     build:
       context: .

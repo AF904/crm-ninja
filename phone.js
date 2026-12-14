@@ -453,7 +453,7 @@ async function pCampaign(P,id){
  <div class="ce-tabs">${T.map(([k,n])=>`<button type="button" data-ctab="${k}" aria-pressed="${tab===k}">${n}</button>`).join("")}</div>
  <form id="ce" class="ce-form">${body[tab]}${tab!=="leads"?`<div class="btns"><button class="pri">Save</button></div>`:""}</form></section>`;
 }
-/* AI agent settings. Voices and samples come from Admin > AI calling (Mistral). */
+/* AI agent settings. Voices and samples come from Admin > AI calling (Mistral or ElevenLabs, whichever is chosen there). */
 function aiTab(c){
  if(!S.aiv){S.aiv={loading:true};api("GET","/api/ai/voices").then(x=>{S.aiv=x}).catch(e=>{S.aiv={voices:[],error:e.message}}).finally(()=>{if(S.ctab==="ai")C.render()})}
  const v=S.aiv,vs=v.voices||[],dv=v.defaultVoice||{},owner=C.meInfo&&C.meInfo.role==="owner";

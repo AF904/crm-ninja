@@ -141,14 +141,20 @@ function providerForm(p){
 }
 
 /* ---------- AI calling ---------- */
-const AI_INFO={mistral:["Mistral","Get a key at console.mistral.ai under API Keys."],anthropic:["Anthropic","Get a key at console.anthropic.com under API Keys."]};
+const AI_INFO={mistral:["Mistral","Get a key at console.mistral.ai under API Keys."],elevenlabs:["ElevenLabs","Get a key at elevenlabs.io under Developers > API Keys. Allow Text to Speech, Speech to Text, Voices and Models."],anthropic:["Anthropic","Get a key at console.anthropic.com under API Keys."]};
+const AI_SPEECH={mistral:["Mistral","Voxtral voices and transcription. Starts replies early when the caller is probably done, so it's often a little quicker."],
+ elevenlabs:["ElevenLabs","ElevenLabs voices (including your cloned and library voices) and Scribe transcription. The most natural-sounding voices."]};
+function aiSpeechHtml(a){const cur=a.speechProvider||"mistral",p=a[cur]||{};
+ return `<div class="pcard" id="aiSpeech"><h4>Voice service</h4><p class="mute" style="font-size:14px;margin:6px 0">Who listens to the caller and speaks the AI's words. Claude (Anthropic) writes what the AI says either way.</p>
+ ${aiChoice("speechProvider",AI_SPEECH,cur)}${p.hasKey?"":`<p class="warnc" style="font-size:14px;margin:6px 0 0">Add a ${esc(a.speechName||"Mistral")} API key below, or AI calls won't start.</p>`}
+ <p class="help mute" style="margin:6px 0 0">Each service keeps its own default voice. Campaign voices from the other service are skipped (the default voice is used).</p></div>`}
 function rAI(P){
  if(!S.ai){P.innerHTML=`<p class="mute">Loading…</p>`;load("ai",async()=>{S.ai=await api("GET","/api/ai/settings")});return}
  if(S.ai.error){P.innerHTML=`<p class="mute">${esc(S.ai.error)}</p>`;return}
  if(!S.voices)loadVoices();
  const a=S.ai,dv=a.defaultVoice||{};
  P.innerHTML=`<section class="box"><h3>AI calling</h3><p class="mute">Connect the AI services that run AI phone calls. Keys are saved encrypted and never shown again, only their last 4 characters.</p>
- <form class="adm-form" id="aiForm" autocomplete="off">${Object.entries(AI_INFO).map(([k,[n,help]])=>{const p=a[k]||{};return `<div class="pcard"><h4>${n} ${p.hasKey?`<span class="pill">Key ${esc(p.masked)}</span>`:`<span class="pill">No key yet</span>`}</h4>
+ ${aiSpeechHtml(a)}<form class="adm-form" id="aiForm" autocomplete="off">${Object.entries(AI_INFO).map(([k,[n,help]])=>{const p=a[k]||{};return `<div class="pcard"><h4>${n} ${p.hasKey?`<span class="pill">Key ${esc(p.masked)}</span>`:`<span class="pill">No key yet</span>`}</h4>
   <p class="mute" style="font-size:14px;margin:6px 0">${!p.hasKey?"Not connected.":!p.lastCheck?"Saved, not tested yet.":p.lastError?`<span class="warnc">Test failed</span> · checked ${ago(p.lastCheck)}`:`<span class="okc">Working</span> · checked ${ago(p.lastCheck)}`}</p>
   ${p.hasKey&&p.lastError?`<p class="err">⚠ ${esc(p.lastError)}</p>`:""}
   <label>${n} API key<input name="${k}Key" type="password" placeholder="${p.hasKey?"Saved. Type to replace.":"Paste your key"}" autocomplete="new-password" spellcheck="false"></label><p class="help mute" style="margin:0">${esc(help)}</p>
@@ -157,7 +163,7 @@ function rAI(P){
  ${aiTryHtml(a)}
  ${aiTrainHtml(a)}
  <div class="set" style="margin-top:16px"><section class="box"><div class="btns" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Voice library</h3><button class="ghost sm" data-aivref>Refresh</button></div>
-  <p class="mute">Mistral voices for AI calls. Default: <b>${dv.id?esc(dv.name||dv.id):"none yet"}</b>. Campaigns can pick their own.</p>
+  <p class="mute">${esc(a.speechName||"Mistral")} voices for AI calls. Default: <b>${dv.id?esc(dv.name||dv.id):"none yet"}</b>. Campaigns can pick their own.</p>
   <div id="aiVoices">${voicesHtml()}</div></section>
  <section class="box"><h3>AI disclosure</h3><form class="adm-form" id="aiDisc">
   <label class="cb"><input type="checkbox" name="disclosureOn" ${a.disclosureOn?"checked":""}> The AI says it's an AI in its first line (suggested)</label>
@@ -189,11 +195,11 @@ function aiTrainHtml(a){const kb=a.knowledge||[];
   <div class="grid2" style="gap:16px"><div><h4 style="margin:0 0 6px">Response speed</h4>${aiChoice("responseSpeed",AI_SPEED,a.responseSpeed||"normal")}</div>
    <div><h4 style="margin:0 0 6px">Interruptions</h4><p class="help mute" style="margin:0 0 6px">When someone talks over the AI.</p>${aiChoice("interruptions",AI_INTERRUPT,a.interruptions||"normal")}</div>
    <div><h4 style="margin:0 0 6px">Reply length</h4>${aiChoice("replyLength",AI_LENGTH,a.replyLength||"short")}</div>
-   <div><h4 style="margin:0 0 6px">Talking speed</h4><p class="help mute" style="margin:0">Mistral's voices don't have a speed setting yet, so how fast the voice talks depends on the voice you pick. Try a few with Play sample in the Voice library.</p></div></div>
+   <div><h4 style="margin:0 0 6px">Talking speed</h4><p class="help mute" style="margin:0">There's no speed setting yet, so how fast the voice talks depends on the voice you pick. Try a few with Play sample in the Voice library.</p></div></div>
   <div><button class="pri">Save training</button> <span class="mute" style="font-size:13px">Takes effect on the next call. Try it with Start practice.</span></div>
  </div></form></section>`}
-function aiTryHtml(a){const ready=a.mistral&&a.mistral.hasKey&&a.anthropic&&a.anthropic.hasKey;
- return `<section class="box" style="margin-top:16px"><h3>Try it</h3>${ready?"":`<p class="warnc" style="font-size:14px">Add both keys above first.</p>`}
+function aiTryHtml(a){const sp=a[a.speechProvider||"mistral"],ready=sp&&sp.hasKey&&a.anthropic&&a.anthropic.hasKey;
+ return `<section class="box" style="margin-top:16px"><h3>Try it</h3>${ready?"":`<p class="warnc" style="font-size:14px">Add the ${esc(a.speechName||"Mistral")} and Anthropic keys above first.</p>`}
  <form class="adm-form" id="aiTry" autocomplete="off"><div class="set" style="gap:12px">
   <div><h4 style="margin:0 0 6px">Practice in the browser</h4><p class="mute" style="font-size:14px;margin:0 0 8px">Talk to the AI with your microphone (or type) and hear its replies. No phone call is made.</p>
    <button type="button" class="pri" data-aipractice ${ready?"":"disabled"}>Start practice</button></div>
@@ -203,7 +209,7 @@ function aiTryHtml(a){const ready=a.mistral&&a.mistral.hasKey&&a.anthropic&&a.an
  </div><p class="help mute" style="margin:8px 0 0">Both use the default voice and a short test script. To try a campaign's script, use Practice in its AI agent tab in the dialer.</p></form></section>`}
 function voicesHtml(){const v=S.voices;if(!v)return `<p class="mute">Loading voices…</p>`;if(v.loadError)return `<p class="err">⚠ ${esc(v.loadError)}</p>`;
  const dv=(S.ai&&S.ai.defaultVoice||{}).id;
- return `${v.source==="presets"?`<p class="warnc" style="font-size:14px">Showing the built-in list of Mistral voices. ${esc(v.error||"")}</p>`:""}
+ return `${v.source==="presets"?`<p class="warnc" style="font-size:14px">Showing the built-in list of ${esc(v.providerName||"Mistral")} voices. ${esc(v.error||"")}</p>`:""}
  <div class="scroll" style="max-height:460px;overflow:auto"><table class="adm"><thead><tr><th>Voice</th><th>Language</th><th>Gender / style</th><th></th></tr></thead><tbody>
  ${v.voices.map(x=>`<tr><td><b>${esc(x.name)}</b>${x.custom?` <span class="pill">Yours</span>`:""}<br><small class="mute">${esc(x.slug||x.id)}</small></td><td>${esc((x.languages||[]).join(", "))}</td><td>${esc([x.gender,...(x.tags||[])].filter(Boolean).join(" · "))}</td>
  <td style="white-space:nowrap;text-align:right"><button class="ghost sm" data-aiplay="${esc(x.id)}" aria-label="Play a sample of ${esc(x.name)}">▶ Play sample</button> ${dv===x.id?`<span class="pill" style="border-color:var(--teal);color:var(--teal)">Default</span>`:`<button class="ghost sm" data-aidef="${esc(x.id)}" data-ainame="${esc(x.name)}">Make default</button>`}</td></tr>`).join("")||`<tr><td colspan="4" class="empty">No voices.</td></tr>`}</tbody></table></div>`}
@@ -418,10 +424,11 @@ function bind(r){
   const acv=t.closest("[data-aicall]");if(acv){aipShow(+acv.dataset.aicall);return}
   const ad=t.closest("[data-aidef]");if(ad){try{const x=await api("POST","/api/ai/voices/default",{id:ad.dataset.aidef,name:ad.dataset.ainame});S.ai.defaultVoice=x.defaultVoice;toast(`${x.defaultVoice.name} is the default voice`)}catch(err){toast(err.message)}rerender();return}
   const ac=t.closest("[data-aiclear]");if(ac){const k=ac.dataset.aiclear,n=(AI_INFO[k]||[k])[0];if(!confirm(`Remove the ${n} API key? AI calls that need ${n} stop working until you add a key again.`))return;
-   try{await api("POST","/api/ai/settings",{["clear"+k[0].toUpperCase()+k.slice(1)]:true});toast(`${n} key removed`);if(k==="mistral")S.voices=null}catch(err){toast(err.message)}reloadAI();return}
+   try{await api("POST","/api/ai/settings",{["clear"+k[0].toUpperCase()+k.slice(1)]:true});toast(`${n} key removed`);if(k===(S.ai.speechProvider||"mistral"))S.voices=null}catch(err){toast(err.message)}reloadAI();return}
   const dd=t.closest("[data-dncdel]");if(dd){if(!confirm("Take this number off the Do Not Call list?"))return;try{await api("DELETE","/api/phone/dnc",{ids:[+dd.dataset.dncdel]});toast("Removed")}catch(err){toast(err.message)}loadDnc();return}
  });
  r.addEventListener("change",e=>{const t=e.target;
+  if(t.name==="speechProvider"&&t.closest("#aiSpeech")){api("POST","/api/ai/settings",{speechProvider:t.value}).then(x=>{S.ai=x;S.voices=null;toast(`AI calls now use ${x.speechName}`)}).catch(err=>toast(err.message)).finally(rerender);return}
   if(t.matches("[data-kbfile]")){const file=t.files&&t.files[0];t.value="";if(!file)return;if(file.size>200000){toast("That file is too big. Paste the important parts instead.");return}
    file.text().then(txt=>{const R=$q("#kbRows"),blank=[...R.querySelectorAll(".kb-row")].find(x=>!x.querySelector(".kb-text").value.trim()&&!x.querySelector(".kb-title").value.trim());
     if(blank)blank.remove();R.insertAdjacentHTML("beforeend",kbRow({title:file.name.replace(/\.[^.]+$/,""),text:txt.trim()}));toast("Added. Check it, then Save training.")});return}
@@ -438,9 +445,9 @@ function bind(r){
    try{await api("PATCH","/api/phone/settings",body);toast("Calling settings saved")}catch(err){toast(err.message)}reloadPh();return}
   if(f.id==="aiForm"){e.preventDefault();const fd=new FormData(f),body={};Object.keys(AI_INFO).forEach(k=>{const v=String(fd.get(k+"Key")||"").trim();if(v)body[k+"Key"]=v});
    if(!Object.keys(body).length){toast("Paste a key to save it.");return}
-   try{S.ai=await api("POST","/api/ai/settings",body);toast("AI keys saved");f.reset();if(body.mistralKey){S.voices=null}}catch(err){toast(err.message)}rerender();return}
+   try{S.ai=await api("POST","/api/ai/settings",body);toast("AI keys saved");f.reset();if(body[(S.ai.speechProvider||"mistral")+"Key"]){S.voices=null}}catch(err){toast(err.message)}rerender();return}
   if(f.id==="aiTry"){e.preventDefault();const to=String(new FormData(f).get("to")||"").trim();if(!to){toast("Enter the phone number to call");return}localStorage.setItem("crm.aiSetupPhone",to);
-   if(!confirm(`The AI will call ${to} now. Calls cost money at Twilio, Mistral and Anthropic. Go ahead?`))return;const dv=S.ai.defaultVoice||{};aipTestCall({to,voiceId:dv.id||"",voiceName:dv.name||""});return}
+   if(!confirm(`The AI will call ${to} now. Calls cost money at Twilio, ${S.ai.speechName||"Mistral"} and Anthropic. Go ahead?`))return;const dv=S.ai.defaultVoice||{};aipTestCall({to,voiceId:dv.id||"",voiceName:dv.name||""});return}
   if(f.id==="aiTrain"){e.preventDefault();const fd=new FormData(f);
    const knowledge=[...f.querySelectorAll(".kb-row")].map(r=>({title:r.querySelector(".kb-title").value.trim(),text:r.querySelector(".kb-text").value.trim()})).filter(k=>k.title||k.text);
    if(knowledge.some(k=>!k.text)){toast("An entry has a title but no text");return}

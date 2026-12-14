@@ -31,8 +31,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect  # noqa: E402
 
 from . import store  # noqa: E402
 from .audio import PhoneEncoder  # noqa: E402
-from .engine import Conversation  # noqa: E402
-from .mistral_rt import MistralError  # noqa: E402
+from .engine import SPEECH_ERRORS, Conversation  # noqa: E402
 from .store import db  # noqa: E402
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -40,7 +39,8 @@ log = logging.getLogger("voiceai")
 
 
 def missing_keys(cfg):
-    out = [n for k, n in (("mistral_key", "Mistral"), ("anthropic_key", "Anthropic")) if not cfg.get(k)]
+    speech = "ElevenLabs" if cfg.get("speech") == "elevenlabs" else "Mistral"
+    out = [n for k, n in (("speech_key", speech), ("anthropic_key", "Anthropic")) if not cfg.get(k)]
     return f"Add the {' and '.join(out)} API key{'s' if len(out) > 1 else ''} in Admin > AI calling." if out else ""
 
 
@@ -138,7 +138,7 @@ class TwilioTransport:
                     self.conv = Conversation(cfg, self, "pcm_mulaw", 8000)
                     try:
                         await self.conv.start()
-                    except MistralError as e:
+                    except SPEECH_ERRORS as e:
                         error = str(e)
                         await self.hangup()
                         return
@@ -255,7 +255,7 @@ async def practice(ws: WebSocket):
                     break
     except WebSocketDisconnect:
         pass
-    except MistralError as e:
+    except SPEECH_ERRORS as e:
         error = str(e)
         await out.text({"type": "error", "message": error})
     except Exception as e:

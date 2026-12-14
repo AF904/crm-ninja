@@ -65,6 +65,9 @@ PHONE_SKIP_SIGNATURE = env.bool("PHONE_SKIP_SIGNATURE", default=False)
 FRONTEND_INDEX = env("FRONTEND_INDEX", default=str(BASE_DIR.parent / "index.html"))
 # AI calling: Mistral text-to-speech model, and where voice samples are cached
 MISTRAL_TTS_MODEL = env("MISTRAL_TTS_MODEL", default="voxtral-mini-tts-3-0")
+# ElevenLabs (when chosen instead of Mistral in Admin > AI calling): voice model and realtime speech-to-text model
+ELEVENLABS_TTS_MODEL = env("ELEVENLABS_TTS_MODEL", default="eleven_flash_v2_5")
+ELEVENLABS_STT_MODEL = env("ELEVENLABS_STT_MODEL", default="scribe_v2_realtime")
 AI_MEDIA_DIR = env("AI_MEDIA_DIR", default=str(BASE_DIR / "media" / "ai"))
 # Where browsers reach the voiceai service for the practice page. Empty: the same address as the CRM
 # (wss://<domain>/voice-ai/…, routed by Caddy). Local docker compose sets ws://localhost:8091.
