@@ -473,7 +473,9 @@ class EngineTests(SimpleTestCase):
         def fake_db(fn):
             async def run(*a, **kw):
                 saved.append((fn.__name__, a, kw))
-                return {"propose": (True, "Written down."), "proposed": {}}.get(fn.__name__)
+                return {"propose": (True, "Written down."), "proposed": {},
+                        "find_times": (True, "Open times: Tuesday at 10 AM (start: 2026-12-22T14:00:00+00:00)."),
+                        "book_meeting": (True, "Booked: Tuesday at 10 AM.")}.get(fn.__name__)
             return run
 
         async def reply(brain, msgs, on_text):
@@ -544,6 +546,27 @@ class EngineTests(SimpleTestCase):
         self.assertEqual(fin[1][1:3], ("interested", "Wants info."))
         # the tool result went back into the history, after Claude's turn
         self.assertEqual(conv.brain.messages[-1]["content"][0]["tool_use_id"], "t1")
+
+    def test_calendar_lookup_then_the_ai_carries_on(self):
+        async def script(conv, tx):
+            await self.settle(conv, tx, 1)
+            await self.say(conv, "Could we set up a video call?")
+            await self.settle(conv, tx, 2)
+            await self.settle(conv, tx, 3)  # the AI offers the times without waiting for the caller
+            await self.say(conv, "Tuesday at ten works. It's dana at acme dot com.")
+            await self.settle(conv, tx, 4)
+            await self.settle(conv, tx, 5)
+
+        conv, tx, saved = self.run_conv([
+            ("Sure, let me check the calendar.", [tool_block("t1", "find_meeting_times", {"date": "", "part_of_day": "any"})]),
+            ("I have Tuesday at ten. Does that work?", []),
+            ("Great, booking that now.", [tool_block("t2", "book_meeting", {"start": "2026-12-22T14:00:00+00:00", "email": "dana@acme.com"})]),
+            ("You're booked for Tuesday at ten; the invite is on its way.", []),
+        ], script)
+        self.assertEqual([s[0] for s in saved if s[0] in ("find_times", "book_meeting")], ["find_times", "book_meeting"])
+        self.assertGreaterEqual(len(tx.marks), 5)
+        self.assertIn("Meeting booked", " ".join(x["text"] for x in conv.lines if x["who"] == "note"))
+        self.assertFalse(tx.hung)
 
     def test_barge_in_clears_audio_and_keeps_the_cut_reply(self):
         async def script(conv, tx):

@@ -519,17 +519,28 @@ def _ai_task(dl, at):
     close_ai_tasks(dl, "Rescheduled")
     local = timezone.localtime(at)
     c = dl.campaign
-    Record.objects.create(collection="tasks", rid=uuid.uuid4().hex, lead_id=dl.lead_id, created_by=c.owner,
+    rid = uuid.uuid4().hex
+    Record.objects.create(collection="tasks", rid=rid, lead_id=dl.lead_id, created_by=c.owner,
                           data={"leadId": dl.lead_id, "text": f"AI agent calls back {dl.contact_name or dl.lead_name} ({S.pretty(dl.phone)}) at {local:%-I:%M %p}"
                                 + (" (within calling hours)" if c.calling_hours else ""),
                                 "due": local.strftime("%Y-%m-%d"), "dueAt": int(at.timestamp() * 1000), "owner": "ai", "done": False,
                                 "ai": True, "dialerLead": dl.pk, "campaign": c.pk, "campaignName": c.name, "createdAt": int(time.time() * 1000)})
+    try:
+        from cal.booking import callback_on_calendar
+        callback_on_calendar(dl, at, rid)
+    except Exception:
+        log.exception("Couldn't put the AI callback for dialer lead %s on the calendar", dl.pk)
 
 
 def close_ai_tasks(dl, note=""):
+    closed = []
     for r in Record.objects.filter(collection="tasks", lead_id=dl.lead_id, data__dialerLead=dl.pk, data__done=False):
         r.data = {**r.data, "done": True, "doneAt": int(time.time() * 1000), **({"result": note} if note else {})}
         r.save(update_fields=["data", "updated_at"])
+        closed.append(r.rid)
+    if closed:
+        from cal.booking import close_callbacks
+        close_callbacks(closed, "cancelled" if note == "Rescheduled" else "done")
 
 
 def preview_next(s):

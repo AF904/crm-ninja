@@ -38,7 +38,7 @@ def tidy(text):
     return re.sub(r"\s{2,}", " ", t).strip()
 
 
-def tools(outcomes, can_transfer):
+def tools(outcomes, can_transfer, can_book=False):
     """Tool definitions. outcomes: [(key, name)] from the campaign's dispositions."""
     keys = [k for k, _ in outcomes] or ["done"]
     out = [{
@@ -60,6 +60,28 @@ def tools(outcomes, can_transfer):
         "input_schema": {"type": "object", "additionalProperties": False, "required": ["reason"],
                          "properties": {"reason": {"type": "string", "description": "Their words, briefly."}}},
     }]
+    if can_book:
+        out += [{
+            "name": "find_meeting_times",
+            "description": "Look up open times for a video meeting with our team. Say you'll check the calendar in the same reply. "
+                           "Leave date empty for the soonest times.",
+            "strict": True,
+            "eager_input_streaming": True,
+            "input_schema": {"type": "object", "additionalProperties": False, "properties": {
+                "date": {"type": "string", "description": "The day they'd like, YYYY-MM-DD in their time. Empty: the soonest."},
+                "part_of_day": {"type": "string", "enum": ["any", "morning", "afternoon"], "description": "In their time."}}},
+        }, {
+            "name": "book_meeting",
+            "description": "Book the video meeting at a time they agreed to. start must be copied exactly from find_meeting_times. "
+                           "It puts the meeting on our calendar and emails them an invitation with the video link.",
+            "strict": True,
+            "eager_input_streaming": True,
+            "input_schema": {"type": "object", "additionalProperties": False, "required": ["start", "email"], "properties": {
+                "start": {"type": "string", "description": "The start exactly as find_meeting_times gave it."},
+                "email": {"type": "string", "description": "Their email address for the invitation, checked with them (e.g. jo@acme.com)."},
+                "name": {"type": "string", "description": "Who the meeting is with, if different from who you're speaking to."},
+                "notes": {"type": "string", "description": "One or two sentences for our team: what they want to talk about."}}},
+        }]
     if can_transfer:
         out.append({
             "name": "transfer_to_human",
@@ -108,6 +130,17 @@ def system_prompt(ctx):
     if ctx.get("opening"):
         lines.append(f"- You already opened the call by saying: \"{ctx['opening']}\" Don't repeat it; carry on from their answer.")
     lines.append(f"- Keep the call under {ctx.get('max_minutes', 5)} minutes.")
+    if ctx.get("can_book"):
+        lines += [
+            f"- Today is {ctx.get('today')} where they are.",
+            "- If they'd like a meeting or video call with our team, say you'll check the calendar and use find_meeting_times in the same reply. "
+            "Offer two of the times it gives, in plain words. If they want a different day or time, look again with that date.",
+            "- When they pick a time, use book_meeting with that start. The invitation needs their email address"
+            + (f": the one on file is {ctx['email']}; check it's still the right one." if ctx.get("email") else ": ask for it.")
+            + " Read a new email address back letter by letter before booking.",
+            "- After booking, confirm the day and time and that the invitation with the video link is on its way by email.",
+            "- Someone asking to be called back is not a meeting: use end_call with callback_in_minutes for that.",
+        ]
     if ctx.get("ask_for"):
         lines.append("- Before the call ends, find out: " + "; ".join(ctx["ask_for"]) + ". Ask naturally when it fits the conversation, "
                      "one thing at a time, and don't push if they'd rather not say. If they give an email address, read it back "

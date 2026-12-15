@@ -46,6 +46,8 @@ def sync_task(ap):
     if not (ap.lead_id or ap.source in ("crm", "calendly", "ai")):
         return
     rec = Record.objects.filter(collection="tasks", rid=ap.task_rid).first() if ap.task_rid else None
+    if rec and (rec.data or {}).get("ai"):
+        return  # an AI agent's callback on the calendar: the dialer owns that task
     local = timezone.localtime(ap.start)
     data = {"leadId": ap.lead_id, "text": f"📅 {ap.title}" + ("" if ap.all_day else f" at {local:%I:%M %p}".replace(" 0", " ")),
             "due": local.strftime("%Y-%m-%d"), "dueAt": int(ap.start.timestamp() * 1000), "owner": str(ap.owner_id or ""),
@@ -82,6 +84,7 @@ def changed(ap, created=False, verb=""):
 
 # ---------------------------------------------------------------- push / pull
 def push(ap):
+    meet = ""
     accts = list(CalendarAccount.objects.filter(user_id=ap.owner_id, enabled=True, push=True)) if ap.owner_id else []
     ext = dict(ap.ext or {})
     if ap.source in ("google", "microsoft"):  # came from one calendar: changes go back there only
@@ -94,7 +97,14 @@ def push(ap):
                 p.delete(ext.get(k) or {})
                 ext.pop(k, None)
             else:
-                ext[k] = p.push(ap, ext.get(k) or {})
+                got = p.push(ap, ext.get(k) or {})
+                if got.get("meet_url") and not (meet or ap.meet_url):
+                    meet = got["meet_url"]  # one link: the next calendar gets this one instead of making its own
+                got.pop("meet_url", None)
+                ext[k] = got
+                if meet and not ap.meet_url:
+                    ap.meet_url = meet
+                    Appointment.objects.filter(pk=ap.pk).update(meet_url=meet[:500])
         except CP.CalError as e:
             CalendarAccount.objects.filter(pk=a.pk).update(last_error=str(e)[:500])
             log.warning("push %s to %s failed: %s", ap.pk, a, e)

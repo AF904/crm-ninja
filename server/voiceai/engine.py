@@ -361,6 +361,8 @@ class Conversation:
             # Claude only called a tool, or declined: say something sensible instead of silence.
             names = [b.name for b in final.content if b.type == "tool_use"]
             filler = ("One moment, I'll connect you." if "transfer_to_human" in names else
+                      "One moment, let me check the calendar." if "find_meeting_times" in names else
+                      "One moment while I book that." if "book_meeting" in names else
                       "Got it, I've written that down." if names == ["save_settings"] else
                       "Thanks for your time. Goodbye." if names else "Sorry, could you say that again?")
             r.said = filler
@@ -418,7 +420,7 @@ class Conversation:
             pass
         if r.cancelled:
             return
-        results = []
+        results, looked = [], False
         for tid, name, inp in calls:
             if name == "end_call":
                 self.result = {"outcome": inp.get("outcome", ""), "summary": inp.get("summary", ""),
@@ -439,6 +441,13 @@ class Conversation:
                 self.result = {"summary": str(inp.get("summary", ""))[:1000]}
                 self._spawn(self.end())
                 results.append({"type": "tool_result", "tool_use_id": tid, "content": "Call ended."})
+            elif name in ("find_meeting_times", "book_meeting"):
+                fn = store.find_times if name == "find_meeting_times" else store.book_meeting
+                ok, msg = await db(fn)(self.id, inp)
+                if name == "book_meeting":
+                    self._line("note", ("Meeting booked. " if ok else "Booking didn't go through: ") + msg, self.now())
+                results.append({"type": "tool_result", "tool_use_id": tid, "content": msg, **({} if ok else {"is_error": True})})
+                looked = True
             elif name == "transfer_to_human":
                 ok, msg = await self.tx.transfer(str(inp.get("reason", ""))[:200])
                 self._line("note", "Transferring to a person" if ok else f"Transfer failed: {msg}", self.now())
@@ -451,8 +460,8 @@ class Conversation:
                     for i in all_ids if i not in answered]
         self.brain.add_tool_results(results)
         r.tool_ids = []
-        if not self.ending and any(x.get("is_error") for x in results) and not self.done:
-            # a transfer that didn't happen: let Claude tell the caller and carry on
+        if not self.ending and not self.done and (looked or any(x.get("is_error") for x in results)):
+            # calendar answers, or a transfer that didn't happen: let Claude tell the caller and carry on
             self.current = None
             self._start("", speculative=False, msgs=list(self.brain.messages))
 

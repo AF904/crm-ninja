@@ -427,7 +427,7 @@ async function pCampaigns(P){
 async function pCampaign(P,id){
  if(!S.camp||S.camp.id!==id){P.innerHTML=`<p class="mute">Loading…</p>`;try{S.camp=await api("GET","/api/dialer/campaigns/"+id);S.queue=null}catch(e){P.innerHTML=esc(e.message);return}}
  const c=S.camp,st=c.stats,d=S.camps,tab=S.ctab;
- const T=[["general","General"],["leads",`Leads (${c.queued})`],["pacing","Pacing & abandons"],["amd","Answering machines"],["callerid","Caller ID"],["hours","Hours & retries"],["script","Script"],["disp","Dispositions"],["ai","AI agent"],["after","After the call"],["bcast","Voice broadcast"]];
+ const T=[["general","General"],["leads",`Leads (${c.queued})`],["pacing","Pacing & abandons"],["amd","Answering machines"],["callerid","Caller ID"],["hours","Hours & retries"],["script","Script"],["disp","Dispositions"],["ai","AI agent"],["after","After the call"],["meet","Meetings"],["bcast","Voice broadcast"]];
  const numsOf=d.numbers.filter(n=>!c.provider||n.provider===c.provider);
  const users=(C.users||[]);
  const body={
@@ -465,6 +465,7 @@ async function pCampaign(P,id){
  script:`<label>What agents see while they talk<textarea name="script" rows="14" style="font-size:15px">${esc(c.script)}</textarea></label><p class="help">Fill-ins: {{contact.first_name}} {{contact.name}} {{lead.name}} {{agent.first_name}} {{lead.phone}} and any custom field as {{lead.field_key}}. Add a fallback with a bar: {{contact.first_name|there}}.</p>`,
  ai:aiTab(c),
  after:afterTab(c),
+ meet:meetTab(c),
  bcast:bcTab(c),
  disp:`<p class="mute">Shown as buttons after each call (keys 1–9). Pick what each one does to the lead.</p><div id="drows">${c.dispositions.map(dRow).join("")}</div><button type="button" class="ghost sm" data-dadd>+ Add disposition</button>`};
  P.innerHTML=`<section class="box"><div class="btns" style="align-items:center;margin-bottom:10px"><a href="#dialer/campaigns" class="ebtn">‹ Campaigns</a><h3 style="margin:0;flex:1">${esc(c.name)} <span class="st-pill st-${c.status}">${esc(c.status)}</span></h3>
@@ -519,6 +520,24 @@ function bcTab(c){const on=c.mode==="broadcast";
   ${consentBox(c)}`}
 /* "After the call" tab: what the AI finds out on each call, and the follow-up email it drafts or sends. */
 function colRow(x){return `<div class="drow"><input data-coln value="${esc(x.n||"")}" placeholder="e.g. Monthly fuel spend" aria-label="What to find out"><label class="cb" style="flex:0 0 auto;margin:0"><input type="checkbox" data-cola ${x.ask?"checked":""}> AI asks for it</label><button type="button" class="ghost sm" data-coldel aria-label="Remove">✕</button></div>`}
+/* "Meetings" tab: the AI books video meetings on a calendar, and can put its callbacks on the calendar. */
+function meetTab(c){const days=c.ai_book_days||[0,1,2,3,4],people=(C.users||[]);
+ return `<div class="pcard"><h4 style="margin:0 0 4px">Book meetings during the call</h4>
+  <label class="cb"><input type="checkbox" name="ai_book" ${c.ai_book?"checked":""}> When someone wants a meeting, the AI checks the calendar, offers times and books it</label>
+  <p class="help">The AI offers two open times in the caller's own time zone, gets their email, and books it. The meeting shows on the Calendar, as a task, and on the lead's timeline. If the host connected Google or Outlook in Calendar, it goes on their calendar with a Google Meet or Teams link and the contact gets the invitation by email. Callbacks stay tasks, as before.</p>
+  <label>Whose calendar<select name="ai_book_user_id"><option value="">The lead's owner (or the campaign owner)</option>${people.map(u=>`<option value="${esc(u.id)}" ${String(c.ai_book_user_id||"")===String(u.id)?"selected":""}>${esc(u.name)}</option>`).join("")}</select></label>
+  <label>Meeting length (minutes)<input type="number" name="ai_book_minutes" min="10" max="240" step="5" value="${c.ai_book_minutes||30}"></label>
+  <label>Earliest booking (hours from now)<input type="number" name="ai_book_notice" min="0" max="168" value="${c.ai_book_notice??2}"></label>
+  <label>Meetings from<input type="time" name="ai_book_start" value="${esc(c.ai_book_start||"09:00")}"></label>
+  <label>Meetings end by<input type="time" name="ai_book_end" value="${esc(c.ai_book_end||"17:00")}"></label>
+  <p class="help" style="margin-top:0">Hours are in the CRM's time zone. The AI never offers a time before 8 AM or after 8 PM where the caller is.</p>
+  <label>Days<div class="chk">${["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((n,i)=>`<label><input type="checkbox" data-bday value="${i}" ${days.includes(i)?"checked":""}>${n}</label>`).join("")}</div></label>
+  <label>Meeting title<input name="ai_book_title" maxlength="200" value="${esc(c.ai_book_title??"Intro call: {{lead.name}}")}"></label>
+  <label>Meeting link when the host has no Google or Outlook calendar connected (optional)<input name="ai_book_link" placeholder="https://zoom.us/j/..." value="${esc(c.ai_book_link||"")}"></label>
+ </div>
+ <div class="pcard" style="margin-top:14px"><h4 style="margin:0 0 4px">Callbacks</h4>
+  <label class="cb"><input type="checkbox" name="ai_callback_calendar" ${c.ai_callback_calendar?"checked":""}> Also put the AI's callbacks on the calendar</label>
+  <p class="help">When someone asks the AI to call back later, it's a task as always and the AI makes the call. With this on, it also shows on the host's calendar as a 15-minute entry, marked done when the call happens.</p></div>`}
 function afterTab(c){
  if(!S.mailOpts){S.mailOpts={loading:true};Promise.all([api("GET","/api/mail/templates").catch(()=>[]),api("GET","/api/mail/meta").catch(()=>({accounts:[]}))]).then(([t,m])=>{S.mailOpts={tpls:t||[],accts:(m.accounts||[])}}).finally(()=>{if(S.ctab==="after")C.render()})}
  const o=S.mailOpts,outs=c.ai_email_outcomes||[],mode=c.ai_email_mode||"off",style=c.ai_email_style||"adapt";
@@ -539,12 +558,13 @@ function dRow(d){const act=d.dnc?"dnc":d.callback?"callback":d.next_number?"next
 function queueHtml(){const q=S.queue;return `<div class="scroll" style="max-height:420px;overflow:auto"><table class="stack"><thead><tr><th>Lead</th><th>Number</th><th>Status</th><th>Tries</th><th>Next</th><th>Last result</th><th></th></tr></thead><tbody>${q.rows.map(x=>`<tr><td data-l="Lead">${leadLink(x.leadId,x.leadName)}<br><small class="mute">${esc(x.contact)}</small></td><td data-l="Number">${esc(x.pretty)}</td><td data-l="Status">${esc(x.statusLabel)}</td><td data-l="Tries">${x.attempts}</td><td data-l="Next">${x.nextAt?dt(x.nextAt):""}</td><td data-l="Last">${esc(x.lastDisposition||x.lastResult)}</td><td><button type="button" class="ghost sm" data-qnow="${x.id}" title="Call next">⇧</button> <button type="button" class="ghost sm" data-qdel="${x.id}" aria-label="Remove">✕</button></td></tr>`).join("")||`<tr><td colspan="7" class="empty">Nothing here.</td></tr>`}</tbody></table></div>${q.total>q.rows.length?`<p class="mute" style="font-size:13px">Showing ${q.rows.length} of ${q.total}.</p>`:""}`}
 async function loadQueue(){const p=new URLSearchParams();if(S.qst)p.set("status",S.qst);if(S.qq)p.set("q",S.qq);try{S.queue=await api("GET",`/api/dialer/campaigns/${S.camp.id}/queue?`+p)}catch(e){S.queue={rows:[],total:0}}const b=$q("#qbox");if(b)b.innerHTML=queueHtml()}
 function readCampaign(f){const fd=new FormData(f),o={};const tab=S.ctab;
- const bools={general:["record"],pacing:["auto_ratio"],amd:["amd"],callerid:["local_presence"],hours:["calling_hours","all_numbers"],ai:["ai_consent_only","consent_landlines"],bcast:["ai_consent_only","consent_landlines","bc_press1","bc_voicemail_only"]}[tab]||[];
+ const bools={general:["record"],pacing:["auto_ratio"],amd:["amd"],callerid:["local_presence"],hours:["calling_hours","all_numbers"],ai:["ai_consent_only","consent_landlines"],meet:["ai_book","ai_callback_calendar"],bcast:["ai_consent_only","consent_landlines","bc_press1","bc_voicemail_only"]}[tab]||[];
  for(const [k,v] of fd.entries())o[k]=v;bools.forEach(k=>o[k]=!!fd.get(k));
  if(tab==="general"){o.agents=$$("[data-agent]:checked",f).map(x=>x.value);o.provider=+o.provider||null}
  if(tab==="callerid")o.caller_ids=$$("[data-cid-num]:checked",f).map(x=>+x.value);
  if(tab==="hours"){o.days=$$("[data-day]:checked",f).map(x=>+x.value);o.retry_on=$$("[data-retry]:checked",f).map(x=>x.value)}
  if(tab==="pacing"&&o.max_abandon_pct==="")o.max_abandon_pct=null;
+ if(tab==="meet"){o.ai_book_days=$$("[data-bday]:checked",f).map(x=>+x.value);o.ai_book_user_id=+o.ai_book_user_id||null;o.ai_book_minutes=+o.ai_book_minutes||30;o.ai_book_notice=o.ai_book_notice===""?2:+o.ai_book_notice}
  if(tab==="bcast")o.ai_concurrent=+o.ai_concurrent||3;
  if("nonconsent_campaign_id" in o)o.nonconsent_campaign_id=+o.nonconsent_campaign_id||null;
  if(tab==="ai"&&S.aiv&&S.aiv.loading){delete o.ai_voice_id}

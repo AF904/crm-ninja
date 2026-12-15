@@ -85,6 +85,8 @@ class Appointment(models.Model):
     location = models.CharField(max_length=500, blank=True)
     description = models.TextField(blank=True)
     meet_url = models.URLField(max_length=500, blank=True)
+    video = models.BooleanField(default=False, help_text="Ask the owner's calendar for a Google Meet / Teams link.")
+    invite = models.BooleanField(default=False, help_text="The owner's calendar emails the contact an invitation.")
     lead_id = models.CharField(max_length=80, blank=True, db_index=True)
     contact_name = models.CharField(max_length=200, blank=True)
     contact_email = models.CharField(max_length=200, blank=True)

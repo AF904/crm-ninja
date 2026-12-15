@@ -170,6 +170,24 @@ def ask_collect(key, items, a):
     return {x["k"]: str(out.get(x["k"]) or "").strip()[:300] for x in items}
 
 
+def put_email(cs, email, phone="", name=""):
+    """Add an email to the contact with this phone number (or the first contact). Returns the contact list."""
+    from phone import services as S
+    email = email.lower()
+    nums = lambda c: [S.norm(p) for p in [c.get("phone")] + list(c.get("otherPhones") or []) if p]
+    have = {e.lower() for c in cs for e in [c.get("email")] + list(c.get("otherEmails") or []) if e}
+    if email in have:
+        return cs
+    c = next((c for c in cs if phone and phone in nums(c)), None) or (cs[0] if cs else None)
+    if c is None:
+        cs.append({"name": name or "", "phone": phone or "", "email": email})
+    elif not c.get("email"):
+        c["email"] = email
+    else:
+        c["otherEmails"] = list(c.get("otherEmails") or []) + [email]
+    return cs
+
+
 def save_collected(a, values, items):
     """Keep what was found on the call, and put it on the lead: an email on the contact, the rest on the timeline."""
     found = {x["k"]: {"n": x["n"], "v": values.get(x["k"], "")} for x in items if values.get(x["k"])}
@@ -191,17 +209,7 @@ def save_collected(a, values, items):
         cs = [dict(x) for x in d.get("contacts") or [] if isinstance(x, dict)]
         email = next((x["v"] for k, x in found.items() if is_email_item(k)), "")
         if email:
-            nums = lambda c: [S.norm(p) for p in [c.get("phone")] + list(c.get("otherPhones") or []) if p]
-            have = {e.lower() for c in cs for e in [c.get("email")] + list(c.get("otherEmails") or []) if e}
-            if email not in have:
-                c = next((c for c in cs if a.phone and a.phone in nums(c)), None) or (cs[0] if cs else None)
-                if c is None:
-                    cs.append({"name": a.contact_name or "", "phone": a.phone or "", "email": email})
-                elif not c.get("email"):
-                    c["email"] = email
-                else:
-                    c["otherEmails"] = list(c.get("otherEmails") or []) + [email]
-                d["contacts"] = cs
+            d["contacts"] = put_email(cs, email, a.phone, a.contact_name)
         custom = dict(d.get("custom") or {})
         for k, x in found.items():
             if not is_email_item(k):
@@ -229,10 +237,24 @@ def collect(a):
     a.save(update_fields=["collected", "collect_state"])
 
 
+def meetings_text(a):
+    """Meetings the AI booked on this call, for the follow-up email."""
+    if not a.lead_id:
+        return ""
+    from cal.booking import spoken
+    from cal.models import Appointment
+    out = ""
+    for ap in Appointment.objects.filter(lead_id=a.lead_id, source="ai", invite=True, created_at__gte=a.started_at).exclude(status="cancelled"):
+        out += (f"Meeting booked on the call: {spoken(ap.start, a.phone)} (their time), {int((ap.end - ap.start).total_seconds() // 60)} minutes. "
+                + (f"Video link: {ap.meet_url}" if ap.meet_url else "The calendar invitation they'll get has the video link.") + "\n")
+    return out
+
+
 def ask_claude(key, subject, html, a, style="adapt", brief="", collected=None):
     call = (f"Call summary: {a.summary or '(none)'}\nOutcome: {a.outcome_name or a.outcome or '(none)'}\n"
             f"Contact: {a.contact_name or '(unknown)'}\n"
             + "".join(f"{x['n']}: {x['v']}\n" for x in (collected or {}).values())
+            + meetings_text(a)
             + f"\nTranscript:\n{transcript_text(a)[-30000:]}")
     system = SYSTEM + "\n\nHow closely to follow the template: " + STYLE.get(style, STYLE["adapt"])
     if not html.strip():

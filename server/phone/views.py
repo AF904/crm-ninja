@@ -672,9 +672,49 @@ AI_FIELDS = {"ai_concurrent": int, "ai_enabled": bool, "ai_voice_id": str, "ai_v
              "ai_transfer_to": str, "ai_transfer_number": str, "ai_max_minutes": int, "ai_consent_only": bool,
              "ai_email_tpl": int, "ai_email_from": int, "ai_email_review": bool, "ai_email_outcomes": list,
              "ai_email_mode": str, "ai_email_style": str, "ai_email_brief": str, "ai_collect": list,
+             "ai_book": bool, "ai_book_user_id": int, "ai_book_minutes": int, "ai_book_title": str, "ai_book_start": str,
+             "ai_book_end": str, "ai_book_days": list, "ai_book_notice": int, "ai_book_link": str, "ai_callback_calendar": bool,
              "consent_landlines": bool, "nonconsent_campaign_id": int,
              "bc_message_text": str, "bc_message_url": str, "bc_press1": bool, "bc_no_agent_text": str, "bc_voicemail_only": bool}
 CAMP_FIELDS.update(AI_FIELDS)
+
+
+def _check_booking(d):
+    """AI meeting booking settings."""
+    for k, label in (("ai_book_start", "Earliest meeting time"), ("ai_book_end", "Latest meeting time")):
+        if k in d and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(d[k] or "")):
+            return err(f"{label} must look like 09:00.")
+    if "ai_book_start" in d and "ai_book_end" in d and d["ai_book_start"] >= d["ai_book_end"]:
+        return err("Meetings must end after they start: check the meeting hours.")
+    if "ai_book_days" in d:
+        days = sorted({int(x) for x in d["ai_book_days"] or [] if str(x).isdigit() and 0 <= int(x) <= 6})
+        if not days:
+            return err("Pick at least one day for meetings.")
+        d["ai_book_days"] = days
+    if "ai_book_minutes" in d:
+        try:
+            m = int(d["ai_book_minutes"])
+        except (TypeError, ValueError):
+            return err("Meeting length must be a number of minutes.")
+        if not 10 <= m <= 240:
+            return err("Meeting length must be between 10 and 240 minutes.")
+    if "ai_book_notice" in d:
+        try:
+            h = int(d["ai_book_notice"])
+        except (TypeError, ValueError):
+            return err("Notice must be a number of hours.")
+        if not 0 <= h <= 168:
+            return err("Notice must be between 0 and 168 hours.")
+    if d.get("ai_book_link"):
+        link = str(d["ai_book_link"]).strip()
+        if not re.match(r"^https://\S+$", link):
+            return err("The meeting link must start with https://")
+        d["ai_book_link"] = link[:500]
+    if "ai_book_title" in d:
+        d["ai_book_title"] = str(d["ai_book_title"] or "").strip()[:200]
+    if d.get("ai_book_user_id") not in (None, "") and not User.objects.filter(pk=d["ai_book_user_id"], is_active=True).exists():
+        return err("Pick whose calendar meetings go on.")
+    return None
 
 
 def _check_ai(request, c, d):
@@ -708,6 +748,8 @@ def _check_ai(request, c, d):
     tpl = d["ai_email_tpl"] if "ai_email_tpl" in d else c.ai_email_tpl
     if {"ai_email_mode", "ai_email_style", "ai_email_tpl"} & set(d) and mode != "off" and style != "free" and not tpl:
         return err("Pick an email template, or choose \"Write freely\" so the AI writes it without one.")
+    if (r := _check_booking(d)):
+        return r
     if "ai_max_minutes" in d:
         try:
             m = int(d["ai_max_minutes"])
@@ -794,7 +836,7 @@ def save_campaign(request, c, d):
     for k, typ in CAMP_FIELDS.items():
         if k in d:
             v = d[k]
-            if k in ("max_abandon_pct", "ai_email_tpl", "ai_email_from", "nonconsent_campaign_id") and (v in ("", None)):
+            if k in ("max_abandon_pct", "ai_email_tpl", "ai_email_from", "nonconsent_campaign_id", "ai_book_user_id") and (v in ("", None)):
                 v = None
             elif v is not None and typ in (float, int):
                 try:

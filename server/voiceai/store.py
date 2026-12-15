@@ -118,10 +118,81 @@ def setup(aicall_id, claim=True):
             "instructions": s.instructions, "knowledge": s.knowledge, "reply_length": s.reply_length,
             "max_minutes": (c.ai_max_minutes if c else 3) or 5, "disclose": bool(s.disclosure_on), "script": script, "can_transfer": can_transfer,
             "ask_for": [x["n"] for x in _collect_items(c) if x["ask"]] if a.kind in ("dialer", "test") else []}
+    can_book = bool(c and c.ai_book and a.kind in ("dialer", "test", "practice"))
+    if can_book:
+        from cal.booking import caller_zone
+        today = timezone.now().astimezone(caller_zone(a.phone))
+        info.update(can_book=True, today=f"{today:%A, %B} {today.day}, {today.year} ({today:%Y-%m-%d})",
+                    email=_contact_email(a.lead_id, a.phone))
     return {"id": a.pk, "kind": a.kind, **speech_cfg(s), "anthropic_key": s.anthropic_api_key,
             "voice_id": voice, "opening": first, "outcomes": outcomes,
             "can_transfer": can_transfer, "max_secs": int(info["max_minutes"]) * 60,
-            "system": B.system_prompt(info), "tools": B.tools(outcomes, can_transfer), **behaviour(s)}
+            "system": B.system_prompt(info), "tools": B.tools(outcomes, can_transfer, can_book), **behaviour(s)}
+
+
+def _contact_email(lead_id, phone):
+    from cal.booking import _lead_contact
+    return (_lead_contact(lead_id, phone)[2].get("email") or "") if lead_id else ""
+
+
+# ---------------- booking a meeting during the call ----------------
+def find_times(aicall_id, inp):
+    """find_meeting_times: (ok, text for the AI)."""
+    from cal import booking as BK
+    a = AICall.objects.select_related("campaign").filter(pk=aicall_id).first()
+    c = a.campaign if a else None
+    if not c or not c.ai_book:
+        return False, "Booking isn't available on this call. Offer to have someone email them to set a time."
+    host = BK.host_for(c, a.lead_id)
+    if not host:
+        return False, "There's no calendar to book on. Offer to have someone email them to set a time."
+    on = None
+    if inp.get("date"):
+        try:
+            on = datetime.date.fromisoformat(str(inp["date"])[:10])
+        except ValueError:
+            on = None
+    part = inp.get("part_of_day") if inp.get("part_of_day") in ("morning", "afternoon") else "any"
+    times = BK.open_times(c, host, a.phone, on_date=on, part=part)
+    if not times and (on or part != "any"):
+        times = BK.open_times(c, host, a.phone)
+        if times:
+            pre = "Nothing open then. The soonest open times instead"
+        else:
+            pre = ""
+    else:
+        pre = "Open times"
+    if not times:
+        return True, "No open times in the next three weeks. Offer to have someone email them to set a time."
+    lst = "; ".join(f"{BK.spoken(t, a.phone)} (start: {t.isoformat()})" for t in times)
+    return True, f"{pre}, in their time, {c.ai_book_minutes or 30} minutes each: {lst}. Offer two of these."
+
+
+def book_meeting(aicall_id, inp):
+    """book_meeting: (ok, text for the AI). Practice calls don't book anything."""
+    from cal import booking as BK
+    a = AICall.objects.select_related("campaign").filter(pk=aicall_id).first()
+    if not a:
+        return False, "This call is gone."
+    try:
+        start = BK.parse_start(inp.get("start"))
+        if a.kind == "practice":
+            why = BK.fits(a.campaign, start, a.phone) if a.campaign else ""
+            if why:
+                return False, why
+            return True, f"Practice call, so nothing was booked. On a real call this books {BK.spoken(start, a.phone)} and emails the invitation."
+        ap = BK.book(a, start, email=inp.get("email") or "", name=str(inp.get("name") or "")[:150], notes=str(inp.get("notes") or "")[:1000])
+    except BK.BookingError as e:
+        return False, str(e)
+    except Exception:
+        log.exception("Booking a meeting on AI call %s failed", aicall_id)
+        return False, "The calendar had a problem. Offer to have someone email them to set a time."
+    return True, (f"Booked: {BK.spoken(ap.start, a.phone)} their time, {c_minutes(a)} minutes. The invitation with the video link goes to "
+                  f"{ap.contact_email}" + (" shortly." if ap.video or ap.meet_url else ", and someone will send the meeting link."))
+
+
+def c_minutes(a):
+    return (a.campaign.ai_book_minutes if a.campaign else 30) or 30
 
 
 def _collect_items(c):

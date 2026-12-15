@@ -130,6 +130,10 @@ class DncEntry(models.Model):
         return self.number
 
 
+def default_book_days():
+    return [0, 1, 2, 3, 4]
+
+
 def default_collect():
     return [{"n": "Email address", "ask": True}, {"n": "Best time to call back", "ask": False}, {"n": "Decision maker", "ask": False}]
 
@@ -208,6 +212,18 @@ class DialerCampaign(models.Model):
     ai_email_brief = models.TextField(blank=True, help_text="Notes for the AI on what the follow-up email should do or include.")
     ai_collect = models.JSONField(default=default_collect, blank=True,
                                   help_text='What the AI finds out on each call: [{"n": "Email address", "ask": true}]. Saved to the lead after the call.')
+    # AI books video meetings on a calendar, and (optionally) puts its own callbacks on the calendar too
+    ai_book = models.BooleanField(default=False, help_text="The AI can book video meetings on the calendar when someone wants one.")
+    ai_book_user = models.ForeignKey(USER, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+                                     help_text="Whose calendar meetings go on. Empty: the lead's owner (or the campaign owner).")
+    ai_book_minutes = models.PositiveSmallIntegerField(default=30, help_text="Length of a meeting the AI books.")
+    ai_book_title = models.CharField(max_length=200, blank=True, default="Intro call: {{lead.name}}")
+    ai_book_start = models.CharField(max_length=5, default="09:00", help_text="Earliest meeting start, in the host's time (the CRM's time zone).")
+    ai_book_end = models.CharField(max_length=5, default="17:00", help_text="Meetings end by then.")
+    ai_book_days = models.JSONField(default=default_book_days, blank=True, help_text="0=Mon..6=Sun.")
+    ai_book_notice = models.PositiveSmallIntegerField(default=2, help_text="Hours from now before the first time the AI offers.")
+    ai_book_link = models.CharField(max_length=500, blank=True, help_text="Meeting link to use when the host's calendar can't make one (e.g. a Zoom room).")
+    ai_callback_calendar = models.BooleanField(default=False, help_text="Callbacks the AI agrees to also go on the calendar (they stay tasks too).")
     ai_concurrent = models.PositiveSmallIntegerField(default=3, help_text="Most AI calls at the same time (AI mode paces by this instead of ready agents).")
     cur_ratio = models.FloatField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)

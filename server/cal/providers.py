@@ -125,20 +125,27 @@ class Google(Base):
         att = [{"email": e} for e in ([ap.contact_email] if ap.contact_email else []) + list(ap.attendees or [])]
         return {"summary": ap.title, "location": ap.location, "description": ap.description, **when,
                 **({"attendees": att} if att else {}), "status": "cancelled" if ap.status == "cancelled" else "confirmed",
-                "extendedProperties": {"private": {"crmAppointment": str(ap.pk)}}}
+                "extendedProperties": {"private": {"crmAppointment": str(ap.pk)}},
+                **({"conferenceData": {"createRequest": {"requestId": f"crm-{ap.pk}-{int(ap.start.timestamp())}",
+                                                         "conferenceSolutionKey": {"type": "hangoutsMeet"}}}}
+                   if ap.video and not ap.meet_url else {})}
 
     def push(self, ap, ext):
-        """Create or update the event. Returns {id, etag}. Doesn't email attendees (the CRM sends its own reminders)."""
+        """Create or update the event. Returns {id, etag} (and meet_url when Google made a Meet link).
+        Attendees get Google's invitation only for appointments marked invite (the CRM sends its own reminders)."""
         h = self.headers()
+        q = f"?sendUpdates={'all' if ap.invite else 'none'}&conferenceDataVersion=1"
         if ext.get("id"):
-            r = _http("PATCH", f"{self._cal()}/{ext['id']}?sendUpdates=none", headers=h, json=self.body(ap), ok=(200, 404, 410))
+            r = _http("PATCH", f"{self._cal()}/{ext['id']}{q}", headers=h, json=self.body(ap), ok=(200, 404, 410))
             if r.status_code in (404, 410):
                 ext = {}
             else:
-                j = r.json()
-                return {"id": j["id"], "etag": j.get("etag", "")}
-        j = _http("POST", f"{self._cal()}?sendUpdates=none", headers=h, json=self.body(ap)).json()
-        return {"id": j["id"], "etag": j.get("etag", "")}
+                return self._out(r.json())
+        return self._out(_http("POST", f"{self._cal()}{q}", headers=h, json=self.body(ap)).json())
+
+    @staticmethod
+    def _out(j):
+        return {"id": j["id"], "etag": j.get("etag", ""), **({"meet_url": j["hangoutLink"]} if j.get("hangoutLink") else {})}
 
     def delete(self, ext):
         if ext.get("id"):
@@ -227,6 +234,7 @@ class Microsoft(Base):
         att = [{"emailAddress": {"address": e}, "type": "required"} for e in ([ap.contact_email] if ap.contact_email else []) + list(ap.attendees or [])]
         return {"subject": ap.title, "body": {"contentType": "text", "content": ap.description or ""},
                 "location": {"displayName": ap.location or ""}, **when, **({"attendees": att} if att else {}),
+                **({"isOnlineMeeting": True, "onlineMeetingProvider": "teamsForBusiness"} if ap.video and not ap.meet_url else {}),
                 "singleValueExtendedProperties": [{"id": "String {66f5a359-4659-4830-9070-00047ec6ac6e} Name crmAppointment", "value": str(ap.pk)}]}
 
     def push(self, ap, ext):
@@ -234,10 +242,13 @@ class Microsoft(Base):
         if ext.get("id"):
             r = _http("PATCH", f"{self.API}/me/events/{ext['id']}", headers=h, json=self.body(ap), ok=(200, 404))
             if r.status_code != 404:
-                j = r.json()
-                return {"id": j["id"], "etag": j.get("changeKey", "")}
-        j = _http("POST", self._events(), headers=h, json=self.body(ap)).json()
-        return {"id": j["id"], "etag": j.get("changeKey", "")}
+                return self._out(r.json())
+        return self._out(_http("POST", self._events(), headers=h, json=self.body(ap)).json())
+
+    @staticmethod
+    def _out(j):
+        url = ((j.get("onlineMeeting") or {}).get("joinUrl")) or ""
+        return {"id": j["id"], "etag": j.get("changeKey", ""), **({"meet_url": url} if url else {})}
 
     def delete(self, ext):
         if ext.get("id"):
