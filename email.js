@@ -139,6 +139,7 @@ body.em-dragging,body.em-dragging *{user-select:none!important}body.em-dragging 
 .st{font-size:12px;font-weight:800;border-radius:99px;padding:2px 9px;text-transform:uppercase;letter-spacing:.04em}
 .st.draft{background:var(--panel2)}.st.running{background:#7ee08a33;color:#7ee08a}.st.scheduled{background:#6f86ff33;color:#9fb0ff}.st.paused{background:#f7e46333;color:var(--yel)}.st.done{background:#4fc1c633;color:var(--teal)}.st.cancelled{background:#e8452c33;color:#ff8c78}.st.ended{background:#e8452c22;color:#ffb3a6}
 .cmode{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 12px}.cmode .seg button{min-height:38px;padding:0 14px;font-weight:700}
+.copyband{display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--ink)}.copyband>span:first-child{flex:1 1 300px}.copyband .sp{display:none}
 .cpv{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}.cpv .cpvh{background:var(--panel2);color:var(--ink);padding:8px 12px;font-size:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}.cpv iframe{width:100%;border:0;display:block;height:360px;background:#fff}
 .step{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--panel);margin-bottom:10px;display:grid;gap:8px}
 .step .sh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.step .sh b{flex:1}
@@ -536,10 +537,43 @@ const stepTpl=s=>s.template_id&&(S.tpls||[]).find(t=>t.id===+s.template_id);
 // to the template's subject still apply.
 const tplSubj=(c,s,i)=>{const T=stepTpl(s);return T&&(c.kind==="blast"||i===0)?T.subject||"":null};
 function drawSteps(){const c=S.camp,el=$q("#cmSteps");if(!el)return;const ro=!c.can_edit;
- el.innerHTML=c.steps.map((s,i)=>{const ts=tplSubj(c,s,i);return `<div class="step" data-step="${i}"><div class="sh"><b>${c.kind==="blast"?"Email":`Email ${i+1}`}</b>${c.kind==="drip"?`<span class="wait">${i===0?"Send":"Wait"} <input type="number" min="0" step="1" data-sw="days" value="${+s.wait_days||0}" ${ro?"disabled":""} aria-label="Days"> days <input type="number" min="0" max="23" data-sw="hours" value="${+s.wait_hours||0}" ${ro?"disabled":""} aria-label="Hours"> hours ${i===0?"after someone is added":"after the previous email"}</span>`:""}${c.kind==="drip"&&i&&!ro?`<button class="ghost sm" data-emsup="${i}" ${i>1?"":"disabled"}>↑</button><button class="ghost sm" data-srm="${i}">Remove</button>`:""}</div>
+ el.innerHTML=c.steps.map((s,i)=>{const ts=s.copy?null:tplSubj(c,s,i);return `<div class="step" data-step="${i}"><div class="sh"><b>${c.kind==="blast"?"Email":`Email ${i+1}`}</b>${c.kind==="drip"?`<span class="wait">${i===0?"Send":"Wait"} <input type="number" min="0" step="1" data-sw="days" value="${+s.wait_days||0}" ${ro?"disabled":""} aria-label="Days"> days <input type="number" min="0" max="23" data-sw="hours" value="${+s.wait_hours||0}" ${ro?"disabled":""} aria-label="Hours"> hours ${i===0?"after someone is added":"after the previous email"}</span>`:""}${c.kind==="drip"&&i&&!ro?`<button class="ghost sm" data-emsup="${i}" ${i>1?"":"disabled"}>↑</button><button class="ghost sm" data-srm="${i}">Remove</button>`:""}</div>
  <div class="grid2"><label>Use a template<select data-stpl ${ro?"disabled":""}><option value="">Write it here</option>${(S.tpls||[]).map(t=>`<option value="${t.id}" ${+s.template_id===t.id?"selected":""}>${esc(t.name)}</option>`).join("")}</select></label><label>Subject${c.kind==="drip"&&i?` <small class="mute">(empty = "Re:" the first email, sent in the same thread)</small>`:""}<input data-ssubj value="${esc(s.subject||ts||"")}" ${ts!==null?`data-tsubj="${esc(ts)}"`:""} placeholder="${s.template_id?"Uses the template's subject":""}" ${ro?"disabled":""}>${ts!==null?`<small class="mute" data-ssubjnote>${subjNote(s.subject,ts)}</small>`:""}</label></div>
- ${s.template_id?`<div class="mute" style="font-size:14px">Uses the template "${esc((stepTpl(s)||{}).name||"")}". <button class="ghost sm" data-spv="${i}">Open in a window</button> <a href="#email/templates" class="mute">Edit templates</a></div><div class="cpv" data-cpv="${i}"><div class="cpvh mute">Loading preview…</div></div>`:`${ro?"":toolbar("s")}<div class="ed" style="min-height:160px;max-height:420px" ${ro?"":'contenteditable="true"'} data-sed="${i}">${s.html||""}</div><div><button class="ghost sm" data-spv="${i}">Preview with a real lead</button></div>`}</div>`}).join("");
- stepPreviews()}
+ ${s.template_id&&s.copy?copyEditor(s,i,ro):s.template_id?`<div class="mute" style="font-size:14px">Uses the template "${esc((stepTpl(s)||{}).name||"")}". ${ro?"":`<button class="sm" data-sedit="${i}">✎ Edit this email</button> `}<button class="ghost sm" data-spv="${i}">Open in a window</button> <a href="#email/templates" class="mute">Edit templates</a></div><div class="cpv" data-cpv="${i}"><div class="cpvh mute">Loading preview…</div></div>`:`${ro?"":toolbar("s")}<div class="ed" style="min-height:160px;max-height:420px" ${ro?"":'contenteditable="true"'} data-sed="${i}">${s.html||""}</div><div><button class="ghost sm" data-spv="${i}">Preview with a real lead</button></div>`}</div>`}).join("");
+ stepPreviews();copyFrames()}
+// An edited copy of a template, for this campaign only: edited right in the email, merge fields kept as {{ }}.
+function copyEditor(s,i,ro){const T=stepTpl(s);
+ return `<div class="help copyband"><span>Uses an <b>edited copy</b> of "${esc((T||{}).name||"the template")}". Changes made to the template later don't reach this ${S.camp.kind==="blast"?"blast":"email"}.</span>${ro?"":`<span class="sp"></span><span style="display:flex;gap:6px;flex-wrap:nowrap"><button class="ghost sm" data-ssavetpl="${i}">Save to template…</button><button class="ghost sm" data-srevert="${i}">Revert to template</button></span>`}</div>
+ ${ro?"":`<div class="tbar2" role="toolbar" aria-label="Formatting"><button data-fcmd="bold" title="Bold"><b>B</b></button><button data-fcmd="italic" title="Italic"><i>I</i></button><button data-fcmd="underline" title="Underline"><u>U</u></button><button data-fcmd="createLink" title="Link">🔗 Link</button><select data-fmerge aria-label="Insert merge field"><option value="">{{ }} Merge field…</option>${MERGE.map(([k,n])=>`<option value="${k}">${esc(n)}</option>`).join("")}</select><small class="mute">Click into the email below to edit it. Merge fields like {{contact.first_name}} are filled in for each person.</small></div>`}
+ <div class="cpv"><iframe data-sedf="${i}" sandbox="allow-same-origin" title="Edit the email"></iframe></div><div><button class="ghost sm" data-spv="${i}">Preview with a real lead</button></div>`}
+function copyFrames(){$$("#cmSteps [data-sedf]").forEach(f=>{const i=+f.dataset.sedf,s=S.camp.steps[i],ro=!S.camp.can_edit;
+ const fit=()=>{try{f.style.height=Math.min(900,Math.max(240,f.contentDocument.documentElement.scrollHeight+4))+"px"}catch(e){}};
+ f.onload=()=>{const d=f.contentDocument;if(!ro){d.body.contentEditable="true";d.body.style.outline="none"}f.dataset.ready="1";fit();
+  d.addEventListener("input",()=>{if(!S.camp)return;s.html=d.body.innerHTML;s.copyDirty=true;S.camp.dirty=true;fit()})};
+ f.srcdoc=`<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body style="margin:0">${s.html||""}</body></html>`})}
+function frameOf(x){const st=x.closest(".step");return st&&$q("[data-sedf]",st)}
+// Ask what to do with edits to a template's copy. Resolves "update", {name} for a new template, "just" or null (cancel).
+function askCopy(T){return new Promise(res=>{const ov=document.createElement("div");ov.className="ov open";ov.id="emCopyAsk";
+ const design=T.design&&T.design.blocks;
+ ov.innerHTML=`<div class="shade" data-qc="cancel"></div><div class="modal" role="dialog" aria-label="Save to the template?" style="width:min(520px,96vw)"><div class="dhead"><h2>Also save these changes to the template "${esc(T.name)}"?</h2></div>
+ <div style="display:grid;gap:10px"><button class="pri" data-qc="update" ${T.can_edit?"":"disabled"}>Update the template</button>${T.can_edit?(design?`<small class="mute" style="margin-top:-6px">It was made with drag-and-drop blocks. It becomes an HTML-code template so it keeps these edits.</small>`:""):`<small class="mute" style="margin-top:-6px">Only the person who made it, or an admin, can change it.</small>`}
+ <div style="display:flex;gap:8px"><input id="qcName" value="${esc(T.name+" (edited)")}" aria-label="New template name" style="flex:1;min-height:40px"><button data-qc="new">Save as a new template</button></div>
+ <button class="ghost" data-qc="just">Just this ${S.camp.kind==="blast"?"blast":"campaign"}</button><button class="ghost sm" data-qc="cancel">Cancel</button></div></div>`;
+ document.body.appendChild(ov);const done=v=>{ov.remove();res(v)};
+ ov.addEventListener("click",e=>{const b=e.target.closest("[data-qc]");if(!b||b.disabled)return;const k=b.dataset.qc;
+  if(k==="new"){const n=$q("#qcName",ov).value.trim();if(!n){toast("Give the new template a name");return}return done({name:n})}
+  done(k==="cancel"?null:k)});
+ ov.addEventListener("keydown",e=>{if(e.key==="Escape")done(null)});$q("[data-qc]:not([disabled])",ov).focus()})}
+// Before saving: for each copy edited since the last save, ask whether the template should get the changes too.
+async function settleCopies(c){for(const [i,s] of c.steps.entries()){if(!s.copy||!s.copyDirty)continue;const T=stepTpl(s);if(!T){s.copyDirty=false;continue}
+ const a=await askCopy(T);if(a===null)return false;
+ const subj=(s.subject||"").trim()?s.subject:T.subject;
+ try{if(a==="update"){const r=await api("PUT","/api/mail/templates/"+T.id,{subject:subj,html:s.html,...(T.design&&T.design.blocks?{design:{}}:{})});Object.assign(T,r);toTemplate(c,s,i);toast(`Template "${T.name}" updated`)}
+  else if(a&&a.name){const r=await api("POST","/api/mail/templates",{name:a.name,category:T.category,subject:subj,html:s.html,files:T.files||[],shared:T.shared});(S.tpls=S.tpls||[]).push(r);s.template_id=r.id;toTemplate(c,s,i);toast(`Saved as the template "${r.name}"`)}
+  else s.copyDirty=false}catch(e){toast(e.message||"Couldn't save the template");return false}}
+ return true}
+// Back to following the template as it is.
+function toTemplate(c,s,i){const T=stepTpl(s);s.copy=false;s.copyDirty=false;s.html="";if(T&&tplSubj(c,s,i)!==null&&(!(s.subject||"").trim()||s.subject.trim()===(T.subject||"").trim()))s.subject=""}
 const subjNote=(own,ts)=>own&&own.trim()&&own.trim()!==ts.trim()?"Your own subject. Clear it to use the template's.":"The template's subject. Edits to it in the template apply here. Type to use your own.";
 // The email as it will go out, for templated steps: merge fields filled in for the first recipient (or a sample lead).
 // Render an email preview (subject bar + auto-sized frame) into box. note: text after the subject. Cached per request.
@@ -566,9 +600,10 @@ function readCamp(){const c=S.camp;if(!$q("#cmName"))return c;
  c.per_hour=+$q("#cmRate").value||60;c.send_from_hour=+$q("#cmFrom").value;c.send_to_hour=+$q("#cmTo").value;
  const days=$$("[data-cday]").filter(x=>x.checked).map(x=>+x.dataset.cday);c.send_days=days.length===7?[]:days;
  c.stop_on_reply=$q("#cmStop").checked;c.track_opens=$q("#cmOpen").checked;c.track_clicks=$q("#cmClick").checked;
- $$("#cmSteps .step").forEach(el=>{const i=+el.dataset.step,s=c.steps[i];const ed=$q("[data-sed]",el);if(ed)s.html=ed.innerHTML;const si=$q("[data-ssubj]",el);s.subject=si.value;if(si.dataset.tsubj!==undefined&&si.value.trim()===si.dataset.tsubj.trim())s.subject="";const tp=$q("[data-stpl]",el).value;s.template_id=tp?+tp:null;const d=$q('[data-sw="days"]',el),h=$q('[data-sw="hours"]',el);if(d){s.wait_days=+d.value||0;s.wait_hours=+h.value||0}});
+ $$("#cmSteps .step").forEach(el=>{const i=+el.dataset.step,s=c.steps[i];const ed=$q("[data-sed]",el);if(ed)s.html=ed.innerHTML;const si=$q("[data-ssubj]",el);s.subject=si.value;if(si.dataset.tsubj!==undefined&&si.value.trim()===si.dataset.tsubj.trim())s.subject="";const fr=$q("[data-sedf]",el);if(fr&&fr.dataset.ready)s.html=fr.contentDocument.body.innerHTML;
+  const tp=$q("[data-stpl]",el).value,nid=tp?+tp:null;if(nid!==(s.template_id?+s.template_id:null)){if(nid)s.html="";s.copy=false;s.copyDirty=false}s.template_id=nid;const d=$q('[data-sw="days"]',el),h=$q('[data-sw="hours"]',el);if(d){s.wait_days=+d.value||0;s.wait_hours=+h.value||0}});
  return c}
-async function saveCamp(quiet){const c=readCamp();const body={name:c.name,kind:c.kind,account:c.account,start_at:c.start_at,stop_at:c.stop_at,send_mode:c.send_mode||"schedule",per_hour:c.per_hour,send_days:c.send_days,send_from_hour:c.send_from_hour,send_to_hour:c.send_to_hour,stop_on_reply:c.stop_on_reply,track_opens:c.track_opens,track_clicks:c.track_clicks,steps:c.steps};
+async function saveCamp(quiet){const c=readCamp();if(!(await settleCopies(c))){drawSteps();return false}const body={name:c.name,kind:c.kind,account:c.account,start_at:c.start_at,stop_at:c.stop_at,send_mode:c.send_mode||"schedule",per_hour:c.per_hour,send_days:c.send_days,send_from_hour:c.send_from_hour,send_to_hour:c.send_to_hour,stop_on_reply:c.stop_on_reply,track_opens:c.track_opens,track_clicks:c.track_clicks,steps:c.steps.map(({copyDirty,...x})=>x)};
  try{const r=c.id?await api("PUT","/api/mail/campaigns/"+c.id,body):await api("POST","/api/mail/campaigns",body);c.id=r.id;c.dirty=false;c.stats=r.stats;if(!quiet)toast("Saved");return true}catch(e){toast(e.message||"Couldn't save");return false}}
 function groupLeads(v){const L=C.leads;if(v==="__all")return L;if(v==="__filter")return C.filtered();const g=C.views.find(x=>x.id===v);return g?L.filter(l=>C.matches(l,g.filter)):[]}
 async function addRecipients(ids,allC){const c=S.camp;if(!c.id&&!(await saveCamp(true)))return;
@@ -683,6 +718,12 @@ document.addEventListener("click",async e=>{const t=e.target;
  if(x=g("[data-copen]")){e.preventDefault();loadCamp(+x.dataset.copen);return}
  if(g("[data-cback]")){if(S.camp.dirty&&S.camp.can_edit&&!confirm("Leave without saving?"))return;S.camp=null;drawCampaigns($q("#em-body"));return}
  if(g("[data-csave]")){if(await saveCamp())loadCamp(S.camp.id);return}
+ if(x=g("[data-sedit]")){readCamp();const i=+x.dataset.sedit,c=S.camp,s=c.steps[i],T=stepTpl(s);if(!T)return;
+  if(tplSubj(c,s,i)!==null&&!(s.subject||"").trim())s.subject=T.subject||"";s.copy=true;s.html=T.html||"";c.dirty=true;drawSteps();return}
+ if(x=g("[data-srevert]")){if(!confirm("Drop your edits and use the template as it is?"))return;readCamp();const i=+x.dataset.srevert;toTemplate(S.camp,S.camp.steps[i],i);S.camp.dirty=true;drawSteps();return}
+ if(x=g("[data-ssavetpl]")){readCamp();S.camp.steps[+x.dataset.ssavetpl].copyDirty=true;if(await saveCamp())loadCamp(S.camp.id);return}
+ if(x=g("[data-fcmd]")){e.preventDefault();const f=frameOf(x);if(!f||!f.dataset.ready)return;const cmd=x.dataset.fcmd;let arg=null;if(cmd==="createLink"){arg=prompt("Link address (https://…)","https://");if(!arg)return}
+  f.contentWindow.focus();f.contentDocument.execCommand(cmd,false,arg);f.contentDocument.dispatchEvent(new Event("input"));return}
  if(x=g("[data-cmode]")){readCamp();S.camp.send_mode=x.dataset.cmode;S.camp.dirty=true;drawCampEditor($q("#em-body"));return}
  if(g("[data-caddstep]")){readCamp();S.camp.steps.push({wait_days:3,wait_hours:0,subject:"",html:"",template_id:null,same_thread:true});S.camp.dirty=true;drawSteps();return}
  if(x=g("[data-srm]")){readCamp();S.camp.steps.splice(+x.dataset.srm,1);S.camp.dirty=true;drawSteps();return}
@@ -722,6 +763,7 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.matches("[data-tsubjmerge]")){if(!t.value)return;const s=$q("#tSubj");s.value+=`{{${t.value}}}`;S.tpl.subject=s.value;t.value="";S.tpl.dirty=true;return}
  if(t.id==="tShared"&&S.tpl){S.tpl.shared=t.checked;return}
  if(t.id==="tPvLead"){S.tpl.pvLead=t.value;drawWork();return}
+ if(t.matches("[data-fmerge]")){if(!t.value)return;const f=frameOf(t),tok=`{{${t.value}}}`;t.value="";if(f&&f.dataset.ready){f.contentWindow.focus();f.contentDocument.execCommand("insertText",false,tok);f.contentDocument.dispatchEvent(new Event("input"))}return}
  if(t.matches("[data-stpl]")){readCamp();S.camp.dirty=true;drawSteps();return}
  if(t.id==="cmGroup"){const L=t.value?groupLeads(t.value):[];$q("#cmGcount").textContent=t.value?`${L.length} lead${L.length===1?"":"s"}, ${L.filter(l=>C.contactsOf(l).some(c=>c.email)).length} with an email`:"";return}
  if(t.closest("#cmSteps,.grid2")&&S.camp)S.camp.dirty=true;
@@ -734,7 +776,7 @@ document.addEventListener("input",e=>{const t=e.target;
  if(t.matches("[data-sp]")&&S.tpl){S.tpl.design.style={...DEF_STYLE,...S.tpl.design.style,[t.dataset.sp]:t.type==="number"?+t.value:t.value};S.tpl.dirty=true;drawCanvas();return}
  if(t.id==="tCode"||t.id==="tSubj"||t.id==="tName"||t.id==="tCat"){if(S.tpl){S.tpl.dirty=true;if(t.id==="tSubj")S.tpl.subject=t.value;if(t.id==="tName")S.tpl.name=t.value;if(t.id==="tCat")S.tpl.category=t.value}return}
  if(t.matches("[data-sed]")){S.lastEd=t;if(S.camp)S.camp.dirty=true;return}
- if(t.matches("[data-ssubj]")&&S.camp){S.camp.dirty=true;const st=t.closest(".step"),i=st?+st.dataset.step:-1,n=st&&$q("[data-ssubjnote]",st);
+ if(t.matches("[data-ssubj]")&&S.camp){S.camp.dirty=true;const st=t.closest(".step"),i=st?+st.dataset.step:-1;if(st&&S.camp.steps[i].copy)S.camp.steps[i].copyDirty=true;const n=st&&$q("[data-ssubjnote]",st);
   if(n&&t.dataset.tsubj!==undefined)n.textContent=subjNote(t.value,t.dataset.tsubj);
   if(st&&$q("[data-cpv]",st)){clearTimeout(S.spvT);S.spvT=setTimeout(()=>stepPreviews(i),500)}return}
  if(t.closest&&t.closest("#cmSteps,.grid2")&&S.camp&&C.view==="email")S.camp.dirty=true;

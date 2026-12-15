@@ -419,3 +419,45 @@ class CampaignScheduleTests(TestCase):
         r = self.c.post("/api/mail/campaigns", {"name": "Drip", "kind": "drip", "send_mode": "now",
                                                 "steps": [{"subject": "a", "html": "<p>a</p>"}]}, format="json")
         self.assertEqual(r.json()["send_mode"], "schedule")
+
+
+class CampaignTemplateCopyTests(TestCase):
+    """A step can use the template as it is, or an edited copy of it that only this campaign sends."""
+    make, start = CampaignScheduleTests.make, CampaignScheduleTests.start
+
+    def setUp(self):
+        CampaignScheduleTests.setUp(self)
+        self.tpl = Template.objects.create(name="LCR", subject="Lower fees for {{lead.name}}",
+                                           html="<p>Hi {{contact.first_name}}, template body</p>", owner=self.owner)
+
+    def sent(self, step):
+        from mail import engine
+        c = self.make(send_mode="now", steps=[step])
+        self.assertEqual(self.start(c).status_code, 200)
+        self.tpl.subject, self.tpl.html = "Changed later", "<p>Template changed later</p>"
+        self.tpl.save()
+        engine.process_campaigns()
+        return Message.objects.filter(campaign=c).order_by("id").first()
+
+    def test_plain_template_step_sends_the_template_as_it_is_now(self):
+        m = self.sent({"template_id": self.tpl.pk, "subject": "", "html": ""})
+        self.assertEqual(m.subject, "Changed later")
+        self.assertIn("Template changed later", m.html)
+
+    def test_edited_copy_is_sent_instead_of_the_template(self):
+        m = self.sent({"template_id": self.tpl.pk, "copy": True, "subject": "Quick one, {{contact.first_name}}",
+                       "html": "<p>Hey {{contact.first_name}}, my own words</p>"})
+        self.assertEqual(m.subject, "Quick one, Pat")
+        self.assertIn("Hey Pat, my own words", m.html)
+        self.assertNotIn("Template changed later", m.html)
+
+    def test_copy_with_template_subject_left_empty_follows_the_template_subject(self):
+        m = self.sent({"template_id": self.tpl.pk, "copy": True, "subject": "", "html": "<p>Edited body</p>"})
+        self.assertEqual(m.subject, "Changed later")
+        self.assertIn("Edited body", m.html)
+
+    def test_copy_is_stored_with_the_campaign(self):
+        step = {"template_id": self.tpl.pk, "copy": True, "subject": "S", "html": "<p>B</p>"}
+        c = self.make(steps=[step])
+        got = self.c.get(f"/api/mail/campaigns/{c.pk}").json()["steps"][0]
+        self.assertEqual((got["copy"], got["html"], got["template_id"]), (True, "<p>B</p>", self.tpl.pk))
