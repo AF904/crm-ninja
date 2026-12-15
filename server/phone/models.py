@@ -179,6 +179,7 @@ class DialerCampaign(models.Model):
     agents = models.ManyToManyField(USER, blank=True, related_name="dialer_campaigns", help_text="Empty: anyone with dialer access.")
     lead_group = models.CharField(max_length=80, blank=True)
     lead_group_name = models.CharField(max_length=150, blank=True)
+    lead_groups = models.JSONField(default=list, blank=True, help_text="Lead Groups loaded into the queue: [{id, name, added, at}] in the order they were added.")
     # AI agent (Admin > AI calling has the keys and the voice library). Used when mode is "ai".
     AI_TRANSFER = [("agents", "The next free agent on this campaign"), ("number", "A phone number"), ("none", "Don't transfer")]
     ai_enabled = models.BooleanField(default=False, help_text="An AI agent talks to people who answer.")
@@ -224,8 +225,8 @@ class DialerCampaign(models.Model):
     ai_book_notice = models.PositiveSmallIntegerField(default=2, help_text="Hours from now before the first time the AI offers.")
     ai_book_link = models.CharField(max_length=500, blank=True, help_text="Meeting link to use when the host's calendar can't make one (e.g. a Zoom room).")
     ai_callback_calendar = models.BooleanField(default=False, help_text="Callbacks the AI agrees to also go on the calendar (they stay tasks too).")
-    ai_concurrent = models.PositiveSmallIntegerField(default=3, help_text="Most AI calls at the same time (AI mode paces by this instead of ready agents).")
     quick = models.BooleanField(default=False, help_text="A one-person calling list started from the Leads or Calls list (Start calling).")
+    ai_concurrent = models.PositiveSmallIntegerField(default=3, help_text="Most AI calls at the same time (AI mode paces by this instead of ready agents).")
     cur_ratio = models.FloatField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -261,6 +262,7 @@ class DialerLead(models.Model):
     phone_idx = models.PositiveSmallIntegerField(default=0)
     phone = models.CharField(max_length=20, blank=True, help_text="Number to dial next")
     contact_name = models.CharField(max_length=150, blank=True)
+    source_group = models.CharField(max_length=80, blank=True, help_text="The Lead Group this lead was loaded from.")
     status = models.CharField(max_length=10, choices=STATUSES, default="pending", db_index=True)
     attempts = models.PositiveSmallIntegerField(default=0)
     last_attempt = models.DateTimeField(null=True, blank=True)

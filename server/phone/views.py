@@ -663,6 +663,25 @@ def camp_json(c, full=False):
                   *AI_FIELDS):
             out[f] = getattr(c, f)
         out["dispositions"] = D.dispositions(c)
+        out["leadGroups"] = lead_groups_json(c)
+    else:
+        out["leadGroups"] = [{"id": g.get("id"), "name": g.get("name")} for g in c.lead_groups or []]
+    return out
+
+
+def lead_groups_json(c):
+    """The Lead Groups loaded into a campaign, with how many of each group's leads are in the queue and still waiting."""
+    counts = {}
+    for row in c.queue.values("source_group", "status").annotate(n=Count("id")):
+        t = counts.setdefault(row["source_group"], {"inQueue": 0, "waiting": 0})
+        t["inQueue"] += row["n"]
+        if row["status"] in ("pending", "callback", "preview"):
+            t["waiting"] += row["n"]
+    out = [{"id": g.get("id"), "name": g.get("name"), "at": g.get("at", ""), **counts.pop(g.get("id"), {"inQueue": 0, "waiting": 0})}
+           for g in c.lead_groups or []]
+    rest = counts.pop("", None)  # leads queued before groups were tracked
+    if rest and rest["inQueue"]:
+        out.append({"id": "", "name": "Added earlier", "at": "", **rest, "legacy": True})
     return out
 
 
@@ -871,37 +890,60 @@ def save_campaign(request, c, d):
 
 @api_view(["POST"])
 def campaign_leads(request, cid):
-    """Add leads to the campaign's queue. Body: {leadIds:[...], replace:false, groupId, groupName}."""
+    """Add leads to the campaign's queue.
+    Body: {groups: [{id, name, leadIds: [...]}, ...], replace: false} to load one or more Lead Groups, in order,
+    or {leadIds: [...], replace: false, groupId, groupName} for a single list (the Leads page's "Add to dialer")."""
     if (r := need(request, "dialer")):
         return r
     c = DialerCampaign.objects.filter(pk=cid).first()
     if not c:
         return err("Not found", 404)
     d = request.data
-    ids = [str(x) for x in d.get("leadIds") or []]
+    groups = d.get("groups")
+    if not isinstance(groups, list):
+        gid = d.get("groupId")
+        groups = [{"id": gid if gid is not None else "picked", "name": d.get("groupName") or ("All leads" if gid == "" else "Picked on the Leads page"),
+                   "leadIds": d.get("leadIds") or []}]
     if d.get("replace"):
         c.queue.exclude(status__in=["dialing", "connected"]).delete()
-    if d.get("groupId") is not None:
-        c.lead_group, c.lead_group_name = d.get("groupId") or "", (d.get("groupName") or "")[:150]
-        c.save(update_fields=["lead_group", "lead_group_name"])
+        c.lead_groups = []
     have = set(c.queue.values_list("lead_id", flat=True))
+    before = set(have)
+    asked = set()
     added = no_phone = 0
-    rows = []
-    order = {rid: i for i, rid in enumerate(ids)}
-    recs = sorted(Record.objects.filter(collection="leads", rid__in=ids), key=lambda r: order.get(r.rid, 0))
-    for rec in recs:  # keep the order the leads were given in
-        if rec.rid in have:
-            continue
-        phones = S.lead_phones(rec.data, c.all_numbers)
-        if not phones:
-            no_phone += 1
-            continue
-        rows.append(DialerLead(campaign=c, lead_id=rec.rid, lead_name=(rec.data or {}).get("name", "")[:200], phones=phones,
-                               phone=phones[0]["phone"], contact_name=phones[0]["name"][:150]))
-        added += 1
-    DialerLead.objects.bulk_create(rows, batch_size=500)
-    audit(request, "update", "dialer:campaign", c.pk, None, {"leadsAdded": added})
-    return Response({"added": added, "noPhone": no_phone, "already": len([i for i in ids if i in have]), "total": c.queue.count()})
+    now = timezone.now().isoformat()
+    loaded = list(c.lead_groups or [])
+    for g in groups:
+        gid = str(g.get("id") if g.get("id") not in (None, "") else "all")[:80]
+        gname = (g.get("name") or "All leads")[:150]
+        ids = [str(x) for x in g.get("leadIds") or []]
+        asked.update(ids)
+        order = {rid: i for i, rid in enumerate(ids)}
+        recs = sorted(Record.objects.filter(collection="leads", rid__in=ids), key=lambda r: order.get(r.rid, 0))
+        rows = []
+        for rec in recs:  # keep the order the leads were given in
+            if rec.rid in have:
+                continue  # already queued (also when an earlier group in this same add had it)
+            phones = S.lead_phones(rec.data, c.all_numbers)
+            if not phones:
+                no_phone += 1
+                continue
+            have.add(rec.rid)
+            rows.append(DialerLead(campaign=c, lead_id=rec.rid, lead_name=(rec.data or {}).get("name", "")[:200], phones=phones, source_group=gid,
+                                   phone=phones[0]["phone"], contact_name=phones[0]["name"][:150]))
+        DialerLead.objects.bulk_create(rows, batch_size=500)
+        added += len(rows)
+        entry = next((x for x in loaded if x.get("id") == gid), None)
+        if entry:
+            entry.update(name=gname, at=now, added=int(entry.get("added") or 0) + len(rows))
+        else:
+            loaded.append({"id": gid, "name": gname, "at": now, "added": len(rows)})
+        c.lead_group, c.lead_group_name = ("" if gid == "all" else gid), gname
+    c.lead_groups = loaded
+    c.save(update_fields=["lead_group", "lead_group_name", "lead_groups"])
+    audit(request, "update", "dialer:campaign", c.pk, None, {"leadsAdded": added, "groups": [g.get("name") for g in groups]})
+    return Response({"added": added, "noPhone": no_phone, "already": len(asked & before), "total": c.queue.count(),
+                     "leadGroups": lead_groups_json(c)})
 
 
 @api_view(["POST"])
@@ -935,7 +977,16 @@ def campaign_action(request, cid):
         return Response({"reset": n})
     elif a == "clear":
         n, _ = c.queue.exclude(status__in=["dialing", "connected"]).delete()
+        c.lead_groups = []
+        c.save(update_fields=["lead_groups"])
         return Response({"cleared": n})
+    elif a == "removegroup":  # take one Lead Group's leads out of the queue (calls in progress stay)
+        gid = str(request.data.get("group") or "")
+        n, _ = c.queue.filter(source_group=gid).exclude(status__in=["dialing", "connected"]).delete()
+        c.lead_groups = [g for g in c.lead_groups or [] if g.get("id") != gid]
+        c.save(update_fields=["lead_groups"])
+        audit(request, "update", "dialer:campaign", c.pk, None, {"groupRemoved": gid, "leadsRemoved": n})
+        return Response({"removed": n, "leadGroups": lead_groups_json(c)})
     else:
         return err("Unknown action")
     c.save(update_fields=["status"])
