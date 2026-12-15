@@ -91,6 +91,8 @@ main{max-width:none;margin:auto;padding:10px 16px 60px}
 .fbar input[type=number]{width:110px}
 .fbar .lab{font-size:13px;color:var(--mute);margin-left:4px}
 .fbar .fsp{flex:1}
+.begrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:8px 0}.begrid label{display:flex;flex-direction:column;gap:4px;font-size:14px}
+#bulkOv .chk{display:flex;align-items:center;gap:8px;font-size:14px;margin:4px 0}#bulkOv .chk input{width:auto;min-height:0}
 .frules{flex-basis:100%;display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:8px}
 .frule{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .frule select,.frule input{width:auto;min-height:38px;font-size:14px;padding:5px 9px}
@@ -341,6 +343,13 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
  </div>
 </div>
 
+<div class="ov" id="bulkOv" aria-hidden="true">
+ <div class="shade" data-close></div>
+ <div class="modal" role="dialog" aria-modal="true" aria-labelledby="beTitle" style="width:min(620px,94vw)">
+  <div class="dhead"><h2 id="beTitle">Bulk edit leads</h2><button class="ghost" data-close>Close</button></div>
+  <div id="beBody"></div>
+ </div>
+</div>
 <div class="ov" id="saveList" aria-hidden="true">
  <div class="shade" data-close></div>
  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="slTitle" style="width:min(480px,94vw)">
@@ -371,6 +380,7 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
 <div id="toast" role="status"><span id="tMsg"></span><button id="tUndo" class="sm">Undo</button></div>
 
 <div id="impPill" style="display:none;position:fixed;left:20px;bottom:20px;z-index:60;align-items:center;gap:10px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 14px;box-shadow:0 6px 24px rgba(0,0,0,.35)"><span id="impPillTxt">Importing leads…</span><button class="sm" id="impPillShow">Show</button></div>
+<div id="bulkPill" style="display:none;position:fixed;left:20px;bottom:76px;z-index:60;align-items:center;gap:10px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 14px;box-shadow:0 6px 24px rgba(0,0,0,.35)" role="status"><span id="bulkPillTxt">Saving…</span><button class="sm ghost" id="bulkPillStop">Stop</button></div>
 <script>
 {
 const DEF_STAGES=[{k:"new",n:"New",c:"#3b4fd8",t:"open"},{k:"contacted",n:"Contacted",c:"#6f86ff",t:"open"},{k:"qualified",n:"Qualified",c:"#4fc1c6",t:"open"},{k:"proposal",n:"Proposal",c:"#f7e463",t:"open"},{k:"won",n:"Won",c:"#7ee08a",t:"won"},{k:"lost",n:"Lost",c:"#e8452c",t:"lost"}];
@@ -837,7 +847,7 @@ function renderList(M){
    :`<div class="gi" draggable="true" data-gid="${esc(v.id)}"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${v.visibility==="private"?`<span title="Only you can see this">🔒 </span>`:""}${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span>${groupCount(v)}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`).join("")}
   ${list.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
  </aside><div>${filterBar()}
- <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button>${serverMode&&window.PhoneUI&&L.length?`<button class="sm pri" data-qcall title="Call these leads one after another, in this order">📞 Start calling${visSel.length?` (${visSel.length} selected)`:""}</button>`:""}<span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
+ <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button>${L.length&&canBulk()?`<button class="sm" data-bulkedit title="Change one field on ${visSel.length?"the checked leads":"every lead shown"}">✎ Bulk edit (${(visSel.length||L.length).toLocaleString()}${visSel.length?" checked":""})</button>`:""}${serverMode&&window.PhoneUI&&L.length?`<button class="sm pri" data-qcall title="Call these leads one after another, in this order">📞 Start calling${visSel.length?` (${visSel.length} selected)`:""}</button>`:""}<span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
  ${visSel.length?`<div class="bulk"><b>${visSel.length} selected</b>
   <select id="bStage" aria-label="Move to stage">${stageOpts("","Move to stage…")}</select>
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
@@ -1166,6 +1176,100 @@ async function deleteLeads(ids){
 }
 async function toggleTask(id,done){const t=tasks.find(x=>x.id===id);if(!t)return;try{await db.doc("tasks/"+id).set({...strip(t),done,doneAt:done?Date.now():0})}catch(e){toast("Couldn't update task")}}
 async function bulk(fn,label){const ids=filtered().filter(l=>sel.has(l.id)).map(l=>l.id);let n=0;for(const id of ids){try{await fn(id);n++}catch(e){}if(ids.length>20&&n%10===0)$("msg").textContent=`${label}: ${n} of ${ids.length}…`}$("msg").textContent="";toast(`${label}: ${n} lead${n===1?"":"s"}`)}
+/* Bulk edit: change one field on many leads, like Close's "Edit leads".
+   Works on the checked leads, or when none are checked on every lead the search, filters or Lead Group shows.
+   Each lead is saved through the normal lead save, so access rules and the audit log apply to every change. */
+const canBulk=()=>!serverMode||myRank()>0;
+const beBlank=(k,v)=>v===undefined||v===null||v===""||(Array.isArray(v)&&!v.length)||(k==="value"&&!+v);
+function beOwnerOpts(){/* reps may give leads only to themselves or leave them unassigned; the server checks the rest */
+ if(serverMode&&myRank()<2)return[[me,"Me – "+nm(me)],["","Unassigned"]];
+ return[["","Unassigned"],...ownerIds().map(i=>[i,(i===me&&user?"Me – ":"")+nm(i)])]}
+function beFields(){const X=extraKeys(),cft=f=>f.type==="number"?"num":f.type==="date"?"date":f.type==="select"?"choice":"text",xt=t=>t==="num"?"num":t==="date"?"date":"text";
+ const txt=(k,n,list)=>({k,n,t:"text",grp:"Lead",list});
+ return[
+  {k:"status",n:"Status",t:"choice",grp:"Lead",o:()=>statuses().map(s=>[s,s])},
+  {k:"stage",n:"Stage",t:"choice",grp:"Lead",o:()=>stages().map(s=>[s.k,s.n]),noClear:1},
+  {k:"owner",n:"Owner",t:"choice",grp:"Lead",o:beOwnerOpts},
+  {k:"tags",n:"Tags",t:"tags",grp:"Lead"},
+  txt("source","Source","srcList"),{k:"value",n:"Value",t:"num",grp:"Lead"},
+  txt("url","Website"),txt("desc","Notes (description)"),txt("address","Address"),txt("street","Street"),txt("city","City"),txt("state","State"),txt("zip","Zip"),
+  ...fields().filter(f=>seeF(f)&&canEditF(f)).map(f=>({k:"c:"+f.k,n:fLabel(f),t:cft(f),grp:"Custom fields",o:()=>(f.options||[]).map(o=>[o,o])})),
+  ...X.cust.map(x=>({k:"c:"+x.k,n:x.n,t:xt(x.t),grp:"Other fields in the data"}))]}
+const beGet=(l,k)=>k==="status"?statusOf(l):k.startsWith("c:")?(l.custom||{})[k.slice(2)]:l[k];
+/* the change for one lead, or null when it needs none */
+function bePatch(l,S){const k=S.f,cur=beGet(l,k);
+ if(S.act==="add"||S.act==="rm"){const tags=l.tags||[],has=tags.includes(S.v);if(S.act==="add"?has:!has)return null;return{tags:S.act==="add"?[...tags,S.v]:tags.filter(x=>x!==S.v)}}
+ let v;if(S.act==="clear"){if(beBlank(k,cur))return null;v=k==="value"?0:k.startsWith("c:")?undefined:""}
+ else{if(S.blank&&!beBlank(k,cur))return null;v=S.t==="num"?+S.v:S.v;if(String(cur??"")===String(v)&&!(S.t==="num"&&typeof cur!=="number"))return null}
+ return bePut(l,k,v)}
+/* a patch that sets field k to v (undefined removes a custom field) */
+function bePut(l,k,v){if(k.startsWith("c:")){const c={...(l.custom||{})};if(v===undefined)delete c[k.slice(2)];else c[k.slice(2)]=v;return{custom:c}}
+ if(k==="status"){const c={...(l.custom||{})};delete c.close_status;return{status:v??"",custom:c}}
+ return{[k]:v===undefined?(k==="value"?0:""):v}}
+let BE=null,beRun=null;
+/* lead by id, rebuilt only when the lead list changes (a scan per lead would be slow on tens of thousands) */
+let _lbK=null,_lbM=new Map();const leadById=id=>{if(_lbK!==leads){_lbK=leads;_lbM=new Map(leads.map(l=>[l.id,l]))}return _lbM.get(id)};
+/* What a bulk edit saved, until the refreshed lead list catches up: a second edit (or Undo) started right
+   after the first then builds on the saved copy instead of the older one and doesn't put old values back. */
+const beSaved=new Map();
+const leadNow=id=>{const l=leadById(id),v=beSaved.get(id);if(v&&(!l||(v.updatedAt||0)>=(l.updatedAt||0)))return v;if(v)beSaved.delete(id);return l};
+function openBulk(){const all=filtered(),s=all.filter(l=>sel.has(l.id));const g=activeGroup();
+ BE={ids:(s.length?s:all).map(l=>l.id),why:s.length?`the ${s.length.toLocaleString()} checked lead${s.length===1?"":"s"}`:filterOn()||g?`the ${all.length.toLocaleString()} lead${all.length===1?"":"s"} ${g&&!groupDirty()?`in "${g.name}"`:"that match your search and filters"}`:`all ${all.length.toLocaleString()} leads`,
+  f:"",act:"set",v:"",blank:false,ask:false};beDraw();openOv("bulkOv");setTimeout(()=>{const f=$("beF");if(f){f.focus();spOpen(f)}},30)}
+function beSpec(){const d=beFields().find(x=>x.k===BE.f);return d?{...BE,t:d.t,d}:null}
+/* how many leads the change would really touch */
+function bePlan(){const S=beSpec();if(!S)return null;if(S.act!=="clear"&&String(S.v).trim()===""&&S.t!=="choice")return null;if(S.act!=="clear"&&S.t==="choice"&&S.v===""&&S.f==="stage")return null;
+ const todo=[];for(const id of BE.ids){const l=leadNow(id);if(l&&bePatch(l,S))todo.push(id)}return{S,todo}}
+function beValText(S){if(S.act==="clear")return"";const o=S.d.o?new Map(S.d.o()):null;const v=o&&o.has(S.v)?o.get(S.v):S.v;return v===""?"(blank)":`"${v}"`}
+function beSentence(P){const S=P.S,n=P.todo.length.toLocaleString()+" lead"+(P.todo.length===1?"":"s");
+ return S.act==="add"?`Add the tag "${S.v}" to ${n}`:S.act==="rm"?`Remove the tag "${S.v}" from ${n}`:S.act==="clear"?`Clear ${S.d.n} on ${n}`:`Change ${S.d.n} on ${n} to ${beValText(S)}`}
+function beValHTML(d){if(!d||BE.act==="clear")return"";
+ if(d.t==="choice")return `<label>Value<select id="beV" data-search aria-label="Value">${d.k==="stage"||d.k==="owner"?"":`<option value="">(blank)</option>`}${d.o().map(([v,n])=>`<option value="${esc(v)}" ${v===BE.v?"selected":""}>${esc(n)}</option>`).join("")}</select></label>`;
+ const ty=d.t==="num"?"number":d.t==="date"?"date":"text";
+ return `<label>${d.t==="tags"?"Tag":"Value"}<input id="beV" type="${ty}" ${ty==="number"?'step="any"':""} value="${esc(BE.v)}" ${d.list?`list="${d.list}"`:d.t==="tags"?'list="tagList"':""} autocomplete="off"></label>`}
+function beDraw(){const B=$("beBody");if(!B||!BE)return;const L=beFields(),d=L.find(x=>x.k===BE.f);
+ if(BE.ask){const P=bePlan();B.innerHTML=`<p style="font-size:18px">${esc(beSentence(P))}?</p><p class="mute">Each lead is saved one by one in the background; you can keep working, and you can undo it when it's done.</p><div class="btns"><button class="pri" data-bego>Yes, change them</button><button class="ghost" data-beback>Back</button></div>`;return}
+ const acts=d&&d.t==="tags"?[["add","Add tag"],["rm","Remove tag"]]:[["set","Set to"],...(d&&d.noClear?[]:[["clear","Clear it"]])];
+ if(d&&!acts.some(a=>a[0]===BE.act))BE.act=acts[0][0];
+ const grps=[...new Set(L.map(x=>x.grp))];
+ B.innerHTML=`<p class="mute">Changes ${esc(BE.why)}.${sel.size?"":" Check rows first to change only some of them."}</p>
+ <div class="begrid"><label>Field<select id="beF" data-search aria-label="Field">${BE.f?"":`<option value="" selected>Choose a field…</option>`}${grps.map(g=>`<optgroup label="${esc(g)}">${L.filter(x=>x.grp===g).map(x=>`<option value="${esc(x.k)}" ${x.k===BE.f?"selected":""}>${esc(x.n)}</option>`).join("")}</optgroup>`).join("")}</select></label>
+ ${d?`<label>Action<select id="beA" aria-label="Action">${acts.map(([v,n])=>`<option value="${v}" ${v===BE.act?"selected":""}>${n}</option>`).join("")}</select></label>${beValHTML(d)}`:""}</div>
+ ${d&&BE.act==="set"?`<label class="chk"><input type="checkbox" id="beBlank" ${BE.blank?"checked":""}> Only leads where ${esc(d.n)} is blank</label>`:""}
+ <p id="bePrev" class="mute"></p><div class="btns"><button class="pri" data-beask disabled>Review change</button><button class="ghost" data-close>Cancel</button></div>`;
+ bePreview()}
+function bePreview(){const p=$("bePrev"),b=document.querySelector("[data-beask]");if(!p||!b)return;const P=bePlan();
+ if(!P){p.textContent=BE.f?(BE.act==="clear"?"":"Enter a value."):"";b.disabled=true;return}
+ const skip=BE.ids.length-P.todo.length;p.textContent=`${beSentence(P)}.${skip?` ${skip.toLocaleString()} already ${BE.blank&&BE.act==="set"?"have a value or ":""}${BE.act==="clear"?"are blank":"match"}, so they're skipped.`:""}`;b.disabled=!P.todo.length}
+$("bulkOv").addEventListener("change",e=>{const t=e.target;if(!BE)return;
+ if(t.id==="beF"){BE.f=t.value;BE.v="";BE.act="set";BE.blank=false;const d=beFields().find(x=>x.k===BE.f);if(d&&(d.k==="stage"||d.k==="owner"))BE.v=d.o()[0][0];beDraw();const v=$("beV");if(v){v.focus();if(v.tagName==="SELECT")spOpen(v)}return}
+ if(t.id==="beA"){BE.act=t.value;beDraw();return}
+ if(t.id==="beBlank"){BE.blank=t.checked;bePreview();return}
+ if(t.id==="beV"){BE.v=t.value;bePreview()}});
+$("bulkOv").addEventListener("input",e=>{if(e.target.id==="beV"&&BE){BE.v=e.target.value;bePreview()}});
+$("bulkOv").addEventListener("click",e=>{const t=e.target;if(!BE)return;
+ if(t.closest("[data-beask]")){BE.ask=true;beDraw();return}
+ if(t.closest("[data-beback]")){BE.ask=false;beDraw();return}
+ if(t.closest("[data-bego]")){const P=bePlan();if(!P||!P.todo.length)return;const S=P.S,sentence=beSentence(P);closeOv("bulkOv");BE=null;
+  const before=new Map(P.todo.map(id=>{const l=leadNow(id);return[id,S.f==="tags"?l.tags||[]:beGet(l,S.f)]}));
+  beStart(P.todo,l=>bePatch(l,S),sentence,()=>beStart([...before.keys()],l=>S.f==="tags"?{tags:before.get(l.id)}:bePut(l,S.f,before.get(l.id)),"Undo: "+sentence))}});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="beV"){e.preventDefault();const b=document.querySelector("[data-beask]");if(b&&!b.disabled)b.click()}});
+/* the background save: 4 at a time, each retried twice, with a progress pill that stays while you work */
+function bePill(){const R=beRun,el=$("bulkPill");if(!el)return;if(!R||!R.running){el.style.display="none";return}
+ el.style.display="flex";$("bulkPillTxt").textContent=`${R.short}: ${R.done.toLocaleString()} of ${R.total.toLocaleString()}…`}
+async function beStart(ids,fn,label,undo){if(beRun&&beRun.running){toast("Another bulk edit is still saving. Wait for it to finish.");return}
+ const R=beRun={running:true,total:ids.length,done:0,n:0,failed:0,stopped:false,label,why:"",short:label.startsWith("Undo")?"Undoing":label.replace(/ (on|to|from) [\d,]+ leads?.*$/,"").replace(/^Change/,"Changing").replace(/^Clear/,"Clearing").replace(/^Add/,"Adding").replace(/^Remove/,"Removing")};bePill();
+ const save=async(id,d)=>{for(let t=0;;t++){try{return await putLead(id,d)}catch(e){if(e&&e.status===403){R.why=e.message||"";throw e}if(t>=2)throw e;await new Promise(r=>setTimeout(r,1500*(t+1)))}}};
+ let next=0;const worker=async()=>{while(!R.stopped&&next<ids.length){const id=ids[next++];
+  try{const l=leadNow(id),p=l&&fn(l);if(p){const d={...strip(l),...p,updatedAt:Date.now()};if(p.stage&&p.stage!==l.stage&&stg(p.stage).t==="won")d.wonAt=Date.now();
+    await save(id,d);beSaved.set(id,{id,...d});R.n++;if(p.stage&&p.stage!==l.stage)logAct(id,"stage","",`${stg(l.stage).n} → ${stg(p.stage).n}`)}}
+  catch(e){R.failed++;if(R.failed>=10&&R.n===0)R.stopped=true}
+  R.done++;if(R.done%5===0||R.done===R.total)bePill()}};
+ await Promise.all(Array.from({length:4},worker));R.running=false;bePill();render();
+ const out=R.n===R.total?`${R.n.toLocaleString()} lead${R.n===1?"":"s"} updated`:`${R.n.toLocaleString()} of ${R.total.toLocaleString()} updated${R.failed?`; ${R.failed.toLocaleString()} couldn't be changed${R.why?` (${R.why})`:" (no access, or the connection dropped)"}`:""}`;
+ toast(`${R.stopped?"Stopped":label.startsWith("Undo")?"Undone":"Done"}: ${out}`,undo&&R.n?undo:undefined)}
+window.addEventListener("beforeunload",e=>{if(beRun&&beRun.running){e.preventDefault();e.returnValue=""}});
+$("bulkPillStop").onclick=()=>{if(beRun&&beRun.running){beRun.stopped=true;$("bulkPillTxt").textContent="Stopping…"}};
 
 /* CSV */
 function parseCSV(text){
@@ -1468,9 +1572,9 @@ $("dPrev").onclick=()=>stepLead(-1);$("dNext").onclick=()=>stepLead(1);
 $("f").addEventListener("input",()=>{formDirty=true});$("f").addEventListener("change",()=>{formDirty=true});
 document.addEventListener("keydown",e=>{if(!$("drawer").classList.contains("open")||!cur||e.ctrlKey||e.metaKey||e.altKey)return;const t=e.target;
  if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
- if(["dupOv","fdelOv","saveList","imp"].some(id=>$(id).classList.contains("open")))return;
+ if(["dupOv","fdelOv","saveList","imp","bulkOv"].some(id=>$(id).classList.contains("open")))return;
  if(e.key==="j"||e.key==="ArrowRight"&&e.shiftKey){e.preventDefault();stepLead(1)}else if(e.key==="k"||e.key==="ArrowLeft"&&e.shiftKey){e.preventDefault();stepLead(-1)}});
-document.addEventListener("keydown",e=>{if(e.key==="Escape")["dupOv","fdelOv","saveList","imp","drawer"].forEach(id=>$(id).classList.contains("open")&&closeOv(id));
+document.addEventListener("keydown",e=>{if(e.key==="Escape")["dupOv","fdelOv","saveList","imp","bulkOv","drawer"].forEach(id=>$(id).classList.contains("open")&&closeOv(id));
  if(e.key==="Enter"){const c=e.target.closest&&e.target.closest(".card,[data-open]");if(c&&!e.target.matches("input,select,textarea,a"))location.hash=leadHref(c.dataset.id||c.dataset.open)}});
 $("tf").addEventListener("submit",async e=>{e.preventDefault();const text=$("tText").value.trim();if(!text||!cur)return;
  try{await db.doc("tasks/"+uid()).set({leadId:cur.id,text,due:$("tDue").value||"",owner:me||"",done:false,doneAt:0,createdAt:Date.now()});$("tText").value="";$("tDue").value=""}catch(err){toast("Couldn't add task")}});
@@ -1548,6 +1652,7 @@ document.addEventListener("click",async e=>{
  const td=t.closest("[data-tdel]");if(td){const x=tasks.find(y=>y.id===td.dataset.tdel);if(x){db.doc("tasks/"+x.id).delete().then(()=>toast("Task deleted",()=>db.doc("tasks/"+x.id).set(strip(x)))).catch(()=>toast("Couldn't delete task"))}return}
  const ad=t.closest("[data-adel]");if(ad){const x=acts.find(y=>y.id===ad.dataset.adel);if(x){db.doc("activities/"+x.id).delete().then(()=>toast("Entry deleted",()=>db.doc("activities/"+x.id).set(strip(x)))).catch(()=>toast("Couldn't delete"))}return}
  if(t.closest("[data-bnone]")){sel.clear();render();return}
+ if(t.closest("[data-bulkedit]")){openBulk();return}
  if(t.closest("[data-bdel]")){const ids=filtered().filter(l=>sel.has(l.id)).map(l=>l.id);deleteLeads(ids);return}
  const bt=t.closest("[data-btag]");if(bt){const tag=$("bTag").value.trim();if(!tag){$("bTag").focus();return}const add=bt.dataset.btag==="add";
   bulk(id=>{const l=leads.find(x=>x.id===id);const tags=new Set(l.tags||[]);add?tags.add(tag):tags.delete(tag);return patchLead(id,{tags:[...tags]},true)},add?`Tagged "${tag}"`:`Removed "${tag}"`);return}
