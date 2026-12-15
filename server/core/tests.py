@@ -183,3 +183,37 @@ class AttachmentTests(TestCase):
         m = providers.build_mime(acct, to=["a@b.com"], cc=[], bcc=[], subject="s", html="<p>x</p>", text="x", files=t["files"])
         names = [p.get_filename() for p in m.iter_attachments()]
         self.assertEqual(names, ["rates.pdf"])
+
+
+class SyncTests(TestCase):
+    """The leads page loads everything once, then only what changed."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user("own", password="x", role=User.Role.OWNER)
+        self.c = APIClient()
+        self.c.force_authenticate(self.owner)
+        for i in range(3):
+            Record.objects.create(collection="leads", rid=f"l{i}", data={"name": f"Lead {i}"})
+
+    def test_plain_list_unchanged(self):
+        j = self.c.get("/api/leads/").json()
+        self.assertEqual(len(j), 3)
+
+    def test_full_then_changes_only(self):
+        j = self.c.get("/api/leads/?sync=1").json()
+        self.assertEqual((len(j["rows"]), j["count"], j["full"]), (3, 3, True))
+        # nothing changed since a moment from now
+        from django.utils import timezone
+        later = (timezone.now() + __import__("datetime").timedelta(seconds=1)).isoformat()
+        j2 = self.c.get("/api/leads/", {"since": later}).json()
+        self.assertEqual((j2["rows"], j2["count"], j2["full"]), ([], 3, False))
+        # a change shows up in the next look
+        Record.objects.filter(rid="l1").first().save()
+        j3 = self.c.get("/api/leads/", {"since": j["cursor"]}).json()
+        self.assertIn("l1", [r["id"] for r in j3["rows"]])
+        # a delete shows up as a lower count
+        Record.objects.filter(rid="l2").delete()
+        self.assertEqual(self.c.get("/api/leads/", {"since": later}).json()["count"], 2)
+
+    def test_bad_since(self):
+        self.assertEqual(self.c.get("/api/leads/?since=nope").status_code, 400)

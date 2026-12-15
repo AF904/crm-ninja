@@ -102,11 +102,13 @@ main{max-width:none;margin:auto;padding:10px 16px 60px}
 .meta{color:var(--mute);font-size:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .due{color:var(--yel)}
 .empty{color:var(--mute);font-size:14px;padding:8px 4px}
-.lwrap{display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px}
+.lwrap{display:grid;grid-template-columns:280px minmax(0,1fr);gap:16px}
+.pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0;font-size:14px}.pager span{color:var(--mute)}.pager label{margin-left:auto;display:flex;align-items:center;gap:6px}.pager select{width:auto;min-height:32px;font-size:13px;padding:2px 6px}
 @media(max-width:900px){.lwrap{grid-template-columns:minmax(0,1fr)}}
 .lists{background:var(--panel);border-radius:14px;padding:10px;align-self:start}
 .lists h3{font-size:16px;margin:4px 6px 8px}
-.lists button.li{display:flex;justify-content:space-between;width:100%;background:transparent;text-align:left;min-height:40px;font-weight:500;padding:0 10px}
+.lists button.li{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;background:transparent;text-align:left;min-height:34px;font-size:13.5px;line-height:1.25;font-weight:500;padding:4px 8px}
+.lists button.li span:last-child{flex:none;font-size:12.5px;opacity:.75}
 .lists button.li[aria-pressed=true]{background:var(--blue);color:#fff}
 .ghead{display:flex;align-items:center;gap:6px;margin:4px 6px 4px}.ghead h3{margin:0;flex:1}
 .ghead select{width:auto;min-height:32px;font-size:13px;padding:2px 6px}
@@ -372,12 +374,17 @@ async function resolveNames(ids){
  try{const ps=await user.profiles(ids);for(const i of ids)names[i]=(ps[i]&&ps[i].name)||"Teammate";render()}catch(e){}
 }
 async function loadPeople(){if(!user)return;try{const hits=await user.search("");people=hits||[];for(const h of people)names[h.id]=h.name||names[h.id]||"Teammate"}catch(e){}}
-function ownerOpts(selv,blank){const ids=new Set(people.map(p=>p.id));if(me)ids.add(me);leads.forEach(l=>l.owner&&ids.add(l.owner));
- return (blank?`<option value="">${blank}</option>`:"")+`<option value="">Unassigned</option>`+[...ids].map(i=>`<option value="${esc(i)}" ${i===selv?"selected":""}>${esc((i===me&&user?"Me – ":"")+nm(i))}</option>`).join("")}
+/* speed: these lists are worked out once per data change, not once per table row */
+let _ownK=null,_ownP=null,_ownS=null;
+function ownerIds(){if(_ownK!==leads||_ownP!==people){_ownK=leads;_ownP=people;const ids=new Set(people.map(p=>p.id));if(me)ids.add(me);leads.forEach(l=>l.owner&&ids.add(l.owner));_ownS=[...ids]}return _ownS}
+let _otK=null,_otM=new Map();
+function openTaskIndex(){if(_otK!==tasks){_otK=tasks;_otM=new Map();for(const t of tasks){if(t.done||!t.leadId)continue;let a=_otM.get(t.leadId);if(!a)_otM.set(t.leadId,a=[]);a.push(t)}for(const a of _otM.values())a.sort((x,y)=>(x.due||"9").localeCompare(y.due||"9"))}return _otM}
+function ownerOpts(selv,blank){const ids=ownerIds();
+ return (blank?`<option value="">${blank}</option>`:"")+`<option value="">Unassigned</option>`+ids.map(i=>`<option value="${esc(i)}" ${i===selv?"selected":""}>${esc((i===me&&user?"Me – ":"")+nm(i))}</option>`).join("")}
 const stageOpts=(selv,blank)=>(blank?`<option value="">${blank}</option>`:"")+stages().map(s=>`<option value="${esc(s.k)}" ${s.k===selv?"selected":""}>${esc(s.n)}</option>`).join("");
 const allTags=()=>[...new Set(leads.flatMap(l=>l.tags||[]))].sort((a,b)=>a.localeCompare(b));
 const allSources=()=>[...new Set(leads.map(l=>l.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
-const openTasksFor=id=>tasks.filter(t=>t.leadId===id&&!t.done).sort((a,b)=>(a.due||"9").localeCompare(b.due||"9"));
+const openTasksFor=id=>(openTaskIndex().get(id)||[]).slice();
 function lastContact(l){let m=l.lastContact||0;return m}
 
 /* filtering */
@@ -486,12 +493,15 @@ function filterBar(){
  </div>`;
 }
 
+const BOARD_MAX=150;
 function renderBoard(M){
- const L=filtered(),t=today();
- navIds=stages().flatMap(s=>L.filter(l=>(stg(l.stage).k)===s.k).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0)).map(l=>l.id));
- M.innerHTML=filterBar()+`<div class="board">${stages().map(s=>{const cs=L.filter(l=>(stg(l.stage).k)===s.k).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+ const L=filtered(),t=today(),byS=new Map();
+ for(const l of L){const k=stg(l.stage).k;let a=byS.get(k);if(!a)byS.set(k,a=[]);a.push(l)}
+ for(const a of byS.values())a.sort((a1,b1)=>(b1.updatedAt||0)-(a1.updatedAt||0));
+ navIds=stages().flatMap(s=>(byS.get(s.k)||[]).map(l=>l.id));
+ M.innerHTML=filterBar()+`<div class="board">${stages().map(s=>{const cs=byS.get(s.k)||[];
   return `<section class="col" data-stage="${esc(s.k)}" style="--c:${esc(s.c)}"><h2>${esc(s.n)}<small>${cs.length} · ${money(cs.reduce((a,l)=>a+(+l.value||0),0))}</small></h2>
-  ${cs.map(l=>{const nt=openTasksFor(l.id)[0],p=primary(l);return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a><div class="meta"><span>${esc(p.name||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span><span>${(l.tags||[]).slice(0,2).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}</section>`}).join("")}</div>`;
+  ${cs.slice(0,BOARD_MAX).map(l=>{const nt=openTasksFor(l.id)[0],p=primary(l);return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a><div class="meta"><span>${esc(p.name||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span><span>${(l.tags||[]).slice(0,2).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}${cs.length>BOARD_MAX?`<div class="empty">Showing the ${BOARD_MAX} most recently updated of ${cs.length.toLocaleString()}. Use the filters or the Leads table to find the rest.</div>`:""}</section>`}).join("")}</div>`;
 }
 
 /* per-user preferences: saved on the server in the full version, in this browser otherwise */
@@ -545,12 +555,15 @@ function renderList(M){
  const L=filtered().sort((a,b)=>{const x=sortVal(a,sortK),y=sortVal(b,sortK);if(emp(x)!==emp(y))return emp(x)?1:-1;return(x<y?-1:x>y?1:0)*sortD});
  navIds=L.map(l=>l.id);
  const visSel=L.filter(l=>sel.has(l.id));
+ const pk=JSON.stringify([activeList,F,sortK,sortD]);if(pk!==pageKey){pageKey=pk;listPage=0}
+ const pages=Math.max(1,Math.ceil(L.length/pageSize));if(listPage>=pages)listPage=pages-1;
+ const P=L.slice(listPage*pageSize,(listPage+1)*pageSize);
  const list=orderedViews();resolveNames(list.map(v=>v.createdBy));
  M.innerHTML=`<div class="lwrap"><aside class="lists"><div class="ghead"><h3>Lead Groups</h3>${list.length>1?`<select data-gsort aria-label="Sort Lead Groups"><option value="">Sort…</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="owner">Owner</option></select>`:""}</div>
   ${list.length?`<label class="gshow"><input type="checkbox" data-gshow ${gShowOwner?"checked":""}> Show owner</label>`:""}
   <button class="li" data-list="" aria-pressed="${!activeList&&!filterOn()}"><span>All leads</span><span>${leads.length}</span></button>
   ${list.map(v=>editingG===v.id?`<form class="gedrow" data-gform="${esc(v.id)}"><input id="gName" value="${esc(v.name)}" aria-label="Lead Group name" required><select id="gVis" aria-label="Who can see it" style="min-height:36px;font-size:13px;width:auto"><option value="team" ${v.visibility!=="private"?"selected":""}>Team</option><option value="private" ${v.visibility==="private"?"selected":""}>Only me</option></select><button class="pri">Save</button><button type="button" class="danger" data-gdel="${esc(v.id)}">Delete</button><button type="button" class="ghost" data-gcancel>Cancel</button></form>`
-   :`<div class="gi" draggable="true" data-gid="${esc(v.id)}"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${v.visibility==="private"?`<span title="Only you can see this">🔒 </span>`:""}${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span>${leads.filter(l=>matches(l,{...blankF(),...v.filter})).length}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`).join("")}
+   :`<div class="gi" draggable="true" data-gid="${esc(v.id)}"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${v.visibility==="private"?`<span title="Only you can see this">🔒 </span>`:""}${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span>${groupCount(v)}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`).join("")}
   ${list.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
  </aside><div>${filterBar()}
  <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button><span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
@@ -560,9 +573,21 @@ function renderList(M){
   <input id="bTag" list="tagList" placeholder="Tag" style="width:130px;min-height:36px;font-size:14px" aria-label="Tag"><button class="sm" data-btag="add">Add tag</button><button class="sm ghost" data-btag="rm">Remove tag</button>
   ${serverMode?`<button class="sm" data-bemail>✉ Email…</button><button class="sm" data-bsms>💬 Text…</button><button class="sm" data-bdial>📞 Add to dialer…</button>`:""}<button class="sm danger" data-bdel>Delete</button><button class="sm ghost" data-bnone>Clear selection</button></div>`:""}
  ${(()=>{const C=curCols(),m=colMeta(),tw=44+90+C.reduce((s2,c)=>s2+c.w,0);return `<div class="scroll"><table class="stack ltab" style="width:${tw}px;min-width:100%"><colgroup><col style="width:44px">${C.map(c=>`<col data-colw="${esc(c.k)}" style="width:${c.w}px">`).join("")}<col style="width:90px"></colgroup><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${C.map(c=>`<th draggable="true" data-col="${esc(c.k)}" title="Drag to move · drag the right edge to resize"><button data-sort="${esc(c.k)}">${esc(m[c.k].n)}${sortK===c.k?(sortD>0?" ▲":" ▼"):""}</button><span class="crz" data-crz="${esc(c.k)}" aria-hidden="true"></span></th>`).join("")}<th></th></tr></thead>`})()}
- <tbody>${(()=>{const C=curCols(),m=colMeta();return L.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")})()}</tbody></table></div>
+ <tbody>${(()=>{const C=curCols(),m=colMeta();return P.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")})()}</tbody></table></div>
+ ${pagerHTML(L.length,pages)}
  ${L.length?"":`<p class="empty">No leads match these filters.</p>`}</div></div>`;
 }
+/* paging: only one page of rows is drawn at a time */
+let listPage=0,pageKey="",pageSize=+LS.get("pageSize",500)||500;
+function pagerHTML(n,pages){if(n<=100&&pageSize>=100)return"";const a=listPage*pageSize+1,b=Math.min(n,(listPage+1)*pageSize);
+ return `<div class="pager"><button class="sm ghost" data-pg="first" ${listPage?"":"disabled"} aria-label="First page">«</button><button class="sm ghost" data-pg="prev" ${listPage?"":"disabled"}>‹ Previous</button>
+ <span>${n?`${a.toLocaleString()}–${b.toLocaleString()} of ${n.toLocaleString()}`:"0"} · page ${listPage+1} of ${pages}</span>
+ <button class="sm ghost" data-pg="next" ${listPage<pages-1?"":"disabled"}>Next ›</button><button class="sm ghost" data-pg="last" ${listPage<pages-1?"":"disabled"} aria-label="Last page">»</button>
+ <label>Rows per page <select data-pgsize aria-label="Rows per page">${[100,250,500,1000].map(x=>`<option ${x===pageSize?"selected":""}>${x}</option>`).join("")}</select></label></div>`}
+/* Lead Group counts, worked out again only when the data or the group's filter changes */
+let _gcK=[],_gcM=new Map();
+function groupCount(v){if(_gcK[0]!==leads||_gcK[1]!==tasks||_gcK[2]!==acts){_gcK=[leads,tasks,acts];_gcM=new Map()}
+ const f={...blankF(),...v.filter},k=JSON.stringify(f);if(!_gcM.has(k))_gcM.set(k,leads.filter(l=>matches(l,f)).length);return _gcM.get(k)}
 const blankF=()=>({q:"",status:"",ids:"",stage:"",owner:"",tag:"",source:"",contacted:"",task:"",vmin:"",vmax:""});
 
 function renderTasks(M){
@@ -969,6 +994,7 @@ $("slForm").addEventListener("submit",async e=>{e.preventDefault();const name=$(
 
 document.addEventListener("click",async e=>{
  const t=e.target;
+ const pg=t.closest("[data-pg]");if(pg){const d=pg.dataset.pg;listPage=d==="first"?0:d==="prev"?Math.max(0,listPage-1):d==="next"?listPage+1:1e9;render();const sc=document.querySelector(".scroll");if(sc){sc.scrollTop=0;sc.scrollIntoView({block:"start"})}return}
  if(t.closest("[data-close]")){const ov=t.closest(".ov");if(ov)closeOv(ov.id);return}
  const eo=t.closest("[data-emopen]");if(eo&&window.EmailUI){EmailUI.openEmail(+eo.dataset.emopen);return}
  if(serverMode&&window.PhoneUI){const tl=t.closest('#drawer a[href^="tel:"],#drawer a[href^="sms:"],a.tel[href^="tel:"]');if(tl&&PhoneUI.ready()){e.preventDefault();e.stopPropagation();const num=tl.getAttribute("href").slice(4);const row=tl.closest(".crow");const ci=row?+row.dataset.ci:-1;
@@ -1055,6 +1081,7 @@ document.addEventListener("input",e=>{const t=e.target;
  if(t.dataset.f==="vmin"||t.dataset.f==="vmax"){clearTimeout(qt);qt=setTimeout(()=>{const p={};p[t.dataset.f]=t.value;const pos=t.dataset.f;setF(p);const el=document.querySelector(`[data-f="${pos}"]`);if(el){el.focus();el.setSelectionRange&&0}},400)}
 });
 document.addEventListener("change",async e=>{const t=e.target;
+ if(t.dataset.pgsize!==undefined){pageSize=+t.value||500;LS.set("pageSize",pageSize);listPage=0;render();return}
  if(t.dataset.done){toggleTask(t.dataset.done,t.checked);return}
  if(t.dataset.colon){const c=curCols(),k=t.dataset.colon,m=colMeta();if(t.checked){if(!c.some(x=>x.k===k))c.push({k,w:m[k].w})}else{const i=c.findIndex(x=>x.k===k);if(i>=0&&k!=="name")c.splice(i,1)}saveCols(c);render();return}
  if(t.dataset.urole){try{await api("PATCH","/api/admin/users/"+t.dataset.urole,{role:t.value});toast("Role updated")}catch(err){toast(err.message)}loadUsersAdmin();return}
@@ -1135,14 +1162,33 @@ async function api(method,url,body){
  return j}
 function serverDb(){
  const subs={},last={},urlOf=c=>c==="config"?"/api/config/main":"/api/"+c+"/";
- const pull=async c=>{try{const j=await api("GET",urlOf(c)),str=JSON.stringify(j);if(str===last[c])return;last[c]=str;
-   const snap=c==="config"?{exists:!!(j&&j.exists),data:()=>j.data}:{docs:j.map(x=>({id:x.id,data:()=>x.data}))};(subs[c]||[]).forEach(f=>f(snap))}catch(e){if(e.status&&e.status!==403)(errs[c]||[]).forEach(f=>f(e))}};
+ /* Leads, tasks, activities and Lead Groups: the first load gets everything, then every few seconds
+    only what changed since the last look. The server also says how many records there should be;
+    if that doesn't match (something was deleted, or access changed) the whole list is loaded again.
+    A full reload also runs every 10 minutes as a safety net. */
+ const store={},FULL_EVERY=10*60e3;
+ const emit=c=>{const m=store[c].map,snap={docs:[...m].map(([id,d])=>({id,data:()=>d}))};(subs[c]||[]).forEach(f=>f(snap))};
+ const pullCol=async(c,force)=>{const st=store[c]=store[c]||{map:new Map(),cursor:"",lastFull:0,busy:false,again:false,forceNext:false};
+  if(st.busy){st.again=true;if(force)st.forceNext=true;return}st.busy=true;
+  try{const full=force||!st.cursor||Date.now()-st.lastFull>FULL_EVERY;
+   const j=await api("GET",urlOf(c)+(full?"?sync=1":"?since="+encodeURIComponent(st.cursor)));
+   let changed=false;
+   if(full){const str=JSON.stringify(j.rows);changed=str!==st.lastStr||!st.lastFull;st.lastStr=str;st.map=new Map(j.rows.map(x=>[x.id,x.data]));st.lastFull=Date.now()}
+   else{for(const x of j.rows){st.map.set(x.id,x.data)}changed=j.rows.length>0;st.lastStr=null}
+   st.cursor=j.cursor;
+   if(!full&&j.count!==st.map.size){st.again=st.forceNext=true;return}
+   if(changed)emit(c)}
+  catch(e){if(e.status&&e.status!==403)(errs[c]||[]).forEach(f=>f(e))}
+  finally{st.busy=false;if(st.again){const fn=st.forceNext;st.again=st.forceNext=false;pullCol(c,fn)}}};
+ const pull=async c=>{if(c!=="config")return pullCol(c);
+  try{const j=await api("GET",urlOf(c)),str=JSON.stringify(j);if(str===last[c])return;last[c]=str;
+   const snap={exists:!!(j&&j.exists),data:()=>j.data};(subs[c]||[]).forEach(f=>f(snap))}catch(e){if(e.status&&e.status!==403)(errs[c]||[]).forEach(f=>f(e))}};
  const errs={};let timer=0;const startPoll=()=>{if(!timer)timer=setInterval(()=>{if(!document.hidden)Object.keys(subs).forEach(pull)},5000)};
  document.addEventListener("visibilitychange",()=>{if(!document.hidden)Object.keys(subs).forEach(pull)});
- const on=(c,f,e)=>{(subs[c]=subs[c]||[]).push(f);if(e)(errs[c]=errs[c]||[]).push(e);delete last[c];pull(c);startPoll();return()=>{}};
+ const on=(c,f,e)=>{(subs[c]=subs[c]||[]).push(f);if(e)(errs[c]=errs[c]||[]).push(e);delete last[c];if(c!=="config"&&store[c]&&store[c].lastFull)emit(c);pull(c);startPoll();return()=>{}};
  return{collection:c=>({onSnapshot:(f,e)=>on(c,f,e)}),
   doc:p=>{const [c,id]=p.split("/");const url=c==="config"?"/api/config/main":"/api/"+c+"/"+encodeURIComponent(id);
-   return{set:async v=>{await api("PUT",url,{data:v});pull(c)},delete:async()=>{await api("DELETE",url);pull(c)},onSnapshot:(f,e)=>on("config",f,e)}}};
+   return{set:async v=>{await api("PUT",url,{data:v});pull(c)},delete:async()=>{await api("DELETE",url);if(store[c]&&store[c].map.delete(id))emit(c);pull(c)},onSnapshot:(f,e)=>on("config",f,e)}}};
 }
 function serverUser(m){let cache=null;const all=async()=>{if(!cache){try{cache=await api("GET","/api/users")}catch(e){cache=[]}}return cache};
  return{id:async()=>m.id,canEdit:async()=>m.isAdmin,isOwner:async()=>m.role==="owner",

@@ -1,9 +1,12 @@
 import json
+from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -107,11 +110,30 @@ def config(request):
 def collection(request, collection):
     if collection not in COLLECTIONS:
         return Response({"detail": "Not found"}, status=404)
-    rows = access.visible(request.user, collection).values("rid", "data")
+    qs = access.visible(request.user, collection)
+    sync = request.query_params.get("sync")
+    since = request.query_params.get("since")
+    cursor = None
+    if sync or since:
+        # Sync mode: the page asks only for what changed since its last look, plus how many
+        # records it should have in total (so it notices deletions and lost access).
+        # The cursor steps back a few seconds so saves that were still finishing aren't missed.
+        cursor = (timezone.now() - timedelta(seconds=5)).isoformat()
+        total = qs.count()
+        if since:
+            when = parse_datetime(since)
+            if when is None:
+                return Response({"detail": "Bad 'since' time"}, status=400)
+            qs = qs.filter(updated_at__gt=when)
+    rows = qs.values("rid", "data")
     if collection == "leads":
         rules = access.field_rules()
-        return Response([{"id": r["rid"], "data": access.strip_hidden(request.user, r["data"], rules)} for r in rows])
-    return Response([{"id": r["rid"], "data": r["data"]} for r in rows])
+        out = [{"id": r["rid"], "data": access.strip_hidden(request.user, r["data"], rules)} for r in rows]
+    else:
+        out = [{"id": r["rid"], "data": r["data"]} for r in rows]
+    if cursor is None:
+        return Response(out)
+    return Response({"rows": out, "count": total, "cursor": cursor, "full": not since})
 
 
 def owner_from(data):

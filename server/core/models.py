@@ -82,7 +82,7 @@ class Record(models.Model):
 
     class Meta:
         unique_together = [("collection", "rid")]
-        indexes = [models.Index(fields=["collection", "owner"])]
+        indexes = [models.Index(fields=["collection", "owner"]), models.Index(fields=["collection", "updated_at"])]
 
     def __str__(self):
         return f"{self.collection}/{self.rid} {self.data.get('name') or self.data.get('text') or ''}"[:120]
