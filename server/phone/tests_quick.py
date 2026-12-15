@@ -35,6 +35,17 @@ class QuickListTests(TestCase):
         due = D.due_leads(c, 10)
         self.assertEqual([x.lead_id for x in due], ["L3", "L1", "L2"])
 
+    def test_progress_and_called_leads(self):
+        self.start(leadIds=["L1", "L2", "L3"])
+        c = DialerCampaign.objects.get(quick=True)
+        c.queue.filter(lead_id="L1").update(status="done", last_disposition="Not interested")
+        c.queue.filter(lead_id="L2").update(status="failed", last_result="no-answer")
+        j = self.c.get("/api/dialer/agent").json()
+        self.assertEqual(j["progress"], {"total": 3, "finished": 2})
+        self.assertNotIn("doneLeads", j)
+        j = self.c.get("/api/dialer/agent?done=1").json()
+        self.assertEqual(j["doneLeads"], {"L1": "Not interested", "L2": "No answer"})
+
     def test_only_leads_they_can_see(self):
         other = User.objects.create_user("other", password="x", role="rep")
         Record.objects.create(collection="leads", rid="L9", owner=other, data={"name": "Theirs", "contacts": [{"phone": "+19025550199"}]})

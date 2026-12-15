@@ -26,6 +26,11 @@ body.v-phone .stats,body.v-dialer .stats{display:none}
 .ph-n{font-size:12px;background:var(--yel);color:#0b1433;border-radius:99px;padding:0 7px;font-weight:800}
 nav a .ph-n{margin-left:6px}
 #ph-dock{position:fixed;right:18px;bottom:18px;z-index:30;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+#qc-bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:60;width:min(1000px,calc(100vw - 100px));background:var(--bg);border:1px solid var(--teal);border-radius:16px;box-shadow:0 14px 44px #000c;padding:10px 12px}
+#qc-bar .qc-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#qc-bar .qc-who{flex:1;min-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#qc-bar .qc-who a{font-weight:700}
+#qc-bar .qc-disp{margin-top:8px;display:grid;gap:6px}#qc-bar .qc-btns{display:flex;flex-wrap:wrap;gap:6px}#qc-bar .qc-row{display:flex;gap:6px;align-items:center}#qc-bar .qc-row input[name=notes]{flex:1}
+#qc-bar .qc-pa{font-size:13px;margin:0}#qc-bar .sm{min-height:32px}@media(max-width:700px){#qc-bar{width:calc(100vw - 16px);bottom:84px}}
+body:has(#qc-bar) main{padding-bottom:170px}
 #ph-fab{width:58px;height:58px;border-radius:50%;background:var(--teal);color:#0b1433;font-size:26px;padding:0;box-shadow:0 8px 24px #0008;position:relative}
 #ph-fab .ph-n{position:absolute;top:-4px;right:-4px}
 #ph-fab.live{background:#7ee08a;animation:phpulse 1.6s infinite}@keyframes phpulse{50%{box-shadow:0 0 0 10px #7ee08a33}}
@@ -341,7 +346,7 @@ async function agentPoll(){try{const a=await api("GET","/api/dialer/agent");cons
  if(a.state!=="offline"&&!S.agentT)startAgentLoop();
  if(a.state!=="offline"&&a.provider==="twilio"&&!S.agentCall&&S.devState==="on"&&!S.reconnecting){S.reconnecting=1;reconnectAgent().finally(()=>S.reconnecting=0)}
  if(a.state==="offline"){stopAgentLoop();if(S.agentCall){try{S.agentCall.disconnect()}catch(e){}S.agentCall=null}}
- if(was!==a.state&&a.state==="on_call")ding();
+ if(was!==a.state&&a.state==="on_call")ding();paintBar();
  if(C.view==="dialer"&&sub()!=="campaigns"&&sub()!=="monitor"){if(was!==a.state||a.state!=="on_call"&&a.state!=="wrap")paintDial();else paintTimers()}
  }catch(e){}}
 function startAgentLoop(){if(S.agentT)return;S.agentT=setInterval(agentPoll,1500);S.agentTick=setInterval(paintTimers,1000)}
@@ -354,7 +359,7 @@ async function pDial(P){
  if(!S.agent||S.agent.state==="offline"){if(!S.camps)await loadCamps()}
  paintDial();
 }
-function paintDial(){const el=$q("#dl-dial");if(!el)return;const a=S.agent||{state:"offline"};syncLead(a);
+function paintDial(){paintBar();const el=$q("#dl-dial");if(!el)return;const a=S.agent||{state:"offline"};syncLead(a);
  if(a.state==="offline"){const run=(S.camps&&S.camps.campaigns||[]).filter(c=>c.status==="running");
   el.innerHTML=`<section class="box"><h3>Start dialing</h3><p class="mute">Pick a campaign. ${S.me.browserKind==="twilio"?"Put on your headset: your browser will ask to use the microphone.":S.me.browserKind==="practice"?"This is Practice mode: calls are pretend.":""}</p>
   ${run.length?run.map(c=>`<div class="pcard" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1"><h4 style="margin:0">${esc(c.name)}</h4><span class="mute" style="font-size:14px">${esc(c.modeLabel)} · ${c.agentsOn} agent${c.agentsOn===1?"":"s"} dialing${c.stats?` · ${c.stats.due} leads ready`:""}</span></div><button class="pri" data-join="${c.id}">Start dialing</button></div>`).join("")
@@ -404,12 +409,59 @@ async function startCalling(body,count,what){
  if(S.agentOn()&&!confirm("You're signed in to a dialer campaign. Sign out of it and start calling this list?"))return;
  const n=Math.min(count,1000);
  openModal(`Call ${n} ${what}`,`<p>The dialer calls them one at a time, in the order shown${count>1000?" (the first 1,000)":""}. When someone answers you're connected; when nobody does it moves on by itself.</p>
-  <p class="mute">After each call, click a result: it's saved and the next call starts. Use Skip to pass on one. Each lead opens beside the call so you can see and edit everything.</p>
+  <p class="mute">You stay on this page: a call bar at the bottom shows who's being called, and that lead is highlighted in the list. After each call, click a result: it's saved and the next call starts. Skip passes on one; Stop ends the list.</p>
   <form id="qs" class="ce-form" style="max-width:none"><label>Name (optional)<input name="name" placeholder="e.g. Florida tow follow-ups"></label><div class="btns"><button class="pri">📞 Start calling</button><button type="button" class="ghost" data-phclose>Cancel</button></div></form>`);
  $q("#qs").onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector("button.pri");b.disabled=true;
   try{const r=await api("POST","/api/dialer/quick",{...body,name:e.target.name.value});S.agent=r;closeModal();
    toast(`${r.queued} to call${r.skippedNoPhone?` · ${r.skippedNoPhone} had no phone number`:""}`);
-   location.hash="#dialer/dial";await connectAgent()}catch(err){b.disabled=false;toast(err.message)}}}
+   S.qcFin=-1;startAgentLoop();paintBar();await connectAgent();paintBar()}catch(err){b.disabled=false;toast(err.message)}}}
+/* ---------- call bar: Start calling runs while you stay on the Leads / Calls list ---------- */
+const qcOn=()=>S.agentOn()&&C.view!=="dialer";
+function paintBar(){let el=$q("#qc-bar");const a=S.agent||{};
+ if(!qcOn()){if(el)el.remove();markRows(null);return}
+ if(!el){document.body.insertAdjacentHTML("beforeend",`<div id="qc-bar" role="region" aria-label="Calling"></div>`);el=$q("#qc-bar");el.addEventListener("click",barClick);el.addEventListener("input",e=>{if(e.target.name==="notes")S.dnotes=e.target.value;if(e.target.name==="callbackAt")S.cbAt=e.target.value});el.addEventListener("submit",e=>{e.preventDefault();barSave()})}
+ markRows(a);
+ const L=a.lead,pr=a.progress,disp=(a.campaign&&a.campaign.dispositions)||[],pick=disp.find(d=>d.k===S.pick)||{};
+ const key=JSON.stringify([a.state,L&&L.id,L&&L.phone,S.pick,S.agentMuted,pr,a.pauseAfter]);if(el.dataset.k===key)return;el.dataset.k=key;
+ const lbl={connecting:"Connecting your headset…",ready:"Next call coming up…",reserved:"Dialing…",on_call:"On a call",wrap:"How did it go?",paused:"Paused"}[a.state]||a.stateLabel||"";
+ const dot={on_call:"on",reserved:"warn",wrap:"warn"}[a.state]||"";const fin=pr&&pr.finished>=pr.total&&a.state==="ready";
+ el.innerHTML=`<div class="qc-top"><span class="ph-dot ${dot}"></span><b class="qc-st">${fin?"All called ✓ — click Stop to finish":esc(lbl)}</b>${a.state==="on_call"||a.state==="reserved"?`<span class="mute" data-since="${esc(a.since)}">${dur(since(a.since))}</span>`:""}
+  ${L?`<span class="qc-who">${L.id?`<a href="${C.leadHref(L.id)}" title="Open the lead">${esc(L.name||L.contact||"Lead")}</a>`:esc(L.name||L.contact||"")}<span class="mute"> ${esc(L.contact&&L.name?L.contact+" · ":"")}${esc(L.pretty||L.phone||"")}</span></span>`:`<span class="qc-who"></span>`}
+  ${pr?`<span class="mute qc-n">${Math.min(pr.finished+1,pr.total)} of ${pr.total}</span>`:""}
+  ${a.state==="on_call"?`<button class="ghost sm" data-qmute aria-pressed="${!!S.agentMuted}">${S.agentMuted?"🔇 Unmute":"🎙 Mute"}</button><button class="sm ph-end" data-qhang>Hang up</button>`:""}
+  ${canSkip(a)?`<button class="ghost sm" data-qskip title="Skip to the next lead (S)">Skip ⏭</button>`:""}
+  ${a.state==="paused"?`<button class="sm pri" data-qresume>Resume</button>`:a.state==="ready"||a.state==="connecting"?`<button class="ghost sm" data-qpause>Pause</button>`:`<label class="cb qc-pa" title="Stop calling after this one"><input type="checkbox" data-qpafter ${a.pauseAfter?"checked":""}> Pause after</label>`}
+  <a class="ebtn sm" href="#dialer/dial" title="Open the full dialer screen">⤢</a><button class="ghost sm" data-qstop title="Stop calling this list">Stop</button></div>
+  ${a.state==="wrap"||a.state==="on_call"?`<form class="qc-disp"><div class="qc-btns">${disp.map((d,i)=>`<button type="button" data-qdisp="${esc(d.k)}" class="sm ${S.pick===d.k?"pri":"ghost"}" title="${i<9?"Key "+(i+1):""}">${esc(d.n)}</button>`).join("")}</div>
+  <div class="qc-row"><input name="notes" placeholder="Notes (optional)" value="${esc(S.dnotes||"")}">${pick.callback?`<input type="datetime-local" name="callbackAt" value="${esc(S.cbAt||"")}" required aria-label="Call back at">`:""}
+  ${a.state==="on_call"||pick.callback?`<button class="sm pri" ${S.pick?"":"disabled"}>Save${a.state==="on_call"?" and hang up":""}</button>`:`<span class="mute" style="font-size:13px">Click a result: it's saved and the next call starts.</span>`}</div></form>`:""}`;
+}
+/* Mark the lead being called (and the ones already called) in whatever list is on screen. */
+function markRows(a){let st=$q("#qc-style");if(!st){st=document.createElement("style");st.id="qc-style";document.head.appendChild(st)}
+ if(!a||!a.progress){st.textContent="";S.qcDone=null;return}
+ if(a.progress.finished!==S.qcFin){S.qcFin=a.progress.finished;api("GET","/api/dialer/agent?done=1").then(j=>{S.qcDone=j.doneLeads||{};S.qcKey="";markRows(S.agent)}).catch(()=>{})}
+ const L=a.lead,k=JSON.stringify([L&&L.id,L&&L.phone,S.qcFin,!!S.qcDone,a.state]);if(S.qcKey===k)return;S.qcKey=k;
+ const sel=id=>`tr.row[data-id="${CSS.escape(id)}"]`;let css="";
+ if(S.qcDone){const ids=Object.keys(S.qcDone);if(ids.length)css+=ids.map(sel).join(",")+`{opacity:.55}`;
+  css+=ids.map(id=>`${sel(id)} td:nth-child(2)::after{content:"  ✓ ${String(S.qcDone[id]).replace(/["\\\n]/g,"")}";color:var(--mute);font-size:12px;white-space:nowrap}`).join("")}
+ if(L&&L.id&&a.state!=="paused")css+=`${sel(L.id)}{opacity:1!important;outline:2px solid var(--teal);outline-offset:-2px;background:#2dd4bf1f!important}${sel(L.id)} td:nth-child(2)::after{content:"  📞 ${a.state==="on_call"?"on the call":a.state==="wrap"?"wrapping up":"calling"}";color:var(--teal);font-size:12px;font-weight:700}`;
+ if(L&&L.phone)css+=`.ph-list tr:has([data-redial="${CSS.escape(L.phone)}"]){outline:2px solid var(--teal);outline-offset:-2px;background:#2dd4bf1f}`;
+ st.textContent=css;
+ if(L&&L.id&&S.qcScrolled!==L.id){S.qcScrolled=L.id;const r=document.querySelector(sel(L.id));if(r){const b=r.getBoundingClientRect();if(b.top<80||b.bottom>innerHeight-140)r.scrollIntoView({block:"center",behavior:"smooth"})}}}
+async function barClick(e){const t=e.target;
+ const d=t.closest("[data-qdisp]");if(d){const k=d.dataset.qdisp,dd=((S.agent.campaign||{}).dispositions||[]).find(x=>x.k===k)||{};S.pick=k;
+  if(S.agent.state==="wrap"&&!dd.callback){barSave();return}paintBar();return}
+ if(t.closest("[data-qskip]")){skipLead();return}
+ if(t.closest("[data-qhang]")){try{S.agent=await api("POST","/api/dialer/agent/hangup")}catch(err){toast(err.message)}paintBar();return}
+ if(t.closest("[data-qmute]")){S.agentMuted=!S.agentMuted;if(S.agentCall)S.agentCall.mute(S.agentMuted);paintBar();return}
+ if(t.closest("[data-qpause]")){astate({action:"pause",reason:"Break"});return}
+ if(t.closest("[data-qresume]")){astate({action:"ready"});return}
+ if(t.matches("[data-qpafter]")){astate({action:"pause_after",value:t.checked});return}
+ if(t.closest("[data-qstop]")){if(S.agent.state==="on_call"&&!confirm("You're on a call. Stop calling anyway? The call will end."))return;if(S.agent.state==="on_call"){try{await api("POST","/api/dialer/agent/hangup")}catch(err){}}astate({action:"leave"});return}}
+async function barSave(){const body={disposition:S.pick,notes:S.dnotes||"",pauseAfter:!!(S.agent&&S.agent.pauseAfter)};if(S.cbAt)body.callbackAt=S.cbAt;
+ const d=((S.agent.campaign||{}).dispositions||[]).find(x=>x.k===S.pick)||{};if(d.callback&&!S.cbAt){toast("Pick when to call back");return}
+ try{S.agent=await api("POST","/api/dialer/agent/dispose",body);S.pick="";S.dnotes="";S.cbAt="";toast(`Saved: ${d.n||"done"}`)}catch(err){toast(err.message)}paintBar()}
+window.addEventListener("hashchange",()=>setTimeout(paintBar,0));
 async function connectAgent(){
  if(S.agent.provider==="twilio"){
   if(!S.dev||S.devState!=="on")await startDevice();
@@ -419,11 +471,12 @@ async function connectAgent(){
  startAgentLoop();paintDial();
 }
 async function reconnectAgent(){if(!S.agentOn()||S.agentCall||!S.dev)return;try{const c=await S.dev.connect({params:{mode:"agent",session:String(S.agent.session)}});S.agentCall=c;c.on("disconnect",()=>{if(S.agentCall===c)S.agentCall=null})}catch(e){}}
-async function astate(body){try{S.agent=await api("POST","/api/dialer/agent/state",body)}catch(e){toast(e.message)}if(S.agent.state==="offline"){stopAgentLoop();if(S.agentCall){try{S.agentCall.disconnect()}catch(e){}S.agentCall=null};S.camps=null;if(C.view==="dialer")C.render();return}paintDial()}
+async function astate(body){try{S.agent=await api("POST","/api/dialer/agent/state",body)}catch(e){toast(e.message)}if(S.agent.state==="offline"){stopAgentLoop();paintBar();if(S.agentCall){try{S.agentCall.disconnect()}catch(e){}S.agentCall=null};S.camps=null;if(C.view==="dialer")C.render();return}paintDial()}
 async function dispose(){const f=$q("#dl-dispf");const fd=f?Object.fromEntries(new FormData(f)):{};
  const body={disposition:S.pick,notes:fd.notes||"",pauseAfter:!!fd.pauseAfter};if(fd.callbackAt)body.callbackAt=fd.callbackAt;
  try{S.agent=await api("POST","/api/dialer/agent/dispose",body);S.pick="";S.dnotes="";S.cbAt="";toast("Saved")}catch(e){toast(e.message)}paintDial()}
-document.addEventListener("keydown",e=>{if(C.view!=="dialer"||!S.agent)return;if(e.target.matches("input,textarea,select,[contenteditable]")||e.target.closest("#drawer"))return;
+document.addEventListener("keydown",e=>{if(!S.agent||!S.agentOn())return;if(e.target.matches("input,textarea,select,[contenteditable]")||e.target.closest("#drawer")||document.querySelector(".ov.open"))return;
+ if(C.view!=="dialer"){if((e.key==="s"||e.key==="S")&&canSkip(S.agent)){e.preventDefault();skipLead();return}const n=+e.key;if(n>=1&&n<=9&&["wrap","on_call"].includes(S.agent.state)){const d=(S.agent.campaign.dispositions||[])[n-1];if(d){S.pick=d.k;if(S.agent.state==="wrap"&&!d.callback)barSave();else paintBar()}}return}
  if((e.key==="s"||e.key==="S")&&canSkip(S.agent)){e.preventDefault();skipLead();return}
  if(!["wrap","on_call"].includes(S.agent.state))return;
  const n=+e.key;if(n>=1&&n<=9){const d=(S.agent.campaign.dispositions||[])[n-1];if(d)pickDisp(d.k)}if(e.key==="Enter"&&S.pick){e.preventDefault();dispose()}});

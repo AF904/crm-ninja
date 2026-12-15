@@ -1062,7 +1062,27 @@ def agent_json(s):
             "call": call_json(call) if call else None, "provider": c.provider.kind if c.provider else "",
             "me": {"calls": s.calls, "talk": s.talk_secs, "started": iso(s.started_at),
                    "dispositions": list(mine.exclude(disposition="").values("disposition").annotate(n=Count("id")).order_by("-n"))},
-            "stats": {k: st[k] for k in ("dialed", "connected", "abandonRate", "due", "agents", "answerRate", "ratio")}}
+            "stats": {k: st[k] for k in ("dialed", "connected", "abandonRate", "due", "agents", "answerRate", "ratio")},
+            "progress": quick_progress(c) if c.quick else None}
+
+
+FINISHED = ["done", "skipped", "failed", "dnc"]
+
+
+def quick_progress(c):
+    """A Start-calling list: how far along it is, for the call bar's "12 of 250"."""
+    q = c.queue
+    return {"total": q.count(), "finished": q.filter(status__in=FINISHED).count()}
+
+
+def quick_done(c):
+    """The leads already called on a Start-calling list and how each went, so the list can mark them."""
+    out = {}
+    for lead_id, disp, result, status in c.queue.filter(status__in=FINISHED).exclude(lead_id="").values_list(
+            "lead_id", "last_disposition", "last_result", "status"):
+        r = disp or result or status
+        out[lead_id] = (r.replace("-", " ").capitalize() if r == r.lower() else r)[:40]  # "no-answer" -> "No answer"
+    return out
 
 
 @api_view(["GET"])
@@ -1073,7 +1093,10 @@ def agent(request):
         if s.campaign.mode == "preview" and s.state == "ready" and not s.current_lead_id and s.campaign.status == "running":
             D.preview_next(s)
             s.refresh_from_db()
-    return Response(agent_json(s))
+    j = agent_json(s)
+    if s and s.campaign.quick and request.GET.get("done"):
+        j["doneLeads"] = quick_done(s.campaign)
+    return Response(j)
 
 
 @api_view(["POST"])
