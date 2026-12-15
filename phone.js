@@ -347,7 +347,7 @@ async function agentPoll(){try{const a=await api("GET","/api/dialer/agent");cons
  if(a.state!=="offline"&&a.provider==="twilio"&&!S.agentCall&&S.devState==="on"&&!S.reconnecting){S.reconnecting=1;reconnectAgent().finally(()=>S.reconnecting=0)}
  if(a.state==="offline"){stopAgentLoop();if(S.agentCall){try{S.agentCall.disconnect()}catch(e){}S.agentCall=null}}
  if(was!==a.state&&a.state==="on_call")ding();
- if(C.view==="dialer"&&sub()!=="campaigns"&&sub()!=="monitor"){if(was!==a.state||a.state!=="on_call"&&a.state!=="wrap")paintDial();else paintTimers()}
+ if(C.view==="dialer"&&sub()!=="campaigns"&&sub()!=="monitor"){if(was!==a.state||a.state!=="on_call"&&a.state!=="wrap")paintDial(true);else paintTimers()}
  }catch(e){}}
 function startAgentLoop(){if(S.agentT)return;S.agentT=setInterval(agentPoll,1500);S.agentTick=setInterval(paintTimers,1000)}
 function stopAgentLoop(){clearInterval(S.agentT);clearInterval(S.agentTick);S.agentT=0}
@@ -359,7 +359,12 @@ async function pDial(P){
  if(!S.agent||S.agent.state==="offline"){if(!S.camps)await loadCamps()}
  paintDial();
 }
-function paintDial(){const el=$q("#dl-dial");if(!el)return;const a=S.agent||{state:"offline"};syncLead(a);
+/* auto: the 1.5 s refresh. It skips redrawing when nothing changed, and while you're using a dropdown or box on this
+   screen (redrawing would close the Pause menu and lose your pick), unless your state changed (a call came in). */
+function paintDial(auto){const el=$q("#dl-dial");if(!el)return;const a=S.agent||{state:"offline"};syncLead(a);
+ const k=JSON.stringify(a);
+ if(auto){if(el.dataset.k===k)return;const f=document.activeElement;if(f&&el.contains(f)&&f.matches("select,input,textarea")&&el.dataset.st===a.state)return}
+ el.dataset.k=k;el.dataset.st=a.state;
  if(a.state==="offline"){const run=(S.camps&&S.camps.campaigns||[]).filter(c=>c.status==="running");
   el.innerHTML=`<section class="box"><h3>Start dialing</h3><p class="mute">Pick a campaign. ${S.me.browserKind==="twilio"?"Put on your headset: your browser will ask to use the microphone.":S.me.browserKind==="practice"?"This is Practice mode: calls are pretend.":""}</p>
   ${run.length?run.map(c=>`<div class="pcard" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1"><h4 style="margin:0">${esc(c.name)}</h4><span class="mute" style="font-size:14px">${esc(c.modeLabel)} · ${c.agentsOn} agent${c.agentsOn===1?"":"s"} dialing${c.stats?` · ${c.stats.due} leads ready`:""}</span></div><button class="pri" data-join="${c.id}">Start dialing</button></div>`).join("")
