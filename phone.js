@@ -872,7 +872,7 @@ function bindPage(r){if(r._b)return;r._b=1;
   if(t.closest("[data-dlcadd]")){const picked=$$("[data-cg]").filter(x=>S.cgSel&&S.cgSel.has(x.dataset.cg)).map(x=>x.dataset.cg);
    if(!picked.length){toast("Tick at least one Lead Group");return}
    const seen=new Set();let total=0;
-   const groups=picked.map(g=>{const v=C.views.find(x=>x.id===g);const ids=C.leads.filter(l=>g==="all"||(v&&C.matches(l,{...C.blankF(),...v.filter}))).map(l=>l.id);ids.forEach(i=>{if(!seen.has(i)){seen.add(i);total++}});return {id:g,name:v?v.name:"All leads",leadIds:ids}});
+   const groups=picked.map(g=>{const v=C.views.find(x=>x.id===g),vf=v&&v.filter||{};const ids=C.leads.filter(l=>g==="all"||(v&&C.matches(l,vf))).map(l=>l.id);ids.forEach(i=>{if(!seen.has(i)){seen.add(i);total++}});return {id:g,name:v?v.name:"All leads",leadIds:ids}});
    if(!total){toast(picked.length>1?"Those Lead Groups have no leads":"That Lead Group has no leads");return}
    const rep=$q("#crep").checked;
    if(!confirm(`Add ${total} lead${total===1?"":"s"} from ${groups.length} Lead Group${groups.length===1?"":"s"}${rep?" and replace the queue":""}?\n\n${groups.map(g=>"• "+g.name).join("\n")}`))return;
