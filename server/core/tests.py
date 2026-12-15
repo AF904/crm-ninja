@@ -45,6 +45,7 @@ class CloseHelpersTests(TestCase):
         self.assertEqual(d["contacts"][0]["phone"], "+18135550100")
         self.assertEqual(d["contacts"][0]["otherPhones"], ["+18135550101"])
         self.assertEqual(d["address"], "1 Main, Tampa, FL 33601")
+        self.assertEqual((d["street"], d["city"], d["state"], d["zip"]), ("1 Main", "Tampa", "FL", "33601"))
         self.assertEqual(d["custom"], {"close_num_trucks_in_fleet": 12, "close_industry": "Towing"})
 
 

@@ -299,8 +299,8 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="iTitle">
   <div class="dhead"><h2 id="iTitle">Import leads</h2><button class="ghost" data-close>Close</button></div>
   <div id="iStep1">
-   <p class="mute">Upload a CSV (from Close, a spreadsheet or a lead list), or paste rows with a header line. Rows with the same company name become one lead with several contacts.</p>
-   <div class="btns" style="margin-bottom:10px"><label style="display:inline-flex"><input type="file" id="iFile" accept=".csv,text/csv,.txt" style="min-height:44px"></label></div>
+   <p class="mute">Upload an Excel file or CSV (from Close, a spreadsheet or a lead list), or paste rows with a header line. Full addresses are split into street, city, state and zip, every email in a cell is kept, and rows for the same place become one lead.</p>
+   <div class="btns" style="margin-bottom:10px"><label style="display:inline-flex"><input type="file" id="iFile" accept=".xlsx,.csv,text/csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="min-height:44px"></label></div>
    <textarea id="iPaste" rows="7" placeholder="Company,Contact,Email,Phone,Stage,Value&#10;Acme Bakery,Jo Smith,jo@acme.com,902-555-0100,New,2500"></textarea>
    <div class="btns" style="margin-top:10px"><button class="pri" id="iNext">Next: match columns</button></div>
   </div>
@@ -311,9 +311,15 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
     <label>Stage if not in file<select id="iStage"></select></label>
     <label>Owner<select id="iOwner"></select></label>
     <label>Add tag to all imported<input id="iTag" placeholder="e.g. Dec list"></label>
-    <label>Duplicates (same name or email)<select id="iDup"><option value="skip">Skip them</option><option value="merge">Add new contacts to the existing lead</option><option value="add">Import anyway</option></select></label>
+    <label>Leads already in the CRM (same place, or same name with no address)<select id="iDup"><option value="skip">Skip them</option><option value="merge">Add new contacts and fill empty fields</option><option value="add">Import anyway</option></select></label>
+    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="iSuffix" checked style="width:auto;min-height:0">Add the city to repeated names (Circle K - Miami)</label>
    </div>
-   <div class="btns" style="margin-top:14px"><button class="ghost" id="iBack">Back</button><button class="pri" id="iGo">Import</button><span class="mute" id="iProg" style="align-self:center"></span></div>
+   <div class="btns" style="margin-top:14px"><button class="ghost" id="iBack">Back</button><button class="pri" id="iReview">Next: review</button></div>
+  </div>
+  <div id="iStep3" style="display:none">
+   <div id="iSum"></div>
+   <div class="scroll" style="max-height:340px;margin-top:10px"><table class="map"><thead><tr><th>Lead</th><th>Street</th><th>City</th><th>State</th><th>Zip</th><th>Emails</th><th>Action</th></tr></thead><tbody id="iPrev"></tbody></table></div>
+   <div class="btns" style="margin-top:14px"><button class="ghost" id="iBack2">Back</button><button class="pri" id="iGo">Import</button><span class="mute" id="iProg" style="align-self:center"></span></div>
   </div>
  </div>
 </div>
@@ -566,7 +572,7 @@ function setPref(k,v){prefs();if(v===undefined||v===null)delete PREFS[k];else PR
  if(serverMode){prefPending[k]=v??null;clearTimeout(prefT);prefT=setTimeout(()=>{const body=prefPending;prefPending={};api("PUT","/api/prefs",body).catch(()=>{})},600)}else LS.set("prefs",PREFS)}
 
 /* Leads table columns */
-const BASE_COLS=[["name","Lead",230],["contact","Contact",170],["title","Contact title",150],["phone","Phone",160],["email","Email",220],["status","Status",180],["stage","Stage",160],["value","Value",110],["owner","Owner",160],["source","Source",160],["tags","Tags",170],["lastContact","Last contact",130],["lastCall","Last Call Date",120],["lastEmail","Last Email Date",120],["emailOpened","Email Opened",120],["next","Next task",220],["created","Create Date",110],["updated","Edit Date",110],["url","Website",200],["address","Address",240],["desc","Notes",240],["ncontacts","Contacts",100]];
+const BASE_COLS=[["name","Lead",230],["contact","Contact",170],["title","Contact title",150],["phone","Phone",160],["email","Email",220],["status","Status",180],["stage","Stage",160],["value","Value",110],["owner","Owner",160],["source","Source",160],["tags","Tags",170],["lastContact","Last contact",130],["lastCall","Last Call Date",120],["lastEmail","Last Email Date",120],["emailOpened","Email Opened",120],["next","Next task",220],["created","Create Date",110],["updated","Edit Date",110],["url","Website",200],["address","Address",240],["street","Street",200],["city","City",140],["state","State",80],["zip","Zip",90],["desc","Notes",240],["ncontacts","Contacts",100]];
 const STD_COLS=["name","status","contact","phone","email","stage","value","owner","tags","lastContact","next","lastCall","lastEmail","emailOpened","created","updated"];
 const DATE_COLS=new Set(["lastCall","lastEmail","emailOpened","created","updated"]);
 function allCols(){return[...BASE_COLS,...fields().filter(f=>canSeeF(f)&&!f.hidden).map(f=>["c:"+f.k,f.n,160]),...cfields().filter(f=>canSeeF(f)&&!f.hidden).map(f=>["cc:"+f.k,f.n+" (contact)",160])]}
@@ -598,12 +604,12 @@ function cellHTML(l,k){const p=primary(l);
   case"lastCall":return dCell(touches(l.id).call);case"lastEmail":return dCell(touches(l.id).email);
   case"emailOpened":{const t=touches(l.id);return t.open?dCell(t.open,"Opened "+when(t.open)):t.email?`<span class="dt mute">Not opened</span>`:""}
   case"url":return l.url&&/^https?:\/\//i.test(l.url)?`<a href="${esc(l.url)}" target="_blank" rel="noopener" style="color:var(--teal)">${esc(l.url.replace(/^https?:\/\/(www\.)?/i,""))}</a>`:esc(l.url||"");
-  case"address":return esc(l.address||"");case"desc":return esc(l.desc||"");case"ncontacts":return String(contactsOf(l).length);
+  case"address":return esc(l.address||"");case"street":case"city":case"state":case"zip":return esc(l[k]||"");case"desc":return esc(l.desc||"");case"ncontacts":return String(contactsOf(l).length);
  }
  if(k.startsWith("c:"))return esc((l.custom||{})[k.slice(2)]??"");
  if(k.startsWith("cc:"))return esc((p.custom||{})[k.slice(3)]??"");
  return ""}
-function sortVal(l,k){const p=primary(l);if(k.startsWith("c:")){const v=(l.custom||{})[k.slice(2)];return typeof v==="number"?v:String(v??"").toLowerCase()}if(k.startsWith("cc:"))return String((p.custom||{})[k.slice(3)]??"").toLowerCase();switch(k){case"status":return statusOf(l).toLowerCase();case"title":return(p.title||"").toLowerCase();case"source":return(l.source||"").toLowerCase();case"created":return l.createdAt||0;case"updated":return l.updatedAt||0;case"url":return(l.url||"").toLowerCase();case"address":return(l.address||"").toLowerCase();case"desc":return(l.desc||"").toLowerCase();case"ncontacts":return contactsOf(l).length;case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"lastCall":return touches(l.id).call;case"lastEmail":return touches(l.id).email;case"emailOpened":return touches(l.id).open;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
+function sortVal(l,k){const p=primary(l);if(k.startsWith("c:")){const v=(l.custom||{})[k.slice(2)];return typeof v==="number"?v:String(v??"").toLowerCase()}if(k.startsWith("cc:"))return String((p.custom||{})[k.slice(3)]??"").toLowerCase();switch(k){case"status":return statusOf(l).toLowerCase();case"title":return(p.title||"").toLowerCase();case"source":return(l.source||"").toLowerCase();case"created":return l.createdAt||0;case"updated":return l.updatedAt||0;case"url":return(l.url||"").toLowerCase();case"address":return(l.address||"").toLowerCase();case"street":case"city":case"state":case"zip":return String(l[k]||"").toLowerCase();case"desc":return(l.desc||"").toLowerCase();case"ncontacts":return contactsOf(l).length;case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"lastCall":return touches(l.id).call;case"lastEmail":return touches(l.id).email;case"emailOpened":return touches(l.id).open;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
 function colPopHTML(){const cur=curCols(),on=new Set(cur.map(c=>c.k)),all=allCols();
  return `<div class="colpop" role="dialog" aria-label="Choose columns"><div class="colhead"><b>Columns</b><span class="mute" style="font-size:13px">${on.size} shown · drag headers to reorder · drag edges to resize</span></div>
  <input type="search" placeholder="Find a field…" data-colq aria-label="Find a field" value="${esc(colQ)}">
@@ -915,7 +921,7 @@ function drawDetail(){
 async function putLead(id,d){await db.doc("leads/"+id).set(d)}
 function readForm(old){
  const now=Date.now(),custom={...(old.custom||{})};document.querySelectorAll("[data-cust]").forEach(i=>{if(i.value!=="")custom[i.dataset.cust]=i.type==="number"?+i.value:i.value;else delete custom[i.dataset.cust]});
- const d={...strip(old),name:$("fName").value.trim(),contacts:readContacts(),stage:$("fStage").value,value:+$("fValue").value||0,owner:$("fOwner").value,source:$("fSource").value.trim(),desc:$("fDesc").value.trim(),url:$("fUrl").value.trim(),address:$("fAddr").value.trim(),
+ const d={...strip(old),name:$("fName").value.trim(),contacts:readContacts(),stage:$("fStage").value,value:+$("fValue").value||0,owner:$("fOwner").value,source:$("fSource").value.trim(),desc:$("fDesc").value.trim(),url:$("fUrl").value.trim(),address:$("fAddr").value.trim(),...addrParts($("fAddr").value.trim()),
   tags:[...new Set($("fTags").value.split(",").map(s=>s.trim()).filter(Boolean))],custom,showAllFields:showAllNow,createdAt:old.createdAt||now,createdBy:old.createdBy||me||"",updatedAt:now,wonAt:old.wonAt||0,lastContact:old.lastContact||0};
  d.status=$("fStatus").value;delete d.custom.close_status;
  delete d.contact;delete d.phone;delete d.email;
@@ -965,65 +971,228 @@ function parseCSV(text){
  row.push(f);if(row.some(x=>x.trim()!==""))rows.push(row);return rows;
 }
 const csvCell=v=>{v=String(v??"");return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-const IMPORT_FIELDS=()=>[["","Don't import"],["name","Company / lead name"],["c.name","Contact name"],["c.first","Contact first name"],["c.last","Contact last name"],["c.title","Contact title"],["c.phone","Contact phone"],["c.email","Contact email"],["stage","Stage"],["value","Deal value"],["owner","Owner (name)"],["source","Source"],["tags","Tags"],["desc","About / description"],["url","Website"],["address","Address"],["note","Note (logged as activity)"],...fields().map(f=>["x."+f.k,f.n+" (custom)"])];
+const IMPORT_FIELDS=()=>[["","Don't import"],["name","Company / lead name"],["c.name","Contact name"],["c.first","Contact first name"],["c.last","Contact last name"],["c.title","Contact title"],["c.phone","Contact phone(s)"],["c.email","Contact email(s)"],["stage","Stage"],["value","Deal value"],["owner","Owner (name)"],["source","Source"],["tags","Tags"],["desc","About / description"],["url","Website"],["address","Full address (split automatically)"],["street","Address: street"],["city","Address: city"],["state","Address: state"],["zip","Address: zip"],["note","Note (logged as activity)"],...fields().map(f=>["x."+f.k,f.n+" (custom)"])];
 function guess(h){h=h.toLowerCase().trim();
  const fl=fields().find(f=>f.n.toLowerCase()===h);if(fl)return"x."+fl.k;
+ if(/^(website_type|businesses_sharing_site|email_source_page|search_term)$/.test(h))return"";
  if(/^(company|lead|lead name|business|business name|organization|organisation|account|display_name|name)$/.test(h))return"name";
  if(/(first)/.test(h))return"c.first";if(/(last|surname)/.test(h))return"c.last";
  if(/contact.*name|^contact$|full name|person/.test(h))return"c.name";
  if(/title|position|role/.test(h))return"c.title";if(/phone|mobile|cell|tel/.test(h))return"c.phone";if(/e-?mail/.test(h))return"c.email";
+ if(/^(city|town)$/.test(h))return"city";if(/^(state|province|st)$/.test(h))return"state";if(/^(zip|zip ?code|zipcode|postal ?code|postcode)$/.test(h))return"zip";if(/^(street|street address|address ?1|address_1)$/.test(h))return"street";
  if(/stage|status/.test(h))return"stage";if(/value|amount|deal|revenue/.test(h))return"value";if(/owner|rep|assigned/.test(h))return"owner";
- if(/source|origin|channel/.test(h))return"source";if(/tag|label|list/.test(h))return"tags";if(/desc|about|summary/.test(h))return"desc";if(/web|url|site/.test(h))return"url";if(/address|street|city/.test(h))return"address";if(/note|comment/.test(h))return"note";return""}
-let iRows=[];
-function impStep(n){$("iStep1").style.display=n===1?"":"none";$("iStep2").style.display=n===2?"":"none"}
-function openImport(){impStep(1);$("iPaste").value="";$("iFile").value="";$("iProg").textContent="";$("iGo").disabled=false;openOv("imp");loadPeople()}
-$("iFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;$("iPaste").value=await f.text()});
+ if(/source|origin|channel/.test(h))return"source";if(/tag|label|list/.test(h))return"tags";if(/desc|about|summary/.test(h))return"desc";if(/web|url|site/.test(h))return"url";if(/address/.test(h))return"address";if(/note|comment/.test(h))return"note";return""}
+
+/* ---- import helpers: addresses, emails, phones ---- */
+const US_STATES={alabama:"AL",alaska:"AK",arizona:"AZ",arkansas:"AR",california:"CA",colorado:"CO",connecticut:"CT",delaware:"DE",florida:"FL",georgia:"GA",hawaii:"HI",idaho:"ID",illinois:"IL",indiana:"IN",iowa:"IA",kansas:"KS",kentucky:"KY",louisiana:"LA",maine:"ME",maryland:"MD",massachusetts:"MA",michigan:"MI",minnesota:"MN",mississippi:"MS",missouri:"MO",montana:"MT",nebraska:"NE",nevada:"NV","new hampshire":"NH","new jersey":"NJ","new mexico":"NM","new york":"NY","north carolina":"NC","north dakota":"ND",ohio:"OH",oklahoma:"OK",oregon:"OR",pennsylvania:"PA","rhode island":"RI","south carolina":"SC","south dakota":"SD",tennessee:"TN",texas:"TX",utah:"UT",vermont:"VT",virginia:"VA",washington:"WA","west virginia":"WV",wisconsin:"WI",wyoming:"WY","district of columbia":"DC","puerto rico":"PR"};
+const fixZip=z=>{z=String(z||"").trim();if(/^\d{4}$/.test(z))z="0"+z;if(/^\d{9}$/.test(z))z=z.slice(0,5)+"-"+z.slice(5);return z};
+const stateCode=s=>{s=String(s||"").trim().replace(/\.$/,"");if(/^[A-Za-z]{2}$/.test(s))return s.toUpperCase();return US_STATES[s.toLowerCase()]||""};
+/* "13405 SW 128th St Ste 201B, Miami, FL 33186, USA" -> {street, city, state, zip} */
+function parseAddress(s){
+ let a=String(s||"").trim().replace(/\s+/g," ");const out={street:"",city:"",state:"",zip:""};if(!a)return out;
+ a=a.replace(/,?\s*(USA|U\.S\.A\.?|United States( of America)?)$/i,"");
+ const parts=a.split(",").map(x=>x.trim()).filter(Boolean);
+ if(parts.length){const lastP=parts[parts.length-1];
+  const m2=lastP.match(/^(.+?)\s+([A-Za-z]{2})\s+(\d{5}(?:-?\d{4})?|\d{9})$/);        // "Miami FL 33186" without a comma
+  const m=lastP.match(/^([A-Za-z .]+?)\s*(\d{5}(?:-?\d{4})?|\d{9})?$/);              // "FL 33186", "Florida 33437", "FL"
+  if(m&&stateCode(m[1])){out.state=stateCode(m[1]);out.zip=fixZip(m[2]);parts.pop()}
+  else if(m2&&stateCode(m2[2])){out.state=stateCode(m2[2]);out.zip=fixZip(m2[3]);parts[parts.length-1]=m2[1]}}
+ out.city=out.state?parts.pop()||"":"";out.street=parts.join(", ");
+ if(!out.street&&/^\d/.test(out.city)){out.street=out.city;out.city=""}
+ if(!out.state&&!out.city){out.street=a}
+ return out}
+const addrParts=s=>{const p=parseAddress(s);return{street:p.street,city:p.city,state:p.state,zip:p.zip}};
+const STREET_WORDS={street:"st",avenue:"ave",road:"rd",boulevard:"blvd",drive:"dr",highway:"hwy",lane:"ln",court:"ct",parkway:"pkwy",place:"pl",north:"n",south:"s",east:"e",west:"w",suite:"ste"};
+const normStreet=s=>(String(s||"").toLowerCase().match(/[a-z0-9]+/g)||[]).map(w=>STREET_WORDS[w]||w).join(" ");
+const nnImp=s=>normName(String(s||"").replace(/\s*\|.*$/,""))||String(s||"").toLowerCase().trim();   // "Circle K | Gas Station" = "Circle K"
+const EMAIL_RE=/^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const JUNK_EMAIL=/(example\.|@(website|domain|mysite|email|yourdomain)\.com$|yourname|youremail|sentry|wixpress|\.(png|jpe?g|gif|webp|svg)$|^(email|user|name|test)@)/i;
+function splitEmails(v){let s=String(v||"");try{s=decodeURIComponent(s)}catch(e){s=s.replace(/%40/gi,"@").replace(/%2e/gi,".")}
+ const ok=[],bad=[];for(let e of s.split(/[;,\s|]+/)){e=e.trim().replace(/^mailto:/i,"").replace(/\.$/,"").toLowerCase();if(!e)continue;
+  if(!EMAIL_RE.test(e)||JUNK_EMAIL.test(e)){bad.push(e);continue}if(!ok.includes(e))ok.push(e)}return{ok,bad}}
+const splitPhones=v=>String(v||"").split(/\s*[;|\/\n]\s*|,\s*(?=[\d(+])/).map(x=>x.trim()).filter(x=>x.replace(/\D/g,"").length>=7);
+const TOLL_FREE=/^(800|833|844|855|866|877|888)/;
+const hostOf=u=>{try{return new URL(/^https?:/i.test(u)?u:"http://"+u).hostname.replace(/^www\./,"").toLowerCase()}catch(e){return""}};
+const rootDom=h=>String(h||"").split(".").slice(-2).join(".");
+function nameInDomain(name,host){const d=(rootDom(host).split(".")[0]||"").replace(/[^a-z0-9]/g,"");
+ return (String(name||"").toLowerCase().match(/[a-z0-9]+/g)||[]).some(w=>w.length>=3&&!/^(the|inc|llc|gas|station|store|food|mart|oil|usa|and|corp)$/.test(w)&&d.includes(w))}
+function addToContact(t,c){const em=[t.email,...(t.otherEmails||[])].filter(Boolean),ph=[t.phone,...(t.otherPhones||[])].filter(Boolean);
+ for(const e of [c.email,...(c.otherEmails||[])].filter(Boolean))if(!em.includes(e))em.push(e);
+ for(const p of [c.phone,...(c.otherPhones||[])].filter(Boolean))if(!ph.some(q=>q===p||(normPhone(q)&&normPhone(q)===normPhone(p))))ph.push(p);
+ t.email=em[0]||"";t.phone=ph[0]||"";if(em.length>1)t.otherEmails=em.slice(1);else delete t.otherEmails;if(ph.length>1)t.otherPhones=ph.slice(1);else delete t.otherPhones;if(!t.title&&c.title)t.title=c.title}
+/* Same person (name) or, for nameless business contacts, the same emails/phones -> one contact. */
+function mergeContact(list,c){const key=x=>(x.name||"").trim().toLowerCase();
+ const ems=new Set([c.email,...(c.otherEmails||[])].filter(Boolean)),phs=new Set([c.phone,...(c.otherPhones||[])].map(normPhone).filter(Boolean));
+ const overlap=x=>[x.email,...(x.otherEmails||[])].some(e=>e&&ems.has(e))||[x.phone,...(x.otherPhones||[])].some(p=>phs.has(normPhone(p)));
+ const t=c.name?list.find(x=>key(x)===key(c))||list.find(x=>!x.name&&overlap(x)):list.find(overlap)||list.find(x=>!x.name);
+ if(t){if(!t.name&&c.name)t.name=c.name;addToContact(t,c)}else list.push({...c})}
+
+/* Read the first sheet of an .xlsx in the browser (an .xlsx is a zip of XML files). */
+async function readXlsx(buf){
+ const u=new Uint8Array(buf),dv=new DataView(buf),td=new TextDecoder();
+ let e=u.length-22;while(e>=0&&dv.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw new Error("not an xlsx");
+ const files={};let p=dv.getUint32(e+16,true);
+ for(let i=0,n=dv.getUint16(e+10,true);i<n;i++){const nl=dv.getUint16(p+28,true);
+  files[td.decode(u.subarray(p+46,p+46+nl))]={method:dv.getUint16(p+10,true),size:dv.getUint32(p+20,true),off:dv.getUint32(p+42,true)};
+  p+=46+nl+dv.getUint16(p+30,true)+dv.getUint16(p+32,true)}
+ const get=async name=>{const f=files[name];if(!f)return"";const start=f.off+30+dv.getUint16(f.off+26,true)+dv.getUint16(f.off+28,true),data=u.subarray(start,start+f.size);
+  if(f.method===0)return td.decode(data);return await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text()};
+ const X=s=>new DOMParser().parseFromString(s||"<x/>","application/xml"),tags=(d,t)=>[...d.getElementsByTagName(t)];
+ const shared=tags(X(await get("xl/sharedStrings.xml")),"si").map(si=>tags(si,"t").map(t=>t.textContent).join(""));
+ let target="xl/worksheets/sheet1.xml";const sh=tags(X(await get("xl/workbook.xml")),"sheet")[0];
+ if(sh){const rid=sh.getAttribute("r:id");const rel=tags(X(await get("xl/_rels/workbook.xml.rels")),"Relationship").find(r=>r.getAttribute("Id")===rid);
+  if(rel){const t=rel.getAttribute("Target");target=t.startsWith("/")?t.slice(1):"xl/"+t.replace(/^\.\//,"")}}
+ const colNo=ref=>{let c=0;for(const ch of ref.replace(/\d+/g,""))c=c*26+ch.charCodeAt(0)-64;return c-1},rows=[];
+ for(const row of tags(X(await get(target)),"row")){const r=[];
+  for(const c of tags(row,"c")){const t=c.getAttribute("t"),v=c.getElementsByTagName("v")[0];
+   const val=t==="s"?(v?shared[+v.textContent]||"":""):t==="inlineStr"?tags(c,"t").map(x=>x.textContent).join(""):(v?v.textContent:"");
+   r[c.getAttribute("r")?colNo(c.getAttribute("r")):r.length]=val}
+  for(let i=0;i<r.length;i++)if(r[i]==null)r[i]="";if(r.some(x=>String(x).trim()))rows.push(r)}
+ return rows}
+
+let iRows=[],iPlan=null;
+function impStep(n){$("iStep1").style.display=n===1?"":"none";$("iStep2").style.display=n===2?"":"none";$("iStep3").style.display=n===3?"":"none"}
+function openImport(){impStep(1);iPlan=null;$("iPaste").value="";$("iFile").value="";$("iProg").textContent="";$("iGo").disabled=false;openOv("imp");loadPeople()}
+$("iFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;
+ if(/\.xlsx$/i.test(f.name)||/spreadsheetml/.test(f.type)){
+  try{const rows=await readXlsx(await f.arrayBuffer());$("iPaste").value=rows.map(r=>r.map(csvCell).join(",")).join("\n");toast(`Read ${Math.max(0,rows.length-1)} rows from ${f.name}`)}
+  catch(err){$("iFile").value="";toast("Couldn't read that Excel file. Save it as .xlsx or CSV and try again.")}}
+ else if(/\.xls$/i.test(f.name)){$("iFile").value="";toast("Old .xls files aren't supported. Save it as .xlsx or CSV.")}
+ else $("iPaste").value=await f.text()});
 $("iNext").onclick=()=>{iRows=parseCSV($("iPaste").value);if(iRows.length<2){toast("Need a header row and at least one data row");return}
  const H=iRows[0],opts=IMPORT_FIELDS();
  $("iInfo").textContent=`${iRows.length-1} rows found. Match each column to a field.`;
  $("iMap").innerHTML=H.map((h,i)=>{const g=guess(h);return `<tr><td><b>${esc(h)}</b></td><td class="mute">${esc((iRows[1]||[])[i]||"")}</td><td><select data-map="${i}">${opts.map(([v,n])=>`<option value="${esc(v)}" ${v===g?"selected":""}>${esc(n)}</option>`).join("")}</select></td></tr>`}).join("");
  $("iStage").innerHTML=stageOpts(stages()[0].k);$("iOwner").innerHTML=ownerOpts(me||"");impStep(2)};
 $("iBack").onclick=()=>impStep(1);
-$("iGo").onclick=async()=>{
- const map=[...document.querySelectorAll("[data-map]")].map(s=>s.value);
- if(!map.includes("name")&&!map.includes("c.name")&&!map.includes("c.email")){toast("Match at least a company name, contact name or email");return}
- $("iGo").disabled=true;
- const byName=new Map(leads.map(l=>[(l.name||"").toLowerCase(),l])),byEmail=new Map();leads.forEach(l=>contactsOf(l).forEach(c=>c.email&&byEmail.set(c.email.toLowerCase(),l)));
+$("iBack2").onclick=()=>{$("iGo").disabled=false;impStep(2)};
+
+/* Turn the file into one lead per real-world place, then compare with the CRM. Nothing is saved here. */
+function impBuild(map){
+ const H=iRows[0].map(h=>String(h||"").trim().toLowerCase()),wtCol=H.indexOf("website_type");
  const ownerByName=new Map([...Object.entries(names)].map(([i,n])=>[String(n).toLowerCase(),i]));
  const stageByName=new Map(stages().flatMap(s=>[[s.n.toLowerCase(),s.k],[s.k,s.k]]));
- const dup=$("iDup").value,tag=$("iTag").value.trim(),groups=new Map(),now=Date.now();let skipped=0;
+ const st={rows:0,noName:0,dropped:0,addrPartial:0},recs=[];
  for(const r of iRows.slice(1)){
-  const c={},rec={custom:{},tags:[]};let first="",last="",note="";
-  map.forEach((m,i)=>{const v=(r[i]||"").trim();if(!m||!v)return;
-   if(m==="c.first")first=v;else if(m==="c.last")last=v;else if(m.startsWith("c."))c[m.slice(2)]=v;else if(m.startsWith("x.")){const f=fields().find(x=>"x."+x.k===m);rec.custom[m.slice(2)]=f&&f.type==="number"?+v.replace(/[^\d.-]/g,"")||0:v}
+  const c={},rec={custom:{},tags:[]};let first="",last="",note="",emails=[],phones=[];
+  map.forEach((m,i)=>{const v=String(r[i]??"").trim();if(!m||!v)return;
+   if(m==="c.first")first=v;else if(m==="c.last")last=v;
+   else if(m==="c.email"){const s=splitEmails(v);s.ok.forEach(e=>emails.includes(e)||emails.push(e));st.dropped+=s.bad.length}
+   else if(m==="c.phone")splitPhones(v).forEach(p=>phones.includes(p)||phones.push(p));
+   else if(m.startsWith("c."))c[m.slice(2)]=v;
+   else if(m.startsWith("x.")){const f=fields().find(x=>"x."+x.k===m);rec.custom[m.slice(2)]=f&&f.type==="number"?+v.replace(/[^\d.-]/g,"")||0:v}
    else if(m==="tags")rec.tags.push(...v.split(/[,;|]/).map(s=>s.trim()).filter(Boolean));else if(m==="value")rec.value=+v.replace(/[^\d.-]/g,"")||0;else if(m==="note")note=v;else rec[m]=v});
+  st.rows++;
   if(!c.name&&(first||last))c.name=[first,last].filter(Boolean).join(" ");
-  const name=rec.name||c.name||c.email;if(!name)continue;
-  const key=name.toLowerCase();
-  let g=groups.get(key);
-  if(!g){g={name,stage:stageByName.get((rec.stage||"").toLowerCase())||$("iStage").value,value:rec.value||0,owner:(rec.owner&&ownerByName.get(rec.owner.toLowerCase()))||$("iOwner").value,source:rec.source||"",desc:rec.desc||"",url:rec.url||"",address:rec.address||"",tags:[],custom:{},contacts:[],notes:[]};groups.set(key,g)}
-  g.tags.push(...rec.tags);Object.assign(g.custom,rec.custom);if(rec.value&&!g.value)g.value=rec.value;
-  if(c.name||c.email||c.phone)g.contacts.push({name:c.name||"",title:c.title||"",phone:c.phone||"",email:c.email||""});if(note)g.notes.push(note);
+  // Lead Finder files say whether the website is the business's own; emails scraped from directory/chain sites aren't theirs.
+  const wt=wtCol>=0?String(r[wtCol]||"").trim().toLowerCase():"";
+  if(emails.length&&wt&&wt!=="own site"){st.dropped+=emails.length;emails=[]}
+  // A long list from a site that isn't the business's (U-Haul page, property manager, city site) isn't theirs either.
+  if(emails.length>10&&rec.url){const h=hostOf(rec.url);
+   if(!nameInDomain(rec.name||c.name,h)){st.dropped+=emails.length;emails=[]}
+   else{const keep=emails.filter(e=>rootDom(e.split("@")[1])===rootDom(h));st.dropped+=emails.length-keep.length;emails=keep}}
+  const pa=rec.address?parseAddress(rec.address):{street:"",city:"",state:"",zip:""};
+  const A={street:rec.street||pa.street,city:rec.city||pa.city,state:stateCode(rec.state)||(rec.state||"").trim()||pa.state,zip:fixZip(rec.zip)||pa.zip};
+  const address=rec.address||[A.street,A.city,[A.state,A.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  if(address&&!(A.street&&A.city&&A.state&&A.zip))st.addrPartial++;
+  const name=rec.name||c.name||emails[0];if(!name){st.noName++;continue}
+  const contact=(c.name||c.title||emails.length||phones.length)?{name:c.name||"",title:c.title||"",phone:phones[0]||"",email:emails[0]||"",...(phones.length>1?{otherPhones:phones.slice(1)}:{}),...(emails.length>1?{otherEmails:emails.slice(1)}:{})}:null;
+  recs.push({name,rec,A,address,contact,note,ph:phones.map(normPhone).filter(p=>p&&!TOLL_FREE.test(p))});
  }
- let n=0,merged=0;const total=groups.size;
- for(const g of groups.values()){
+ // Rows are the same lead only when they're the same place: same street + zip with the same name or phone.
+ // With no street: same name in the same zip (or same name with no address at all, e.g. one row per contact).
+ const z5=z=>String(z||"").slice(0,5),locOf=A=>A.street&&z5(A.zip)?normStreet(A.street)+"|"+z5(A.zip):"";
+ const parent=recs.map((_,i)=>i),find=x=>parent[x]===x?x:(parent[x]=find(parent[x])),keyAt=new Map();
+ const link=(k,i)=>{if(keyAt.has(k)){const a=find(i),b=find(keyAt.get(k));if(a!==b)parent[a]=b}else keyAt.set(k,i)};
+ recs.forEach((x,i)=>{x.loc=locOf(x.A);x.z=z5(x.A.zip);const n=nnImp(x.name);
+  if(x.loc){link("nl:"+n+"|"+x.loc,i);x.ph.forEach(p=>link("pl:"+p+"|"+x.loc,i))}
+  else{link("n:"+n+"|"+x.z,i);if(x.z)x.ph.forEach(p=>link("pz:"+p+"|"+x.z,i))}});
+ recs.forEach((x,i)=>{if(x.loc&&x.z)x.ph.forEach(p=>keyAt.has("pz:"+p+"|"+x.z)&&link("pz:"+p+"|"+x.z,i))});
+ const byRoot=new Map();recs.forEach((x,i)=>{const k=find(i);if(!byRoot.has(k))byRoot.set(k,[]);byRoot.get(k).push(x)});
+ const groups=[];
+ for(const M of byRoot.values()){
+  const p=M.slice().sort((a,b)=>(!!b.A.street-!!a.A.street)||(!!b.A.zip-!!a.A.zip)||(!!b.contact-!!a.contact))[0],f=M[0].rec;
+  const g={name:p.name,stage:stageByName.get((f.stage||"").toLowerCase())||$("iStage").value,value:0,owner:(f.owner&&ownerByName.get(f.owner.toLowerCase()))||$("iOwner").value,
+   source:"",desc:"",url:"",address:p.address,street:p.A.street,city:p.A.city,state:p.A.state,zip:p.A.zip,tags:[],custom:{},contacts:[],notes:[],
+   loc:p.loc,z:p.z,rows:M.length,names:new Set(M.map(x=>nnImp(x.name))),ph:new Set(M.flatMap(x=>x.ph)),emails:new Set()};
+  const also=[],other=[];
+  for(const x of M){g.tags.push(...x.rec.tags);Object.assign(g.custom,x.rec.custom);if(x.rec.value&&!g.value)g.value=x.rec.value;
+   for(const k of ["source","desc","url"])if(!g[k]&&x.rec[k])g[k]=x.rec[k];
+   if(x.contact){mergeContact(g.contacts,x.contact);[x.contact.email,...(x.contact.otherEmails||[])].filter(Boolean).forEach(e=>g.emails.add(e))}
+   if(x.note)g.notes.push(x.note);
+   if(x.name!==g.name&&!also.includes(x.name))also.push(x.name);
+   if(x.address&&x.address!==g.address&&!other.includes(x.address))other.push(x.address)}
+  const extra=[also.length?"Also listed as: "+also.join("; "):"",other.length?"Other addresses: "+other.join(" | "):""].filter(Boolean).join("\n");
+  if(extra)g.desc=[g.desc,extra].filter(Boolean).join("\n");
+  groups.push(g)}
+ // Chains: the same name at different places gets the city added, then the street if still the same.
+ if($("iSuffix").checked){const by=new Map();groups.forEach(g=>{const k=nnImp(g.name);by.set(k,[...(by.get(k)||[]),g])});
+  for(const same of by.values()){if(same.length<2||same.every(g=>!g.loc&&!g.z))continue;
+   same.forEach(g=>{g.base=g.name;g.name=[g.name,g.city||g.zip].filter(Boolean).join(" - ")});
+   const count=()=>same.reduce((m,g)=>m.set(g.name,(m.get(g.name)||0)+1),new Map());
+   let cnt=count();same.forEach(g=>{if(cnt.get(g.name)>1&&g.street)g.name+=` (${g.street})`});
+   cnt=count();const seen=new Map();same.forEach(g=>{if(cnt.get(g.name)>1){const n=(seen.get(g.name)||0)+1;seen.set(g.name,n);g.name+=` #${n}`}})}}
+ // Compare with leads already in the CRM, using the same place rules.
+ const ex={loc:new Map(),nn:new Map(),exact:new Map(),email:new Map(),pz:new Map()},add=(m,k,v)=>{if(!k)return;if(!m.has(k))m.set(k,[]);m.get(k).push(v)};
+ for(const l of leads){const A=l.street||l.zip?{street:l.street||"",zip:l.zip||""}:parseAddress(l.address);
+  const info={l,loc:locOf(A),z:z5(A.zip),ph:new Set(contactsOf(l).flatMap(c=>[c.phone,...(c.otherPhones||[])]).map(normPhone).filter(Boolean))};
+  add(ex.loc,info.loc,info);add(ex.nn,nnImp(l.name),info);add(ex.exact,(l.name||"").trim().toLowerCase(),info);
+  contactsOf(l).forEach(c=>[c.email,...(c.otherEmails||[])].filter(Boolean).forEach(e=>add(ex.email,e.toLowerCase(),info)));
+  if(info.z)info.ph.forEach(p=>add(ex.pz,p+"|"+info.z,info))}
+ const zipOk=(a,b)=>!a||!b||a===b,shares=(a,b)=>[...a].some(x=>b.has(x));
+ for(const g of groups){let m=null;
+  if(g.loc)m=(ex.loc.get(g.loc)||[]).find(i=>g.names.has(nnImp(i.l.name))||g.names.has(nnImp(String(i.l.name||"").split(" - ")[0]))||shares(g.ph,i.ph));
+  if(!m)m=(ex.exact.get(g.name.trim().toLowerCase())||[]).find(i=>(!i.loc||!g.loc||i.loc===g.loc)&&zipOk(i.z,g.z));
+  // A chain location (renamed "Circle K - Miami") never matches on the bare name: that could be any of its stores.
+  if(!m&&!g.loc){m=(g.base?[]:[...g.names].flatMap(n=>ex.nn.get(n)||[])).find(i=>zipOk(i.z,g.z))
+   ||[...g.emails].flatMap(e=>ex.email.get(e)||[]).find(i=>zipOk(i.z,g.z))
+   ||(g.z?[...g.ph].flatMap(p=>ex.pz.get(p+"|"+g.z)||[])[0]:null)}
+  g.match=m?m.l:null}
+ return {groups,st,dup:$("iDup").value}}
+
+$("iReview").onclick=()=>{
+ const map=[...document.querySelectorAll("[data-map]")].map(s=>s.value);
+ if(!map.includes("name")&&!map.includes("c.name")&&!map.includes("c.email")){toast("Match at least a company name, contact name or email");return}
+ const P=iPlan=impBuild(map),G=P.groups,st=P.st;
+ const found=G.filter(g=>g.match).length,isNew=G.length-found,combined=G.reduce((s,g)=>s+(g.rows>1?g.rows-1:0),0);
+ const withE=G.filter(g=>g.emails.size),nE=withE.reduce((s,g)=>s+g.emails.size,0);
+ const act=g=>!g.match?"New":P.dup==="skip"?"Skip (already in CRM)":P.dup==="merge"?"Add to existing lead":"New (duplicate)";
+ const willSave=P.dup==="skip"?isNew:G.length;
+ $("iSum").innerHTML=`<p><b>${st.rows.toLocaleString()}</b> rows become <b>${G.length.toLocaleString()}</b> leads.</p><ul class="mute" style="margin:6px 0 0 18px">
+  <li>${isNew.toLocaleString()} new lead${isNew===1?"":"s"}</li>
+  <li>${found.toLocaleString()} already in the CRM: ${P.dup==="skip"?"skipped":P.dup==="merge"?"new contacts and empty fields added to the existing lead":"imported anyway"}</li>
+  <li>${combined.toLocaleString()} row${combined===1?" was":"s were"} the same place as another row and combined into one lead</li>
+  <li>${withE.length.toLocaleString()} leads get ${nE.toLocaleString()} emails${st.dropped?`; ${st.dropped.toLocaleString()} junk or directory-site emails left out`:""}</li>
+  ${st.addrPartial?`<li>${st.addrPartial.toLocaleString()} addresses were incomplete; the parts found were filled in</li>`:""}
+  ${st.noName?`<li>${st.noName.toLocaleString()} rows had no name or email and are skipped</li>`:""}</ul>`;
+ const show=G.slice().sort((a,b)=>(!!b.match-!!a.match)||(b.rows-a.rows)).slice(0,300);
+ $("iPrev").innerHTML=show.map(g=>`<tr><td><b>${esc(g.name)}</b>${g.rows>1?` <span class="mute">(${g.rows} rows)</span>`:""}</td><td>${esc(g.street)}</td><td>${esc(g.city)}</td><td>${esc(g.state)}</td><td>${esc(g.zip)}</td><td class="mute">${esc([...g.emails].join("; "))}</td><td>${esc(act(g))}</td></tr>`).join("")
+  +(G.length>show.length?`<tr><td colspan="7" class="mute">…and ${(G.length-show.length).toLocaleString()} more</td></tr>`:"");
+ $("iGo").textContent=`Import ${willSave.toLocaleString()} lead${willSave===1?"":"s"}`;$("iGo").disabled=!willSave;impStep(3)};
+
+$("iGo").onclick=async()=>{const P=iPlan;if(!P)return;
+ $("iGo").disabled=true;
+ const tag=$("iTag").value.trim(),now=Date.now(),total=P.groups.length;let n=0,merged=0,skipped=0;
+ for(const g of P.groups){
   if(tag)g.tags.push(tag);g.tags=[...new Set(g.tags)];
-  const ex=byName.get(g.name.toLowerCase())||g.contacts.map(c=>c.email&&byEmail.get(c.email.toLowerCase())).find(Boolean);
+  const {notes,match,loc,z,rows,names,ph,emails,base,...d}=g;
   try{
-   if(ex&&dup==="skip"){skipped++;continue}
-   if(ex&&dup==="merge"){const have=new Set(contactsOf(ex).map(c=>(c.email||c.name).toLowerCase()));const add=g.contacts.filter(c=>!have.has((c.email||c.name).toLowerCase()));
-    await putLead(ex.id,{...strip(ex),contacts:[...contactsOf(ex),...add],tags:[...new Set([...(ex.tags||[]),...g.tags])],custom:{...g.custom,...(ex.custom||{})},updatedAt:Date.now()});merged++;}
-   else{const id=uid();const {notes,...d}=g;await putLead(id,{...d,createdAt:now,createdBy:me||"",updatedAt:now,wonAt:stg(d.stage).t==="won"?now:0,lastContact:0});
+   if(match&&P.dup==="skip"){skipped++}
+   else if(match&&P.dup==="merge"){const cs=contactsOf(match).map(c=>({...c}));d.contacts.forEach(c=>mergeContact(cs,c));
+    const upd={...strip(match),contacts:cs,tags:[...new Set([...(match.tags||[]),...d.tags])],custom:{...d.custom,...(match.custom||{})},updatedAt:Date.now()};
+    for(const f of ["url","desc","source","address","street","city","state","zip"])if(!upd[f]&&d[f])upd[f]=d[f];
+    await putLead(match.id,upd);merged++}
+   else{const id=uid();await putLead(id,{...d,createdAt:now,createdBy:me||"",updatedAt:now,wonAt:stg(d.stage).t==="won"?now:0,lastContact:0});
     for(const t of notes)await db.doc("activities/"+uid()).set({leadId:id,type:"note",text:t,outcome:"",by:me||"",at:now});n++}
   }catch(e){toast("Import stopped: couldn't save. You may only have view access.");break}
   if((n+merged+skipped)%10===0)$("iProg").textContent=`${n+merged+skipped} of ${total}…`;
  }
- $("iProg").textContent="";closeOv("imp");toast(`Imported ${n} new lead${n===1?"":"s"}${merged?`, updated ${merged}`:""}${skipped?`, skipped ${skipped} duplicate${skipped===1?"":"s"}`:""}`);location.hash="#leads";
+ iPlan=null;$("iProg").textContent="";closeOv("imp");toast(`Imported ${n} new lead${n===1?"":"s"}${merged?`, updated ${merged}`:""}${skipped?`, skipped ${skipped} already in the CRM`:""}`);location.hash="#leads";
 };
 async function exportCSV(){
  const L=view==="settings"?leads:filtered(),fs=fields(),max=Math.max(1,...L.map(l=>contactsOf(l).length));
- const cf=cfields();const head=["Company","Stage","Value","Owner","Source","Tags","About","Website","Address","Last contact","Last call date","Last email date","Email opened","Created","Edited",...fs.map(f=>f.n)];const iso=t=>t?new Date(t).toISOString().slice(0,10):"";for(let i=1;i<=max;i++)head.push(`Contact ${i} name`,`Contact ${i} title`,`Contact ${i} phone`,`Contact ${i} email`,`Contact ${i} other phones`,`Contact ${i} other emails`,...cf.map(f=>`Contact ${i} ${f.n}`));
- const rows=L.map(l=>{const r=[l.name,stg(l.stage).n,l.value||"",l.owner?nm(l.owner):"",l.source||"",(l.tags||[]).join("; "),l.desc||"",l.url||"",l.address||"",iso(l.lastContact),iso(touches(l.id).call),iso(touches(l.id).email),iso(touches(l.id).open),iso(l.createdAt),iso(l.updatedAt),...fs.map(f=>(l.custom||{})[f.k]??"")];const cs=contactsOf(l);for(let i=0;i<max;i++){const c=cs[i]||{};r.push(c.name||"",c.title||"",c.phone||"",c.email||"",(c.otherPhones||[]).join("; "),(c.otherEmails||[]).join("; "),...cf.map(f=>(c.custom||{})[f.k]??""))}return r});
+ const cf=cfields();const head=["Company","Stage","Value","Owner","Source","Tags","About","Website","Address","Street","City","State","Zip","Last contact","Last call date","Last email date","Email opened","Created","Edited",...fs.map(f=>f.n)];const iso=t=>t?new Date(t).toISOString().slice(0,10):"";for(let i=1;i<=max;i++)head.push(`Contact ${i} name`,`Contact ${i} title`,`Contact ${i} phone`,`Contact ${i} email`,`Contact ${i} other phones`,`Contact ${i} other emails`,...cf.map(f=>`Contact ${i} ${f.n}`));
+ const rows=L.map(l=>{const r=[l.name,stg(l.stage).n,l.value||"",l.owner?nm(l.owner):"",l.source||"",(l.tags||[]).join("; "),l.desc||"",l.url||"",l.address||"",l.street||"",l.city||"",l.state||"",l.zip||"",iso(l.lastContact),iso(touches(l.id).call),iso(touches(l.id).email),iso(touches(l.id).open),iso(l.createdAt),iso(l.updatedAt),...fs.map(f=>(l.custom||{})[f.k]??"")];const cs=contactsOf(l);for(let i=0;i<max;i++){const c=cs[i]||{};r.push(c.name||"",c.title||"",c.phone||"",c.email||"",(c.otherPhones||[]).join("; "),(c.otherEmails||[]).join("; "),...cf.map(f=>(c.custom||{})[f.k]??""))}return r});
  const csv=[head,...rows].map(r=>r.map(csvCell).join(",")).join("\r\n"),filename=`crm-ninja-leads-${today()}.csv`;
  if(dl){try{await dl.save({filename,data:csv});toast(`Exported ${L.length} leads`)}catch(e){toast("Export was cancelled")}return}
  try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=filename;document.body.appendChild(a);a.click();a.remove();toast(`Exported ${L.length} leads`)}catch(e){toast("Couldn't export here")}

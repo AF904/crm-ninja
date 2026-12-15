@@ -215,6 +215,8 @@ def lead_from_close(L):
         created_ms = now
     return {"name": L.get("display_name") or L.get("name") or "Untitled", "contacts": contacts, "stage": "new", "value": 0,
             "owner": "", "source": "", "desc": L.get("description") or "", "url": L.get("url") or "", "address": address,
+            "street": ", ".join(x for x in [addr.get("address_1"), addr.get("address_2")] if x), "city": addr.get("city") or "",
+            "state": addr.get("state") or "", "zip": addr.get("zipcode") or "",
             "tags": ["Close import"], "custom": custom, "status": L.get("status_label") or "", "createdAt": created_ms,
             "createdBy": "", "updatedAt": now, "wonAt": 0, "lastContact": 0, "closeId": L["id"]}
 
