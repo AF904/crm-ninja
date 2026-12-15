@@ -411,15 +411,35 @@ async function startCalling(body,count,what){
  if(S.agentOn()){toast("You're signed in to the dialer. Sign out of the dialer first.");return}
  if(S.run&&!confirm("You're already calling a list. Stop it and start this one?"))return;
  const n=Math.min(count,1000),h=S.me.hours||{};
- openModal(`Call ${n} ${what}`,`<p>Your phone calls them one after another, in the order shown${count>1000?" (the first 1,000)":""}. You hear each call ring. You stay on this page; the lead being called is highlighted.</p>
+ const key=body.listKey||(body.calls?"calls:"+JSON.stringify(body.calls):"leads:"+(body.leadIds||[]).join(",")),remember=placeOn();
+ const saved=loadPlace(key),doneN=saved?Object.keys(saved.done).length:0;
+ const resumeBox=saved&&doneN?`<div class="box" style="border:2px solid var(--yel);margin:0 0 12px;padding:10px 12px"><b>You've already started this list.</b>
+   <div class="mute" style="font-size:14px">${doneN.toLocaleString()} of ${Number(saved.total||n).toLocaleString()} called${saved.last?`, last on ${esc(new Date(saved.last).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}))}`:""}. Resume skips the ones already called.</div></div>`:"";
+ openModal(`Call ${n} ${what}`,`${resumeBox}<p>Your phone calls them one after another, in the order shown${count>1000?" (the first 1,000)":""}. You hear each call ring. You stay on this page; the lead being called is highlighted.</p>
   <p class="mute">After each call, click how it went: it's saved to the lead and the next call starts. Skip passes on one; Pause and Stop are in the bar at the bottom.</p>
   <form id="qs" class="ce-form" style="max-width:none"><label class="cb"><input type="checkbox" name="hours" checked> Skip leads outside calling hours (${esc(h.start||"08:00")}–${esc(h.end||"21:00")} in the lead's time zone)</label>
   <label class="cb"><input type="checkbox" name="auto" checked> Start the next call by itself after I pick a result</label>
-  <div class="btns"><button class="pri">📞 Start calling</button><button type="button" class="ghost" data-phclose>Cancel</button></div></form>`);
- $q("#qs").onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector("button.pri");b.disabled=true;
+  <label class="cb"><input type="checkbox" name="remember" ${remember?"checked":""}> Save my place in this list, so I can pick up where I left off</label>
+  <div class="btns">${resumeBox?`<button class="pri" value="resume">▶ Resume where I left off</button><button value="restart">↺ Start from the beginning</button>`:`<button class="pri" value="start">📞 Start calling</button>`}<button type="button" class="ghost" data-phclose>Cancel</button></div></form>`);
+ $q("#qs").onsubmit=async e=>{e.preventDefault();const f=e.target,how=(e.submitter&&e.submitter.value)||(resumeBox?"resume":"start"),bs=[...f.querySelectorAll("button[value]")];bs.forEach(x=>x.disabled=true);
+  const rem=f.remember.checked;setPlaceOn(rem);
   try{const items=body.calls?await callItems(body.calls):leadItems(body.leadIds||[]);
-   if(!items.length){toast("None of these have a phone number.");b.disabled=false;return}
-   closeModal();S.run={items,i:-1,res:{},hours:f.hours.checked,auto:f.auto.checked,phase:"gap",skipped:0,fails:0};runNext()}catch(err){b.disabled=false;toast(err.message)}}}
+   if(!items.length){toast("None of these have a phone number.");bs.forEach(x=>x.disabled=false);return}
+   const resume=how==="resume"&&saved;if(!resume||!rem)clearPlace(key);
+   const prev=resume?{...saved.done}:{};
+   closeModal();S.run={items,i:-1,res:{...prev},prev:new Set(Object.keys(prev)),key,name:body.listName||what,remember:rem,hours:f.hours.checked,auto:f.auto.checked,phase:"gap",skipped:0,fails:0};
+   if(resume)toast(`Resuming: ${Object.keys(prev).length} already called`);runNext()}catch(err){bs.forEach(x=>x.disabled=false);toast(err.message)}}}
+/* Saved place in a list: which leads were already called, kept in this browser for each person and list. */
+const PLACE_MAX=30,placeStore=()=>"crm.callPlaces."+(C.me||"me");
+const hashKey=s=>{let h=5381;for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))>>>0;return h.toString(36)+"_"+s.length};
+function readPlaces(){try{return JSON.parse(localStorage.getItem(placeStore())||"{}")||{}}catch(e){return{}}}
+function writePlaces(p){const ks=Object.keys(p).sort((a,b)=>(p[b].last||0)-(p[a].last||0));for(const k of ks.slice(PLACE_MAX))delete p[k];try{localStorage.setItem(placeStore(),JSON.stringify(p))}catch(e){}}
+const placeOn=()=>localStorage.getItem("crm.callRememberPlace")!=="0",setPlaceOn=v=>localStorage.setItem("crm.callRememberPlace",v?"1":"0");
+function loadPlace(key){if(!placeOn())return null;const p=readPlaces()[hashKey(key)];return p&&p.done?p:null}
+function clearPlace(key){const p=readPlaces();if(p[hashKey(key)]){delete p[hashKey(key)];writePlaces(p)}}
+/* Leads skipped for calling hours aren't counted as called, so Resume tries them again. */
+function savePlace(R){if(!R||!R.remember)return;const done={};for(const [k,v] of Object.entries(R.res))if(!/^Skipped: /.test(v))done[k]=v;
+ const p=readPlaces(),left=R.items.some(x=>!done[x.key]);if(!Object.keys(done).length||!left){delete p[hashKey(R.key)]}else p[hashKey(R.key)]={name:R.name,done,total:R.items.length,i:R.i,last:Date.now()};writePlaces(p)}
 function leadItems(ids){const by=new Map((C.leads||[]).map(l=>[l.id,l]));const out=[];
  for(const id of ids.slice(0,1000)){const l=by.get(id);if(!l)continue;const ct=C.contactsOf(l).find(c=>c.phone);if(ct)out.push({key:id,leadId:id,leadName:l.name||"",contact:ct.name||"",to:ct.phone})}return out}
 async function callItems(q){const out=[],seen=new Set();
@@ -428,7 +448,8 @@ async function callItems(q){const out=[],seen=new Set();
   if(off+50>=d.total)break}return out}
 const runCur=()=>S.run&&S.run.items[S.run.i];
 async function runNext(){const R=S.run;if(!R)return;clearTimeout(R.t);
- for(;;){R.i++;const it=R.items[R.i];if(!it){R.phase="done";paintRun();return}
+ for(;;){R.i++;const it=R.items[R.i];if(!it){R.phase="done";savePlace(R);paintRun();return}
+  if(R.prev&&R.prev.has(it.key))continue;
   if(R.hours){try{const h=await api("GET","/api/phone/hours?n="+encodeURIComponent(it.to));if(!h.inHours){R.res[it.key]=`Skipped: ${h.local} there`;R.skipped++;continue}}catch(e){}}
   break}
  if(S.run!==R)return;R.phase="calling";R.placed=Date.now();paintRun();const it=runCur();
@@ -440,7 +461,7 @@ function runWatch(){const R=S.run;if(!R)return;
   if(S.wrap){if(R.skipping){R.skipping=0;S.wrap=null;runDone("Skipped");return}R.phase="wrap";paintRun();return}
   if(!busy&&Date.now()-R.placed>1500){R.fails++;runDone("Didn't connect");return}}
  if(R.phase==="wrap"&&!S.wrap)runDone(R.label||"Called")}
-function runDone(label){const R=S.run;if(!R)return;const it=runCur();if(it)R.res[it.key]=label;R.label="";if(label!=="Didn't connect")R.fails=0;
+function runDone(label){const R=S.run;if(!R)return;const it=runCur();if(it)R.res[it.key]=label;R.label="";if(label!=="Didn't connect")R.fails=0;savePlace(R);
  if(R.fails>=3){R.phase="paused";R.why="The last 3 calls didn't connect. Check the phone, then Resume.";paintRun();return}
  if(R.stopAfter||!R.auto){R.stopAfter=0;R.phase="paused";paintRun();return}
  R.phase="gap";R.t=setTimeout(runNext,1500);paintRun()}
@@ -456,9 +477,10 @@ function paintRun(){let el=$q("#qc-bar");const R=S.run;
  el.innerHTML=`<div class="qc-top"><span class="ph-dot ${R.phase==="calling"?"on":R.phase==="wrap"?"warn":""}"></span><b class="qc-st">${esc(lbl)}</b>
   ${it&&!done?`<span class="qc-who">${it.leadId?`<a href="${C.leadHref(it.leadId)}" title="Open the lead">${esc(it.leadName||it.contact||"Lead")}</a>`:esc(it.contact||it.leadName||"")}<span class="mute"> ${esc(it.contact&&it.leadName?it.contact+" · ":"")}${esc(pretty(it.to))}</span></span>`:`<span class="qc-who"></span>`}
   ${!done?`<span class="mute qc-n">${Math.max(R.i+1,1)} of ${n}</span>`:""}
-  ${R.phase==="calling"?`<button class="sm ph-end" data-rhang>Hang up</button><label class="cb qc-pa"><input type="checkbox" data-rstopafter ${R.stopAfter?"checked":""}> Pause after</label>`:""}
+  ${R.phase==="calling"?`<button class="sm ph-end" data-rhang>Hang up</button>`:""}
   ${!done&&R.phase!=="paused"?`<button class="ghost sm" data-rskip title="Skip to the next lead">Skip ⏭</button>`:""}
-  ${R.phase==="paused"?`<button class="sm pri" data-rgo>${R.i<0?"Start":"Resume"}</button>`:R.phase==="gap"?`<button class="ghost sm" data-rpause>Pause</button>`:""}
+  ${R.phase==="paused"?`<button class="sm pri" data-rgo>${R.i<0?"Start":"Resume"}</button>`:R.phase==="gap"?`<button class="sm" data-rpause title="Stop dialing here. Resume carries on with the next lead.">⏸ Pause</button>`
+   :R.phase==="calling"||R.phase==="wrap"?`<button class="sm ${R.stopAfter?"pri":""}" data-rpause aria-pressed="${!!R.stopAfter}" title="${R.stopAfter?"Click to keep dialing after this call":"Finish this call, then pause before the next one"}">${R.stopAfter?"⏸ Pausing after this call · undo":"⏸ Pause after this call"}</button>`:""}
   <button class="ghost sm" data-rstop>${done?"Close":"Stop"}</button>${R.why&&R.phase==="paused"?`<span class="qc-why">${esc(R.why)}</span>`:""}</div>
   ${R.phase==="wrap"?`<div class="qc-disp"><div class="qc-btns">${DISP.map(([v,nm])=>`<button type="button" class="sm ghost" data-rdisp="${esc(v)}">${esc(nm)}</button>`).join("")}</div>
    <div class="qc-row"><input name="notes" placeholder="Notes (optional, saved with the result)"><span class="mute" style="font-size:13px">Click a result: it's saved to the lead${R.auto?" and the next call starts":""}.</span></div></div>`:""}`;
@@ -476,11 +498,11 @@ function markRun(){let st=$q("#qc-style");if(!st){st=document.createElement("sty
 async function runClick(e){const t=e.target,R=S.run;if(!R)return;
  const d=t.closest("[data-rdisp]");if(d){saveWrap(d.dataset.rdisp);return}
  if(t.closest("[data-rhang]")){hangup();return}
- if(t.matches("[data-rstopafter]")){R.stopAfter=t.checked;return}
+ if(t.closest("[data-rpause]")&&(R.phase==="calling"||R.phase==="wrap")){R.stopAfter=!R.stopAfter;paintRun();return}
  if(t.closest("[data-rskip]")){if(R.phase==="calling"&&(S.call||S.callRow)){R.skipping=1;hangup();return}if(R.phase==="wrap"){S.wrap=null;paintDock();runDone("Skipped");return}runDone("Skipped");return}
- if(t.closest("[data-rpause]")){clearTimeout(R.t);R.phase="paused";R.i--;paintRun();return}
+ if(t.closest("[data-rpause]")){clearTimeout(R.t);R.phase="paused";R.why=R.remember?"Your place in this list is saved.":"";paintRun();return}
  if(t.closest("[data-rgo]")){R.why="";R.fails=0;runNext();return}
- if(t.closest("[data-rstop]")){if(R.phase==="calling"&&(S.call||S.callRow)){if(!confirm("Hang up and stop calling this list?"))return;hangup()}clearTimeout(R.t);S.run=null;paintRun();return}}
+ if(t.closest("[data-rstop]")){if(R.phase==="calling"&&(S.call||S.callRow)){if(!confirm("Hang up and stop calling this list?"))return;hangup()}clearTimeout(R.t);savePlace(R);if(R.remember&&R.phase!=="done"&&Object.keys(R.res).length)toast("Stopped. Your place is saved: Start calling on this list again to resume.");S.run=null;paintRun();return}}
 async function connectAgent(){
  if(S.agent.provider==="twilio"){
   if(!S.dev||S.devState!=="on")await startDevice();

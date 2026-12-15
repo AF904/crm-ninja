@@ -719,6 +719,7 @@ def track_open(request, token):
     m = Message.objects.filter(token=token).first()
     if m:
         Message.objects.filter(pk=m.pk).update(opens=m.opens + 1, first_open_at=m.first_open_at or timezone.now())
+        engine.mark_opened(m.pk)
     return HttpResponse(PIXEL, content_type="image/gif", headers={"Cache-Control": "no-store, max-age=0"})
 
 
@@ -729,6 +730,7 @@ def track_click(request, token):
     m = Message.objects.filter(token=token).first()
     if m:
         Message.objects.filter(pk=m.pk).update(clicks=m.clicks + 1, opens=max(m.opens, 1), first_open_at=m.first_open_at or timezone.now())
+        engine.mark_opened(m.pk)
     return HttpResponseRedirect(url)
 
 

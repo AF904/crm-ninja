@@ -174,6 +174,8 @@ td[data-l=Phone]{white-space:nowrap}td.nm{cursor:pointer}td.nm b{color:var(--ink
 .frow{border-bottom:1px solid var(--line);padding:8px 0}.frow.fhid .srow input[type=text]{opacity:.55;text-decoration:line-through}
 .fopts{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:13px}.fopts label{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--ink)}.fopts input{width:16px;height:16px;min-height:16px}
 .showall{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute);margin:2px 0 4px}.showall input{width:16px;height:16px;min-height:16px}
+.ltab .dt{font-size:12px;white-space:nowrap}
+.ddates{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:11.5px;line-height:1.4;color:var(--mute);margin:0 0 8px}.ddates span{white-space:nowrap}.ddates b{font-weight:600;color:var(--ink)}.ddates:empty{display:none}
 @media(max-width:700px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
 </style>
 <main id="main"></main>
@@ -235,6 +237,7 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
  <aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="dName">
   <div class="dhead" id="dHead" title="Drag to move · double-click to maximize"><h2 id="dName">New lead</h2><div class="wbtns"><span class="lnav" id="dNav"><button type="button" class="ghost wopt" id="dPrev" title="Previous lead (k)" aria-label="Previous lead">‹</button><span id="dPos" class="mute"></span><button type="button" class="ghost wopt" id="dNext" title="Next lead (j)" aria-label="Next lead">›</button></span><button type="button" class="ghost wopt" id="wDock">Pop out</button><button type="button" class="ghost wopt" id="wMax">Maximize</button><button type="button" class="ghost" data-close>Close</button></div></div>
   <div class="sbody">
+  <div class="ddates" id="dDates" aria-label="Lead dates"></div>
   <form id="f">
    <div class="grid2">
     <label class="full fstatus">Status<select id="fStatus"></select></label>
@@ -393,6 +396,11 @@ const allTags=()=>[...new Set(leads.flatMap(l=>l.tags||[]))].sort((a,b)=>a.local
 const allSources=()=>[...new Set(leads.map(l=>l.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 const openTasksFor=id=>(openTaskIndex().get(id)||[]).slice();
 function lastContact(l){let m=l.lastContact||0;return m}
+/* last call, last sent email and last email open per lead, worked out from the timeline once per data change */
+let _tK=null,_tM=new Map();
+function touchIndex(){if(_tK!==acts){_tK=acts;_tM=new Map();for(const a of acts){if(!a.leadId||(a.type!=="call"&&a.type!=="email"))continue;let r=_tM.get(a.leadId);if(!r)_tM.set(a.leadId,r={call:0,email:0,open:0});
+  if(a.type==="call"){if((a.at||0)>r.call)r.call=a.at||0}else{if(!/^received/i.test(a.outcome||"")&&(a.at||0)>r.email)r.email=a.at||0;if((a.openedAt||0)>r.open)r.open=a.openedAt}}}return _tM}
+const touches=id=>touchIndex().get(id)||{call:0,email:0,open:0};
 
 /* filtering */
 let actIndex={};
@@ -518,18 +526,23 @@ function setPref(k,v){prefs();if(v===undefined||v===null)delete PREFS[k];else PR
  if(serverMode){prefPending[k]=v??null;clearTimeout(prefT);prefT=setTimeout(()=>{const body=prefPending;prefPending={};api("PUT","/api/prefs",body).catch(()=>{})},600)}else LS.set("prefs",PREFS)}
 
 /* Leads table columns */
-const BASE_COLS=[["name","Lead",230],["contact","Contact",170],["title","Contact title",150],["phone","Phone",160],["email","Email",220],["status","Status",180],["stage","Stage",160],["value","Value",110],["owner","Owner",160],["source","Source",160],["tags","Tags",170],["lastContact","Last contact",130],["next","Next task",220],["created","Created",120],["updated","Updated",120],["url","Website",200],["address","Address",240],["desc","Notes",240],["ncontacts","Contacts",100]];
-const STD_COLS=["name","status","contact","phone","email","stage","value","owner","tags","lastContact","next"];
+const BASE_COLS=[["name","Lead",230],["contact","Contact",170],["title","Contact title",150],["phone","Phone",160],["email","Email",220],["status","Status",180],["stage","Stage",160],["value","Value",110],["owner","Owner",160],["source","Source",160],["tags","Tags",170],["lastContact","Last contact",130],["lastCall","Last Call Date",120],["lastEmail","Last Email Date",120],["emailOpened","Email Opened",120],["next","Next task",220],["created","Create Date",110],["updated","Edit Date",110],["url","Website",200],["address","Address",240],["desc","Notes",240],["ncontacts","Contacts",100]];
+const STD_COLS=["name","status","contact","phone","email","stage","value","owner","tags","lastContact","next","lastCall","lastEmail","emailOpened","created","updated"];
+const DATE_COLS=new Set(["lastCall","lastEmail","emailOpened","created","updated"]);
 function allCols(){return[...BASE_COLS,...fields().filter(f=>canSeeF(f)&&!f.hidden).map(f=>["c:"+f.k,f.n,160]),...cfields().filter(f=>canSeeF(f)&&!f.hidden).map(f=>["cc:"+f.k,f.n+" (contact)",160])]}
 const colMeta=()=>Object.fromEntries(allCols().map(([k,n,w])=>[k,{n,w}]));
 function normCols(list){const m=colMeta();let out=(list||[]).filter(c=>c&&m[c.k]).map(c=>({k:c.k,w:Math.max(60,+c.w||m[c.k].w)}));if(!out.some(c=>c.k==="name"))out.unshift({k:"name",w:m.name.w});return out}
 const stdCols=()=>normCols(STD_COLS.map(k=>({k})));
 const teamCols=()=>cfg&&Array.isArray(cfg.leadColumns)&&cfg.leadColumns.length?normCols(cfg.leadColumns):null;
 const myDefaultCols=()=>Array.isArray(prefs().colsDefault)?normCols(prefs().colsDefault):null;
-function curCols(){const c=prefs().cols;return Array.isArray(c)&&c.length?normCols(c):(myDefaultCols()||teamCols()||stdCols())}
+function curCols(){const c=prefs().cols;let out=Array.isArray(c)&&c.length?normCols(c):(myDefaultCols()||teamCols()||stdCols());
+ // one time: people who already picked their columns also get the new date columns, at the end
+ if(!prefs().dateColsAdded){const have=new Set(out.map(x=>x.k)),m=colMeta();const add=[...DATE_COLS].filter(k=>!have.has(k)&&m[k]).map(k=>({k,w:m[k].w}));setPref("dateColsAdded",1);if(add.length){out=[...out,...add];saveCols(out)}}
+ return out}
 function saveCols(c){setPref("cols",c.map(x=>({k:x.k,w:Math.round(x.w)})))}
 let colPop=false,dragCol=null;
 const dShort=t=>t?new Date(t).toLocaleDateString([], {month:"short",day:"numeric",year:"2-digit"}):"";
+const dCell=(t,tip)=>t?`<span class="dt" title="${esc(tip||new Date(t).toLocaleString())}">${dShort(t)}</span>`:"";
 function cellHTML(l,k){const p=primary(l);
  switch(k){
   case"status":return statusOf(l)?`<span class="stpill">${esc(statusOf(l))}</span>`:"";
@@ -541,14 +554,16 @@ function cellHTML(l,k){const p=primary(l);
   case"source":return esc(l.source||"");case"tags":return(l.tags||[]).map(x=>`<span class="pill">${esc(x)}</span>`).join("");
   case"lastContact":return ago(l.lastContact);
   case"next":{const nt=openTasksFor(l.id)[0];return nt?esc(nt.text)+(nt.due?" · "+fmtDue(nt.due):""):""}
-  case"created":return dShort(l.createdAt);case"updated":return dShort(l.updatedAt);
+  case"created":return dCell(l.createdAt);case"updated":return dCell(l.updatedAt);
+  case"lastCall":return dCell(touches(l.id).call);case"lastEmail":return dCell(touches(l.id).email);
+  case"emailOpened":{const t=touches(l.id);return t.open?dCell(t.open,"Opened "+when(t.open)):t.email?`<span class="dt mute">Not opened</span>`:""}
   case"url":return l.url&&/^https?:\/\//i.test(l.url)?`<a href="${esc(l.url)}" target="_blank" rel="noopener" style="color:var(--teal)">${esc(l.url.replace(/^https?:\/\/(www\.)?/i,""))}</a>`:esc(l.url||"");
   case"address":return esc(l.address||"");case"desc":return esc(l.desc||"");case"ncontacts":return String(contactsOf(l).length);
  }
  if(k.startsWith("c:"))return esc((l.custom||{})[k.slice(2)]??"");
  if(k.startsWith("cc:"))return esc((p.custom||{})[k.slice(3)]??"");
  return ""}
-function sortVal(l,k){const p=primary(l);if(k.startsWith("c:")){const v=(l.custom||{})[k.slice(2)];return typeof v==="number"?v:String(v??"").toLowerCase()}if(k.startsWith("cc:"))return String((p.custom||{})[k.slice(3)]??"").toLowerCase();switch(k){case"status":return statusOf(l).toLowerCase();case"title":return(p.title||"").toLowerCase();case"source":return(l.source||"").toLowerCase();case"created":return l.createdAt||0;case"updated":return l.updatedAt||0;case"url":return(l.url||"").toLowerCase();case"address":return(l.address||"").toLowerCase();case"desc":return(l.desc||"").toLowerCase();case"ncontacts":return contactsOf(l).length;case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
+function sortVal(l,k){const p=primary(l);if(k.startsWith("c:")){const v=(l.custom||{})[k.slice(2)];return typeof v==="number"?v:String(v??"").toLowerCase()}if(k.startsWith("cc:"))return String((p.custom||{})[k.slice(3)]??"").toLowerCase();switch(k){case"status":return statusOf(l).toLowerCase();case"title":return(p.title||"").toLowerCase();case"source":return(l.source||"").toLowerCase();case"created":return l.createdAt||0;case"updated":return l.updatedAt||0;case"url":return(l.url||"").toLowerCase();case"address":return(l.address||"").toLowerCase();case"desc":return(l.desc||"").toLowerCase();case"ncontacts":return contactsOf(l).length;case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"lastCall":return touches(l.id).call;case"lastEmail":return touches(l.id).email;case"emailOpened":return touches(l.id).open;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
 function colPopHTML(){const cur=curCols(),on=new Set(cur.map(c=>c.k)),all=allCols();
  return `<div class="colpop" role="dialog" aria-label="Choose columns"><div class="colhead"><b>Columns</b><span class="mute" style="font-size:13px">${on.size} shown · drag headers to reorder · drag edges to resize</span></div>
  <input type="search" placeholder="Find a field…" data-colq aria-label="Find a field" value="${esc(colQ)}">
@@ -795,7 +810,11 @@ const winRO=new ResizeObserver(()=>{if(WIN.mode==="win"&&$("drawer").classList.c
 window.addEventListener("resize",()=>{if($("drawer").classList.contains("open"))applyWin()});
 function openOv(id){if(id==="drawer")applyWin();$(id).classList.add("open");$(id).setAttribute("aria-hidden","false")}
 function closeOv(id,fromRoute){$(id).classList.remove("open");$(id).setAttribute("aria-hidden","true");if(id==="drawer"){cur=null;if(!fromRoute&&location.hash.startsWith("#lead-"))location.hash="#"+view}}
+function drawDates(l){const el=$("dDates");if(!el)return;if(!l||!l.id){el.innerHTML="";return}
+ const t=touches(l.id),f=x=>x?dShort(x):"—",row=(n,v,tip)=>`<span${tip?` title="${esc(tip)}"`:""}>${n}: <b>${v}</b></span>`;
+ el.innerHTML=row("Last call",f(t.call),t.call&&when(t.call))+row("Last email",f(t.email),t.email&&when(t.email))+row("Email opened",t.open?f(t.open):t.email?"Not yet":"—",t.open&&when(t.open))+row("Created",f(l.createdAt),l.createdAt&&when(l.createdAt))+row("Edited",f(l.updatedAt),l.updatedAt&&when(l.updatedAt))}
 function drawDetail(){
+ drawDates(cur&&(leads.find(x=>x.id===cur.id)||cur));
  if(!cur)return;const l=leads.find(x=>x.id===cur.id)||cur;
  const T=tasks.filter(t=>t.leadId===l.id).sort((a,b)=>(a.done-b.done)||(a.due||"9").localeCompare(b.due||"9"));
  $("dTasks").innerHTML=T.map(x=>`<div class="task ${x.done?"done":""}" style="background:var(--panel2)"><input type="checkbox" data-done="${esc(x.id)}" ${x.done?"checked":""} aria-label="Done"><div class="t"><span>${esc(x.text)}</span><small>${x.due?fmtDue(x.due)+" · ":""}${esc(nm(x.owner))}</small></div><button class="ghost sm" data-tdel="${esc(x.id)}" aria-label="Delete task">✕</button></div>`).join("")||`<p class="empty">No follow-ups yet.</p>`;
@@ -918,8 +937,8 @@ $("iGo").onclick=async()=>{
 };
 async function exportCSV(){
  const L=view==="settings"?leads:filtered(),fs=fields(),max=Math.max(1,...L.map(l=>contactsOf(l).length));
- const cf=cfields();const head=["Company","Stage","Value","Owner","Source","Tags","About","Website","Address","Last contact","Created",...fs.map(f=>f.n)];for(let i=1;i<=max;i++)head.push(`Contact ${i} name`,`Contact ${i} title`,`Contact ${i} phone`,`Contact ${i} email`,`Contact ${i} other phones`,`Contact ${i} other emails`,...cf.map(f=>`Contact ${i} ${f.n}`));
- const rows=L.map(l=>{const r=[l.name,stg(l.stage).n,l.value||"",l.owner?nm(l.owner):"",l.source||"",(l.tags||[]).join("; "),l.desc||"",l.url||"",l.address||"",l.lastContact?new Date(l.lastContact).toISOString().slice(0,10):"",l.createdAt?new Date(l.createdAt).toISOString().slice(0,10):"",...fs.map(f=>(l.custom||{})[f.k]??"")];const cs=contactsOf(l);for(let i=0;i<max;i++){const c=cs[i]||{};r.push(c.name||"",c.title||"",c.phone||"",c.email||"",(c.otherPhones||[]).join("; "),(c.otherEmails||[]).join("; "),...cf.map(f=>(c.custom||{})[f.k]??""))}return r});
+ const cf=cfields();const head=["Company","Stage","Value","Owner","Source","Tags","About","Website","Address","Last contact","Last call date","Last email date","Email opened","Created","Edited",...fs.map(f=>f.n)];const iso=t=>t?new Date(t).toISOString().slice(0,10):"";for(let i=1;i<=max;i++)head.push(`Contact ${i} name`,`Contact ${i} title`,`Contact ${i} phone`,`Contact ${i} email`,`Contact ${i} other phones`,`Contact ${i} other emails`,...cf.map(f=>`Contact ${i} ${f.n}`));
+ const rows=L.map(l=>{const r=[l.name,stg(l.stage).n,l.value||"",l.owner?nm(l.owner):"",l.source||"",(l.tags||[]).join("; "),l.desc||"",l.url||"",l.address||"",iso(l.lastContact),iso(touches(l.id).call),iso(touches(l.id).email),iso(touches(l.id).open),iso(l.createdAt),iso(l.updatedAt),...fs.map(f=>(l.custom||{})[f.k]??"")];const cs=contactsOf(l);for(let i=0;i<max;i++){const c=cs[i]||{};r.push(c.name||"",c.title||"",c.phone||"",c.email||"",(c.otherPhones||[]).join("; "),(c.otherEmails||[]).join("; "),...cf.map(f=>(c.custom||{})[f.k]??""))}return r});
  const csv=[head,...rows].map(r=>r.map(csvCell).join(",")).join("\r\n"),filename=`crm-ninja-leads-${today()}.csv`;
  if(dl){try{await dl.save({filename,data:csv});toast(`Exported ${L.length} leads`)}catch(e){toast("Export was cancelled")}return}
  try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=filename;document.body.appendChild(a);a.click();a.remove();toast(`Exported ${L.length} leads`)}catch(e){toast("Couldn't export here")}
@@ -1001,7 +1020,9 @@ $("slForm").addEventListener("submit",async e=>{e.preventDefault();const name=$(
 
 document.addEventListener("click",async e=>{
  const t=e.target;
- if(t.closest("[data-qcall]")){const ids=sel.size?navIds.filter(id=>sel.has(id)):navIds;PhoneUI.startCalling({leadIds:ids.slice(0,1000)},ids.length,sel.size?"selected leads":"leads");return}
+ if(t.closest("[data-qcall]")){const ids=sel.size?navIds.filter(id=>sel.has(id)):navIds;const g=activeGroup(),listName=sel.size?`${ids.length} selected leads`:(g?g.name:"All leads")+(filterOn()&&!(g&&!groupDirty())?" (filtered)":"");
+   const listKey=sel.size?"sel:"+ids.slice().sort().join(","):"leads:"+JSON.stringify([activeList,F,sortK,sortD]);
+   PhoneUI.startCalling({leadIds:ids.slice(0,1000),listKey,listName},ids.length,sel.size?"selected leads":"leads");return}
  const pg=t.closest("[data-pg]");if(pg){const d=pg.dataset.pg;listPage=d==="first"?0:d==="prev"?Math.max(0,listPage-1):d==="next"?listPage+1:1e9;render();const sc=document.querySelector(".scroll");if(sc){sc.scrollTop=0;sc.scrollIntoView({block:"start"})}return}
  if(t.closest("[data-close]")){const ov=t.closest(".ov");if(ov)closeOv(ov.id);return}
  const eo=t.closest("[data-emopen]");if(eo&&window.EmailUI){EmailUI.openEmail(+eo.dataset.emopen);return}

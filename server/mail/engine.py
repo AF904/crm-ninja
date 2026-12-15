@@ -67,6 +67,19 @@ def log_activity(msg, outcome):
             r.save(update_fields=["data", "updated_at"])
 
 
+def mark_opened(msg_id, when=None):
+    """Put the open time on the email's timeline entry, so the lead shows when its email was last opened."""
+    rec = Record.objects.filter(collection="activities", rid=f"em{msg_id}").first()
+    if not rec:
+        return
+    at = int((when or timezone.now()).timestamp() * 1000)
+    data = rec.data or {}
+    if (data.get("openedAt") or 0) >= at:
+        return
+    rec.data = {**data, "openedAt": at, "firstOpenedAt": data.get("firstOpenedAt") or at}
+    rec.save(update_fields=["data", "updated_at"])
+
+
 # ---------- threads ----------
 def thread_for(account, message_id, in_reply_to, references):
     ids = [x for x in re.findall(r"<[^>]+>", f"{references} {in_reply_to}")]

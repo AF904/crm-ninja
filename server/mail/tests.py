@@ -48,6 +48,27 @@ class SharedMailboxTests(TestCase):
         self.assertFalse(mine.share_users.exists())
 
 
+class EmailOpenedTests(TestCase):
+    """Opening a tracked email puts the open time on the lead's timeline entry (Email Opened column)."""
+
+    def test_open_is_stamped_on_the_activity(self):
+        from mail import engine
+        Record.objects.create(collection="leads", rid="L1", data={"name": "Acme"})
+        m = Message.objects.create(lead_id="L1", direction="out", subject="Hi", folder="sent")
+        engine.log_activity(m, "Sent")
+        self.assertNotIn("openedAt", Record.objects.get(collection="activities", rid=f"em{m.pk}").data)
+        self.client.get(f"/e/o/{m.token}.gif")
+        data = Record.objects.get(collection="activities", rid=f"em{m.pk}").data
+        self.assertTrue(data["openedAt"])
+        self.assertEqual(data["firstOpenedAt"], data["openedAt"])
+        m.refresh_from_db()
+        self.assertEqual(m.opens, 1)
+
+    def test_open_without_a_lead_is_fine(self):
+        m = Message.objects.create(direction="out", subject="Hi", folder="sent")
+        self.assertEqual(self.client.get(f"/e/o/{m.token}.gif").status_code, 200)
+
+
 class AIFollowUpTests(TestCase):
     def setUp(self):
         self.owner = User.objects.create_user("own", password="x", role="owner")
