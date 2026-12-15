@@ -175,6 +175,17 @@ td[data-l=Phone]{white-space:nowrap}td.nm{cursor:pointer}td.nm b{color:var(--ink
 .fopts{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:13px}.fopts label{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--ink)}.fopts input{width:16px;height:16px;min-height:16px}
 .showall{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute);margin:2px 0 4px}.showall input{width:16px;height:16px;min-height:16px}
 .ltab .dt{font-size:12px;white-space:nowrap}
+#spop{position:fixed;z-index:300;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px #0009;padding:6px;display:flex;flex-direction:column;max-height:min(380px,60vh)}
+#spop input{min-height:36px;font-size:14px;margin:0 0 6px}#spop .splist{overflow:auto;overscroll-behavior:contain}
+#spop .splist button{display:block;width:100%;text-align:start;background:none;border:0;border-radius:6px;padding:6px 8px;min-height:0;font-size:14px;font-weight:400;color:var(--ink);cursor:pointer}
+#spop .splist button.hi,#spop .splist button:hover{background:var(--panel2)}#spop .splist button.cur{font-weight:700;color:var(--teal)}#spop .splist p{margin:6px 8px;font-size:13px}
+.stbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px}.stbar input{flex:1 1 200px;width:auto;min-height:36px;font-size:14px}
+.stlist{max-height:440px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px 8px}
+.strow{display:flex;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}.strow:last-child{border-bottom:0}
+.strow input[type=text]{flex:1 1 160px;width:auto;min-height:34px;font-size:14px}.strow .stc{font-size:12px;color:var(--mute);white-space:nowrap;min-width:62px;text-align:end}
+.strow .sm{min-height:32px}.strow .lab{font-size:11px;color:var(--yel);white-space:nowrap}
+.stmove{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 8px;margin:0 0 4px;background:var(--panel2);border-radius:8px;font-size:13px}.stmove select{width:auto;min-height:32px;font-size:13px}
+.stgone{font-size:13px;color:var(--mute);margin-top:8px}.stgone div{display:flex;gap:8px;align-items:center;padding:2px 0}.stgone s{color:var(--ink)}
 .ddates{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:11.5px;line-height:1.4;color:var(--mute);margin:0 0 8px}.ddates span{white-space:nowrap}.ddates b{font-weight:600;color:var(--ink)}.ddates:empty{display:none}
 @media(max-width:700px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
 </style>
@@ -240,7 +251,7 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
   <div class="ddates" id="dDates" aria-label="Lead dates"></div>
   <form id="f">
    <div class="grid2">
-    <label class="full fstatus">Status<select id="fStatus"></select></label>
+    <label class="full fstatus">Status<select id="fStatus" data-search title="Click or start typing to search"></select></label>
     <label class="full">Company or lead name<input id="fName" required></label>
     <label>Stage<select id="fStage"></select></label>
     <label>Deal value ($)<input id="fValue" type="number" min="0" step="1" inputmode="decimal"></label>
@@ -368,6 +379,35 @@ const fields=()=>((cfg&&cfg.fields)||[]).filter(f=>f.k!=="close_status");
 /* Lead Status (the Close statuses). Kept on each lead as l.status; older Close imports kept it in custom.close_status. */
 const statuses=()=>{if(cfg&&Array.isArray(cfg.statuses)&&cfg.statuses.length)return cfg.statuses;const f=((cfg&&cfg.fields)||[]).find(x=>x.k==="close_status");return f?(f.options||[]):[]};
 const statusOf=l=>l.status??((l.custom||{}).close_status)??"";
+/* Searchable dropdown for long lists (marked data-search): click it or start typing, then pick.
+   The real <select> keeps the value and gets a normal change event, so forms and filters work as before. */
+let spSel=null,spHi=0;
+function spClose(){const p=$("spop");if(p)p.remove();spSel=null}
+function spOpen(sel,q){spClose();spSel=sel;const r=sel.getBoundingClientRect(),el=document.createElement("div");el.id="spop";
+ el.innerHTML=`<input type="search" placeholder="Search…" aria-label="Search ${esc(sel.getAttribute("aria-label")||"options")}" autocomplete="off"><div class="splist" role="listbox"></div>`;
+ document.body.appendChild(el);
+ const w=Math.min(Math.max(r.width,260),innerWidth-16),below=innerHeight-r.bottom>=260||r.top<260;
+ el.style.left=Math.max(8,Math.min(r.left,innerWidth-w-8))+"px";el.style.width=w+"px";
+ if(below)el.style.top=(r.bottom+4)+"px";else el.style.bottom=(innerHeight-r.top+4)+"px";
+ const inp=el.querySelector("input");inp.value=q||"";inp.addEventListener("input",()=>{spHi=0;spFill()});inp.addEventListener("keydown",spKey);
+ el.addEventListener("mousedown",e=>{const b=e.target.closest("[data-spv]");if(b){e.preventDefault();spPick(b.dataset.spv)}});
+ spHi=-1;spFill();inp.focus()}
+function spOpts(){const p=$("spop");if(!p||!spSel)return[];const q=p.querySelector("input").value.trim().toLowerCase();return[...spSel.options].filter(o=>!q||o.text.toLowerCase().includes(q))}
+function spFill(){const p=$("spop");if(!p)return;const L=spOpts();if(spHi<0)spHi=Math.max(0,L.findIndex(o=>o.value===spSel.value));if(spHi>=L.length)spHi=L.length-1;
+ p.querySelector(".splist").innerHTML=L.map((o,i)=>`<button type="button" role="option" tabindex="-1" data-spv="${esc(o.value)}" class="${o.value===spSel.value?"cur ":""}${i===spHi?"hi":""}" aria-selected="${o.value===spSel.value}">${esc(o.text)}</button>`).join("")||`<p class="mute">No match</p>`;
+ const h=p.querySelector(".splist .hi");if(h)h.scrollIntoView({block:"nearest"})}
+function spKey(e){e.stopPropagation();const L=spOpts();
+ if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();spHi=Math.max(0,Math.min(L.length-1,spHi+(e.key==="ArrowDown"?1:-1)));spFill();return}
+ if(e.key==="Enter"){e.preventDefault();if(L[spHi])spPick(L[spHi].value);return}
+ if(e.key==="Escape"||e.key==="Tab"){if(e.key==="Escape")e.preventDefault();const s=spSel;spClose();if(s&&e.key==="Escape")s.focus()}}
+function spPick(v){const s=spSel;spClose();if(!s)return;if(s.value!==v){s.value=v;s.dispatchEvent(new Event("change",{bubbles:true}))}s.focus()}
+document.addEventListener("mousedown",e=>{const s=e.target.closest&&e.target.closest("select[data-search]");
+ if(s&&e.button===0&&!s.disabled){e.preventDefault();if(spSel===s)spClose();else{s.focus();spOpen(s)}return}
+ const p=$("spop");if(p&&!p.contains(e.target))spClose()},true);
+document.addEventListener("keydown",e=>{const s=e.target;if(!(s.matches&&s.matches("select[data-search]"))||e.ctrlKey||e.metaKey)return;
+ if(e.key.length===1&&e.key!==" "){e.preventDefault();spOpen(s,e.key)}else if(["Enter"," ","ArrowDown","ArrowUp","F4"].includes(e.key)){e.preventDefault();spOpen(s)}},true);
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="stNew"){e.preventDefault();const b=document.querySelector("[data-stadd]");if(b)b.click()}});
+addEventListener("resize",spClose);addEventListener("scroll",e=>{const p=$("spop");if(p&&!p.contains(e.target))spClose()},true);
 const statusOpts=(selv,blank)=>{const L=statuses().slice();if(selv&&!L.includes(selv))L.unshift(selv);return `<option value="">${blank||"No status"}</option>`+L.map(s=>`<option ${s===selv?"selected":""}>${esc(s)}</option>`).join("")};
 const cfields=()=>(cfg&&cfg.contactFields)||[];
 const stg=k=>stages().find(s=>s.k===k)||stages()[0];
@@ -496,7 +536,7 @@ function filterBar(){
  return `<div class="fbar" role="group" aria-label="Filters">
  <select data-group aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${orderedViews().map(v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${esc(v.name)}</option>`).join("")}</select>
  ${F.ids?`<span class="lab" title="This Lead Group is a fixed list of leads">Fixed list · ${idSet(F.ids).size}</span>`:""}
- ${statuses().length?`<select data-f="status" aria-label="Status"><option value="">Any status</option><option value="_none" ${F.status==="_none"?"selected":""}>No status</option>${statuses().map(s=>`<option ${s===F.status?"selected":""}>${esc(s)}</option>`).join("")}</select>`:""}
+ ${statuses().length?`<select data-f="status" data-search aria-label="Status" title="Click or start typing to search"><option value="">Any status</option><option value="_none" ${F.status==="_none"?"selected":""}>No status</option>${(F.status&&F.status!=="_none"&&!statuses().includes(F.status)?[F.status,...statuses()]:statuses()).map(s=>`<option ${s===F.status?"selected":""}>${esc(s)}</option>`).join("")}</select>`:""}
  <select data-f="stage" aria-label="Stage">${`<option value="">All stages</option><option value="_open" ${F.stage==="_open"?"selected":""}>Open stages only</option>`+stages().map(s=>`<option value="${esc(s.k)}" ${s.k===F.stage?"selected":""}>${esc(s.n)}</option>`).join("")}</select>
  <select data-f="owner" aria-label="Owner"><option value="">Any owner</option><option value="_none" ${F.owner==="_none"?"selected":""}>Unassigned</option>${[...new Set([me,...people.map(p=>p.id),...leads.map(l=>l.owner)].filter(Boolean))].map(i=>`<option value="${esc(i)}" ${i===F.owner?"selected":""}>${esc((i===me&&user?"Me – ":"")+nm(i))}</option>`).join("")}</select>
  <select data-f="tag" aria-label="Tag"><option value="">Any tag</option>${tags.map(t=>`<option ${t===F.tag?"selected":""}>${esc(t)}</option>`).join("")}</select>
@@ -680,6 +720,54 @@ function fieldEditor(list,p,saved){const used=k=>p==="f"?leads.filter(l=>(l.cust
  <div class="fopts"><label><input type="checkbox" data-${p}h="${i}" ${f.hidden?"checked":""}> Hidden</label><label><input type="checkbox" data-${p}e="${i}" ${f.hideEmpty?"checked":""}> Hide when empty</label>
  <label>Can see <select data-${p}v="${i}" style="min-height:32px;font-size:13px;padding:2px 6px;width:auto">${[["","Everyone"],["manager","Managers & admins"],["admin","Admins only"]].map(([v,n])=>`<option value="${v}" ${(f.view||"")===v?"selected":""}>${n}</option>`).join("")}</select></label>
  <label>Can edit <select data-${p}w="${i}" style="min-height:32px;font-size:13px;padding:2px 6px;width:auto">${[["","Everyone"],["manager","Managers & admins"],["admin","Admins only"]].map(([v,n])=>`<option value="${v}" ${(f.edit||"")===v?"selected":""}>${n}</option>`).join("")}</select></label><span class="mute">${isSaved?`${n} ${p==="f"?"lead":"lead"}${n===1?"":"s"} with data`:"new, not saved"}</span></div></div>`}).join("")||`<p class="empty">No custom fields yet.</p>`}
+/* Lead statuses manager: search, rename, reorder (A–Z or up/down), add, and remove with the leads moved to another status.
+   Changes are a draft until Save. o = the name the leads have now (empty for a new status). */
+let draftSt=null,stQ="",stAsk=-1;
+function stCounts(){const m=new Map();for(const l of leads){const s=statusOf(l);if(s)m.set(s,(m.get(s)||0)+1)}return m}
+function stInit(){const c=stCounts(),have=new Set(statuses()),L=statuses().map(n=>({n,o:n}));
+ for(const s of [...c.keys()].sort((a,b)=>a.localeCompare(b)))if(!have.has(s))L.push({n:s,o:s,orphan:true});return L}
+const stLive=()=>draftSt.filter(r=>!r.del);
+function stTargets(except){const seen=new Set();return draftSt.map((r,i)=>[r,i]).filter(([r])=>!r.del&&r!==except&&r.n.trim()).filter(([r])=>{const k=r.n.trim().toLowerCase();if(seen.has(k))return false;seen.add(k);return true})}
+/* where a removed status's leads end up: follows the chosen status (even if renamed or removed too); "" = No status */
+function stDest(r){for(let hop=0;r&&hop<50;hop++){if(r.toI==null||r.toI==="")return"";const t=draftSt[r.toI];if(!t)return"";if(!t.del)return t.n.trim();r=t}return""}
+function stPlan(){const map=new Map(),keep=[],seen=new Set();let bad="";
+ for(const r of draftSt){const n=(r.n||"").trim();
+  if(r.del)continue;
+  if(!n){bad="A status name is empty. Type a name or remove it.";continue}
+  if(!seen.has(n.toLowerCase())){seen.add(n.toLowerCase());keep.push(n)}}
+ const canon=v=>v&&(keep.find(x=>x.toLowerCase()===v.toLowerCase())||"");
+ for(const r of draftSt){if(!r.o)continue;const to=r.del?canon(stDest(r)):canon((r.n||"").trim());if(to!==r.o)map.set(r.o,to)}
+ const moving=leads.filter(l=>map.has(statusOf(l))).length;return{map,keep,moving,bad}}
+let stBase="";const stSig=L=>JSON.stringify(L.map(r=>[r.n,r.o,!!r.del]));
+function statusManagerHTML(){
+ // an untouched draft follows the saved list (settings or leads may load or change after the page opens)
+ if(!draftSt||stSig(draftSt)===stBase){draftSt=stInit();stBase=stSig(draftSt);if(stAsk>=draftSt.length)stAsk=-1}
+ const c=stCounts(),cnt=r=>r.o?(c.get(r.o)||0):0,q=stQ.toLowerCase();
+ const live=draftSt.map((r,i)=>[r,i]).filter(([r])=>!r.del),gone=draftSt.map((r,i)=>[r,i]).filter(([r])=>r.del),P=stPlan();
+ const changed=stSig(draftSt)!==stSig(stInit());
+ return `<section class="box" id="stBox"><h3>Lead statuses</h3><p class="mute">The Status picked at the top of each lead. Search, rename, put them in order, or remove the ones you don't use. Removing a status that leads have asks where to move those leads. Nothing changes until you click <b>Save statuses</b>. Call results (dispositions) are separate.</p>
+  <div class="stbar"><input type="search" data-stq placeholder="Search ${live.length} statuses…" value="${esc(stQ)}" aria-label="Search statuses"><span class="mute" style="font-size:13px">Order:</span><button class="sm ghost" data-stsort="az">A–Z</button><button class="sm ghost" data-stsort="za">Z–A</button><button class="sm ghost" data-stsort="used" title="Most leads first">Most used</button></div>
+  <div class="stlist" role="list">${live.map(([r,i],k)=>{const n=cnt(r),hide=q&&!r.n.toLowerCase().includes(q);
+   return `<div class="strow" role="listitem" data-stn="${esc(r.n.toLowerCase())}"${hide?' style="display:none"':""}><input type="text" value="${esc(r.n)}" data-stname="${i}" aria-label="Status name"${r.o&&r.o!==r.n?` title="Was: ${esc(r.o)}"`:""}>
+    ${r.orphan?`<span class="lab" title="Leads have this status but it isn't in the list">not in list</span>`:""}${!r.o?`<span class="lab">new</span>`:""}
+    <span class="stc">${n.toLocaleString()} lead${n===1?"":"s"}</span><button class="sm ghost" data-stup="${i}" aria-label="Move up" ${k?"":"disabled"}>↑</button><button class="sm ghost" data-stdn="${i}" aria-label="Move down" ${k<live.length-1?"":"disabled"}>↓</button><button class="sm danger" data-strm="${i}" aria-label="Remove ${esc(r.n)}">✕</button></div>
+    ${stAsk===i?`<div class="stmove"><span>Remove <b>${esc(r.n)}</b> and move its ${n.toLocaleString()} lead${n===1?"":"s"} to</span><select data-stto="${i}" data-search aria-label="Move leads to">${`<option value="">No status</option>`+stTargets(r).map(([x,j])=>`<option value="${j}" ${String(r.toI??"")===String(j)?"selected":""}>${esc(x.n.trim())}</option>`).join("")}</select><button class="sm danger" data-strmok="${i}">Remove</button><button class="sm ghost" data-strmno>Cancel</button></div>`:""}`}).join("")||`<p class="empty">No statuses yet.</p>`}</div>
+  <div class="stbar" style="margin-top:8px"><input id="stNew" placeholder="New status name" aria-label="New status name"><button class="sm" data-stadd>+ Add status</button></div>
+  ${gone.length?`<div class="stgone"><b>Will be removed when you save:</b>${gone.map(([r,i])=>{const n=cnt(r);return `<div><s>${esc(r.o||r.n)}</s><span>${n?`${n.toLocaleString()} lead${n===1?"":"s"} → ${esc(stDest(r)||"No status")}`:"no leads"}</span><button class="sm ghost" data-stkeep="${i}">Keep it</button></div>`}).join("")}</div>`:""}
+  <div class="btns" style="margin-top:10px"><button class="pri sm" data-stsave ${changed?"":"disabled"}>Save statuses</button><button class="ghost sm" data-streset ${changed?"":"disabled"}>Undo changes</button>
+  <span class="mute" style="font-size:13px;align-self:center">${P.keep.length} statuses${gone.length?` · ${gone.length} to remove`:""}${P.moving?` · ${P.moving.toLocaleString()} lead${P.moving===1?"":"s"} will change`:""} · ${leads.filter(l=>statusOf(l)).length.toLocaleString()} leads have a status</span></div>
+ </section>`}
+async function saveStatuses(){const P=stPlan();if(P.bad){toast(P.bad);return}if(!P.keep.length){toast("Keep at least one status");return}
+ if(P.moving&&!confirm(`Save statuses and change the status on ${P.moving.toLocaleString()} lead${P.moving===1?"":"s"}?`))return;
+ const btn=document.querySelector("[data-stsave]");if(btn)btn.disabled=true;
+ try{await db.doc("config/main").set({...(cfg||{}),statuses:P.keep});cfg={...(cfg||{}),statuses:P.keep}}catch(e){toast("Couldn't save statuses");if(btn)btn.disabled=false;return}
+ let n=0,fail=0;const L=leads.filter(l=>P.map.has(statusOf(l)));
+ for(const l of L){const d={...strip(l),status:P.map.get(statusOf(l)),custom:{...(l.custom||{})},updatedAt:Date.now()};delete d.custom.close_status;
+  try{await putLead(l.id,d);n++}catch(e){fail++}if(L.length>20&&(n+fail)%10===0)$("msg").textContent=`Updating statuses: ${n+fail} of ${L.length}…`}
+ for(const v of views){const s=v.filter&&v.filter.status;if(s&&s!=="_none"&&P.map.has(s)){try{await db.doc("views/"+v.id).set({...strip(v),filter:{...v.filter,status:P.map.get(s)||"_none"}})}catch(e){}}}
+ if(F.status&&F.status!=="_none"&&P.map.has(F.status)){F.status=P.map.get(F.status)||"_none";LS.set("filter",F)}
+ $("msg").textContent="";draftSt=null;stAsk=-1;render();
+ toast(`Statuses saved${n?` · ${n.toLocaleString()} lead${n===1?"":"s"} updated`:""}${fail?` · ${fail} couldn't be changed (no access)`:""}`)}
 function renderSettings(M){
  if(!draftStages)draftStages=stages().map(s=>({...s}));
  if(!draftFields)draftFields=fields().map(f=>({...f}));
@@ -690,10 +778,7 @@ function renderSettings(M){
   ${draftStages.map((s,i)=>`<div class="srow"><input type="text" value="${esc(s.n)}" data-sn="${i}" aria-label="Stage name"><input type="color" value="${esc(s.c)}" data-sc="${i}" aria-label="Colour"><select data-st="${i}" aria-label="Type"><option value="open" ${s.t==="open"?"selected":""}>Open</option><option value="won" ${s.t==="won"?"selected":""}>Won</option><option value="lost" ${s.t==="lost"?"selected":""}>Lost</option></select><button class="sm ghost" data-sup="${i}" aria-label="Move up" ${i?"":"disabled"}>↑</button><button class="sm ghost" data-sdn="${i}" aria-label="Move down" ${i<draftStages.length-1?"":"disabled"}>↓</button><button class="sm danger" data-sdel="${i}" ${cnt(s.k)||draftStages.length<2?"disabled":""} title="${cnt(s.k)} leads">✕</button></div>`).join("")}
   <div class="btns" style="margin-top:8px"><button class="ghost sm" data-sadd>+ Add stage</button><button class="pri sm" data-ssave>Save stages</button><button class="ghost sm" data-sreset>Undo changes</button></div>
  </section>
- <section class="box"><h3>Lead statuses</h3><p class="mute">The Status picked at the top of each lead (from Close). One per line, in the order you want them. Call results (dispositions) are separate.</p>
-  <textarea id="stList" rows="8" style="font-family:inherit">${esc(statuses().join("\n"))}</textarea>
-  <div class="btns" style="margin-top:8px"><button class="pri sm" data-stsave>Save statuses</button><span class="mute" style="font-size:13px;align-self:center">${statuses().length} statuses · ${leads.filter(l=>statusOf(l)).length} leads have one</span></div>
- </section>
+ ${statusManagerHTML()}
  <section class="box"><h3>Custom fields</h3><p class="mute">Rename, change type, hide, or hide when empty. Set who can see and edit each field${serverMode?" (enforced by the server)":" (enforced in the full version)"}. Hiding keeps the data. <b>Delete</b> permanently erases the field and its data from every lead (admins only).</p>
   ${fieldEditor(draftFields,"f",fields())}
   <div class="btns" style="margin-top:8px"><button class="ghost sm" data-fadd>+ Add field</button><button class="pri sm" data-fsave>Save fields</button></div>
@@ -1086,7 +1171,23 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-sdn]")){const n=i("data-sdn");[draftStages[n+1],draftStages[n]]=[draftStages[n],draftStages[n+1]];render();return}
  if(t.closest("[data-sdel]")){draftStages.splice(i("data-sdel"),1);render();return}
  if(t.closest("[data-sreset]")){draftStages=null;render();return}
- if(t.closest("[data-stsave]")){const L=[...new Set($("stList").value.split("\n").map(x=>x.trim()).filter(Boolean))];await saveCfg({...(cfg||{}),statuses:L});toast(`Saved ${L.length} statuses`);return}
+ if(t.closest("[data-stsave]")){await saveStatuses();return}
+ if(t.closest("[data-streset]")){draftSt=null;stAsk=-1;render();return}
+ const stMove=(i,dir)=>{const live=draftSt.map((r,j)=>[r,j]).filter(([r])=>!r.del),k=live.findIndex(([,j])=>j===i),o=live[k+dir];if(!o)return;const j=o[1];[draftSt[i],draftSt[j]]=[draftSt[j],draftSt[i]];
+  for(const r of draftSt)if(r.toI===i)r.toI=j;else if(r.toI===j)r.toI=i;if(stAsk===i)stAsk=j;render();const b=document.querySelector(`[data-st${dir<0?"up":"dn"}="${j}"]`);if(b&&!b.disabled)b.focus()};
+ if(t.closest("[data-stup]")){stMove(i("data-stup"),-1);return}
+ if(t.closest("[data-stdn]")){stMove(i("data-stdn"),1);return}
+ const stS=t.closest("[data-stsort]");if(stS){const k=stS.dataset.stsort,c=stCounts(),live=draftSt.map((r,j)=>[r,j]).filter(([r])=>!r.del),cmp=(a,b)=>a.n.trim().localeCompare(b.n.trim(),undefined,{sensitivity:"base"});
+  const sorted=live.slice().sort(([a],[b])=>k==="za"?cmp(b,a):k==="used"?((c.get(b.o)||0)-(c.get(a.o)||0))||cmp(a,b):cmp(a,b));
+  const order=[...sorted.map(([,j])=>j),...draftSt.map((r,j)=>[r,j]).filter(([r])=>r.del).map(([,j])=>j)],where=new Map(order.map((j,n)=>[j,n]));
+  draftSt=order.map(j=>draftSt[j]);for(const r of draftSt)if(r.toI!=null&&r.toI!=="")r.toI=where.get(+r.toI);if(stAsk>=0)stAsk=where.get(stAsk)??-1;render();toast(k==="used"?"Sorted by most used. Click Save to keep it.":"Sorted "+(k==="za"?"Z–A":"A–Z")+". Click Save to keep it.");return}
+ if(t.closest("[data-strm]")){const n=i("data-strm"),r=draftSt[n],c=r.o?(stCounts().get(r.o)||0):0;if(!c){r.del=true;r.toI="";if(stAsk===n)stAsk=-1;render();return}stAsk=n;render();const s=document.querySelector(`[data-stto="${n}"]`);if(s)s.focus();return}
+ if(t.closest("[data-strmno]")){stAsk=-1;render();return}
+ if(t.closest("[data-strmok]")){const n=i("data-strmok"),s=document.querySelector(`[data-stto="${n}"]`);draftSt[n].del=true;draftSt[n].toI=s&&s.value!==""?+s.value:"";stAsk=-1;render();return}
+ if(t.closest("[data-stkeep]")){const r=draftSt[i("data-stkeep")];r.del=false;r.toI="";render();return}
+ if(t.closest("[data-stadd]")){const inp=$("stNew"),n=inp.value.trim();if(!n){inp.focus();return}
+  if(stLive().some(r=>r.n.trim().toLowerCase()===n.toLowerCase())){toast(`"${n}" is already in the list`);return}
+  draftSt.push({n,o:""});stQ="";render();const ni=$("stNew");if(ni)ni.focus();return}
  if(t.closest("[data-ssave]")){if(!draftStages.some(s=>s.t==="open")){toast("Keep at least one open stage");return}const ks=new Set(draftStages.map(s=>s.k));if(leads.some(l=>!ks.has(l.stage)&&l.stage)){toast("Move leads out of removed stages first");return}
   await saveCfg({...(cfg||{}),stages:draftStages.map(s=>({...s,n:s.n.trim()||"Stage"})),fields:fields(),contactFields:cfields()});draftStages=null;toast("Stages saved");return}
  if(t.closest("[data-fadd]")){draftFields.push({k:"f"+uid().slice(0,8),n:"",type:"text",options:[]});render();return}
@@ -1101,6 +1202,8 @@ document.addEventListener("click",async e=>{
 });
 document.addEventListener("input",e=>{const t=e.target;
  if(t.dataset.colq!==undefined){colQ=t.value;const pos=t.selectionStart;render();const q=document.querySelector("[data-colq]");if(q){q.focus();try{q.setSelectionRange(pos,pos)}catch(x){}}return}
+ if(t.dataset.stq!==undefined){stQ=t.value;const q=stQ.trim().toLowerCase();document.querySelectorAll("#stBox .strow").forEach(r=>{r.style.display=!q||r.dataset.stn.includes(q)?"":"none"});return}
+ if(t.dataset.stname!==undefined){const r=draftSt[+t.dataset.stname];if(r){r.n=t.value;t.closest(".strow").dataset.stn=t.value.toLowerCase();const b=document.querySelector("[data-stsave]"),u=document.querySelector("[data-streset]");if(b)b.disabled=false;if(u)u.disabled=false}return}
  if(t.dataset.sn!==undefined)draftStages[+t.dataset.sn].n=t.value;
  if(t.dataset.sc!==undefined)draftStages[+t.dataset.sc].c=t.value;
  if(t.dataset.fn!==undefined)draftFields[+t.dataset.fn].n=t.value;
@@ -1244,7 +1347,7 @@ async function start(){
  const sub=(col,set,key)=>db.collection(col).onSnapshot(s=>{set(snapRows(s));if(key){ready[key]=1;clearTimeout(lt);$("msg").textContent=user?"":"Local mode: data is saved in this browser only."}after()},
   err=>{clearTimeout(lt);$("msg").textContent="Couldn't load "+col+". You may not have access to this CRM."});
  sub("leads",r=>leads=r,"l");sub("tasks",r=>tasks=r);sub("activities",r=>acts=r);sub("views",r=>views=r);
- db.doc("config/main").onSnapshot(s=>{cfg=s.exists?s.data():null;if(view!=="settings"){draftStages=null;draftFields=null;draftCF=null}render()},()=>{});
+ db.doc("config/main").onSnapshot(s=>{cfg=s.exists?s.data():null;if(view!=="settings"){draftStages=null;draftFields=null;draftCF=null;draftSt=null;stAsk=-1}render()},()=>{});
 }
 window.CRM={openLead:(id,o)=>openLead(id,o),closeLead:()=>closeOv("drawer"),leadDirty:()=>!!(cur&&formDirty),esc,toast,api,matches,contactsOf,leadHref,filtered,stages,stg,nm,render:()=>render(),renderUsers:M=>renderUsers(M),orderedViews:()=>orderedViews(),blankF,logAct,fieldsCfg:()=>fields(),get users(){return people},get leads(){return leads},get views(){return views},get view(){return view},get me(){return me},get meInfo(){return meInfo},get isAdmin(){return isAdmin},get cur(){return cur}};
 start();
