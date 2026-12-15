@@ -271,7 +271,7 @@ def me_info(user):
            "sms": bool(default_provider("sms")), "dialer": bool(default_provider("dialer")),
            "numbers": [{"id": n.id, "number": n.number, "label": n.label, "mine": n.owner_id == user.id, "sms": n.sms, "voice": n.voice}
                        for n in my_numbers(user, "voice")[:50]],
-           "record": s.record_calls, "country": s.default_country,
+           "record": s.record_calls, "country": s.default_country, "hours": {"start": s.hours_start, "end": s.hours_end},
            "unreadSms": Sms.objects.filter(direction="in", read=False).filter(Q(user=user) | Q(user__isnull=True)).count()}
     return out
 

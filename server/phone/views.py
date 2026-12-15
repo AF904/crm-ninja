@@ -4,6 +4,7 @@ import datetime
 import io
 import re
 import secrets
+import zoneinfo
 
 from django.db.models import Count, Max, Q
 from django.http import HttpResponse, StreamingHttpResponse
@@ -1062,27 +1063,7 @@ def agent_json(s):
             "call": call_json(call) if call else None, "provider": c.provider.kind if c.provider else "",
             "me": {"calls": s.calls, "talk": s.talk_secs, "started": iso(s.started_at),
                    "dispositions": list(mine.exclude(disposition="").values("disposition").annotate(n=Count("id")).order_by("-n"))},
-            "stats": {k: st[k] for k in ("dialed", "connected", "abandonRate", "due", "agents", "answerRate", "ratio")},
-            "progress": quick_progress(c) if c.quick else None}
-
-
-FINISHED = ["done", "skipped", "failed", "dnc"]
-
-
-def quick_progress(c):
-    """A Start-calling list: how far along it is, for the call bar's "12 of 250"."""
-    q = c.queue
-    return {"total": q.count(), "finished": q.filter(status__in=FINISHED).count()}
-
-
-def quick_done(c):
-    """The leads already called on a Start-calling list and how each went, so the list can mark them."""
-    out = {}
-    for lead_id, disp, result, status in c.queue.filter(status__in=FINISHED).exclude(lead_id="").values_list(
-            "lead_id", "last_disposition", "last_result", "status"):
-        r = disp or result or status
-        out[lead_id] = (r.replace("-", " ").capitalize() if r == r.lower() else r)[:40]  # "no-answer" -> "No answer"
-    return out
+            "stats": {k: st[k] for k in ("dialed", "connected", "abandonRate", "due", "agents", "answerRate", "ratio")}}
 
 
 @api_view(["GET"])
@@ -1093,10 +1074,7 @@ def agent(request):
         if s.campaign.mode == "preview" and s.state == "ready" and not s.current_lead_id and s.campaign.status == "running":
             D.preview_next(s)
             s.refresh_from_db()
-    j = agent_json(s)
-    if s and s.campaign.quick and request.GET.get("done"):
-        j["doneLeads"] = quick_done(s.campaign)
-    return Response(j)
+    return Response(agent_json(s))
 
 
 @api_view(["POST"])
@@ -1143,67 +1121,20 @@ def agent_state(request):
     return Response(agent_json(s))
 
 
-QUICK_MAX = 1000
-
-
-@api_view(["POST"])
-def quick_list(request):
-    """Start calling: dial the leads (or the calls) in the list, in its order, one at a time, with this person as the caller.
-    Body: {leadIds: [...]} from the Leads list, or {calls: {the Calls list filters}} from the Calls list."""
-    from core.access import lead_scope
-    u = request.user
-    if u.role == User.Role.VIEWER and not u.is_superuser:
-        return err("View-only users can't make calls.", 403)
-    p = S.default_provider("dialer")
-    if not p:
-        return err("Connect a phone provider that can run the dialer first (Admin > Phone).")
-    if not PhoneNumber.objects.filter(provider=p, voice=True, dialer=True).exists():
-        return err("No caller ID: mark at least one number for the dialer under Admin > Phone.")
-    d = request.data
-    rows = []
-    if d.get("calls") is not None:
-        g = d.get("calls") if isinstance(d.get("calls"), dict) else {}
-        qs = filter_calls(request, calls_scope(request), g)
-        seen = set()
-        for call in qs[:QUICK_MAX * 3]:
-            n = call.to_number if call.direction == "out" else call.from_number
-            n = S.norm(n)
-            if not n or n in seen:
-                continue
-            seen.add(n)
-            rows.append({"lead_id": call.lead_id or "", "lead_name": call.lead_name or "", "phones": [{"phone": n, "name": call.contact_name or ""}]})
-            if len(rows) >= QUICK_MAX:
-                break
-        what = "calls"
-    else:
-        ids = [str(x) for x in d.get("leadIds") or []][:QUICK_MAX]
-        order = {rid: i for i, rid in enumerate(ids)}
-        recs = Record.objects.filter(Q(collection="leads") & lead_scope(u), rid__in=ids)
-        for rec in sorted(recs, key=lambda r: order.get(r.rid, 0)):
-            phones = S.lead_phones(rec.data, False)
-            if phones:
-                rows.append({"lead_id": rec.rid, "lead_name": (rec.data or {}).get("name", ""), "phones": phones})
-        what = "leads"
-    if not rows:
-        return err("None of these have a phone number to call.")
-    DialerCampaign.objects.filter(quick=True, owner=u, status="running").update(status="done")
+@api_view(["GET"])
+def hours(request):
+    """Is it inside calling hours where this number is (Admin > Phone hours, in the number's own time zone)? For Start calling."""
+    n = S.norm(request.GET.get("n") or "")
+    if not n:
+        return err("No number.")
     ps = PhoneSettings.load()
-    name = (str(d.get("name") or "").strip() or f"Calling {len(rows)} {what}")[:120]
-    c = DialerCampaign.objects.create(
-        name=f"{name} · {timezone.localtime():%b %-d, %-I:%M %p}"[:150], owner=u, provider=p, mode="power", quick=True, status="running",
-        dispositions=DEFAULT_DISPOSITIONS, retry_on=[], max_attempts=1, amd=False, all_numbers=False, wrap_secs=0,
-        calling_hours=True, hours_start=ps.hours_start, hours_end=ps.hours_end)
-    c.agents.set([u])
-    DialerLead.objects.bulk_create([DialerLead(campaign=c, lead_id=r["lead_id"], lead_name=r["lead_name"][:200], phones=r["phones"],
-                                               phone=r["phones"][0]["phone"], contact_name=(r["phones"][0].get("name") or "")[:150])
-                                    for r in rows], batch_size=500)
-    audit(request, "create", "dialer:campaign", c.pk, None, {"name": c.name, "quick": True, "queued": len(rows)})
-    for old in AgentSession.objects.filter(user=u).exclude(state="offline"):
-        D.leave(old)
-    practice = p.kind == "practice"
-    s = AgentSession.objects.create(user=u, campaign=c, state="ready" if practice else "connecting", last_seen=timezone.now(),
-                                    idle_since=timezone.now())
-    return Response({**agent_json(s), "queued": len(rows), "skippedNoPhone": max(0, len(d.get("leadIds") or []) - len(rows)) if what == "leads" else 0})
+    z = S.tz_of(n)
+    try:
+        local = timezone.now().astimezone(zoneinfo.ZoneInfo(z)) if z else timezone.localtime()
+    except Exception:
+        local = timezone.localtime()
+    return Response({"inHours": S.in_hours(n, ps.hours_start, ps.hours_end), "local": local.strftime("%-I:%M %p"), "tz": z or "",
+                     "start": ps.hours_start, "end": ps.hours_end})
 
 
 @api_view(["POST"])

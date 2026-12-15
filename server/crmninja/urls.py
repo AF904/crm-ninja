@@ -45,6 +45,7 @@ urlpatterns = [
     path("api/phone/token", pv.token),
     path("api/phone/poll", pv.poll),
     path("api/phone/calls", pv.calls),
+    path("api/phone/hours", pv.hours),
     path("api/phone/calls/latest", pv.latest_call),
     path("api/phone/calls/<int:cid>", pv.call),
     path("api/phone/calls/<int:cid>/hangup", pv.call_hangup),
@@ -99,7 +100,6 @@ urlpatterns = [
     path("api/dialer/agent/hangup", pv.agent_hangup),
     path("api/dialer/agent/preview", pv.agent_preview),
     path("api/dialer/agent/skip", pv.agent_skip),
-    path("api/dialer/quick", pv.quick_list),
     path("api/dialer/monitor", pv.monitor),
     path("api/dialer/monitor/<int:sid>", pv.monitor_force),
     # Twilio and voip.ms webhooks
