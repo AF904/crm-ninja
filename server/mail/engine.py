@@ -7,7 +7,7 @@ import time
 from datetime import timedelta
 from email.utils import parseaddr
 
-from django.db import transaction
+from django.db import models, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -146,6 +146,8 @@ def process_outbox(limit=200):
     due = Message.objects.filter(folder__in=["scheduled", "outbox"], scheduled_at__lte=now).select_related("account", "campaign")[:limit]
     n = 0
     for msg in due:
+        if msg.campaign_id and end_if_stopped(msg.campaign, now):
+            continue  # its stop date passed: the campaign's queued mail was just dropped
         with transaction.atomic():
             claimed = Message.objects.filter(pk=msg.pk, folder__in=["scheduled", "outbox"]).update(folder="outbox", scheduled_at=now + timedelta(minutes=10))
         if not claimed:
@@ -247,18 +249,49 @@ def queue_step(campaign, enr):
     return True
 
 
+STOP_NOTE = "Stop date passed"
+
+
+def past_stop(campaign, now=None):
+    """A scheduled campaign whose stop date has passed. "Send once now" ignores the stop date."""
+    return campaign.send_mode != "now" and bool(campaign.stop_at) and campaign.stop_at <= (now or timezone.now())
+
+
+def end_if_stopped(campaign, now=None):
+    """Past its stop date: drop what's still queued, stop everyone left and mark the campaign ended. True if it ended."""
+    if campaign.status not in ("running", "scheduled", "paused", "ended") or not past_stop(campaign, now):
+        return False
+    queued = Message.objects.filter(campaign=campaign, folder__in=["outbox", "scheduled"])
+    # People whose email was queued but never went out didn't get it: they're stopped too, not finished.
+    unsent = [e for e in queued.values_list("enrollment_id", flat=True) if e]
+    queued.delete()
+    Enrollment.objects.filter(campaign=campaign, pk__in=unsent).update(status="active", step=models.F("step") - 1)
+    Enrollment.objects.filter(campaign=campaign, status="active").update(status="stopped", note=STOP_NOTE, next_at=None)
+    if campaign.status != "ended":
+        campaign.status = "ended"
+        campaign.save(update_fields=["status"])
+    return True
+
+
 def process_campaigns():
     now = timezone.now()
+    for c in Campaign.objects.filter(status__in=["running", "scheduled", "paused"], send_mode="schedule", stop_at__lte=now):
+        end_if_stopped(c, now)
     Campaign.objects.filter(status="scheduled", start_at__lte=now).update(status="running")
     for c in Campaign.objects.filter(status="running"):
-        if not in_window(c, now):
-            continue
-        hour_ago = now - timedelta(hours=1)
-        used = Message.objects.filter(campaign=c, created_at__gte=hour_ago).count()
-        room = max(0, c.per_hour - used)
-        if room:
-            for enr in Enrollment.objects.filter(campaign=c, status="active", next_at__lte=now).order_by("next_at", "id")[:room]:
+        if c.send_mode == "now":
+            # One-time send: everyone now, no days, hours or hourly cap. Mailbox daily limits still apply when sending.
+            for enr in Enrollment.objects.filter(campaign=c, status="active", next_at__lte=now).order_by("next_at", "id"):
                 queue_step(c, enr)
+        else:
+            if not in_window(c, now):
+                continue
+            hour_ago = now - timedelta(hours=1)
+            used = Message.objects.filter(campaign=c, created_at__gte=hour_ago).count()
+            room = max(0, c.per_hour - used)
+            if room:
+                for enr in Enrollment.objects.filter(campaign=c, status="active", next_at__lte=now).order_by("next_at", "id")[:room]:
+                    queue_step(c, enr)
         if not Enrollment.objects.filter(campaign=c, status="active").exists() and \
                 not Message.objects.filter(campaign=c, folder__in=["outbox", "scheduled"]).exists():
             c.status = "done"

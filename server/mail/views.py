@@ -562,7 +562,7 @@ def camp_stats(c):
 def camp_json(c, u, stats=True):
     d = {"id": c.id, "name": c.name, "kind": c.kind, "status": c.status, "owner": c.owner.display_name if c.owner else "",
          "mine": c.owner_id == u.id, "account": c.account_id, "steps": c.steps, "audience": c.audience, "start_at": ts(c.start_at),
-         "per_hour": c.per_hour, "send_days": c.send_days, "send_from_hour": c.send_from_hour, "send_to_hour": c.send_to_hour,
+         "stop_at": ts(c.stop_at), "send_mode": c.send_mode, "per_hour": c.per_hour, "send_days": c.send_days, "send_from_hour": c.send_from_hour, "send_to_hour": c.send_to_hour,
          "stop_on_reply": c.stop_on_reply, "track_opens": c.track_opens, "track_clicks": c.track_clicks,
          "created_at": ts(c.created_at), "can_edit": c.owner_id == u.id or u.is_admin_role}
     if stats:
@@ -581,6 +581,13 @@ def save_camp(c, d, u):
         c.account = a
     if "start_at" in d:
         c.start_at = when(d["start_at"])
+    if "stop_at" in d:
+        c.stop_at = when(d["stop_at"])
+    if "send_mode" in d:
+        c.send_mode = d["send_mode"]
+    # Only blasts can go out once, right away; a drip always runs on its schedule.
+    if c.send_mode not in ("now", "schedule") or c.kind != "blast":
+        c.send_mode = "schedule"
     c.name = (c.name or "Untitled campaign")[:150]
     c.steps = [s for s in (c.steps or []) if isinstance(s, dict)][:30]
     if c.kind == "blast":
@@ -652,7 +659,8 @@ def campaign_enroll(request, cid):
             continue
         for ct in cs if allc else cs[:1]:
             items.append({"lead_id": r.rid, "email": ct["email"], "name": ct.get("name") or "", "contact": ct})
-    added, skipped = engine.enroll(c, items, start=c.start_at if c.start_at and c.start_at > timezone.now() else timezone.now())
+    later = c.send_mode == "schedule" and c.start_at and c.start_at > timezone.now()
+    added, skipped = engine.enroll(c, items, start=c.start_at if later else timezone.now())
     return Response({"added": added, "skipped": skipped, "no_email": nomail, "stats": camp_stats(c)})
 
 
@@ -674,12 +682,27 @@ def campaign_action(request, cid):
             return deny("Add your mailing address in Email → Settings first. The law requires it on bulk email (CAN-SPAM and CASL).", 400)
         if not c.account_id and not MailAccount.objects.filter(user=c.owner).exists():
             return deny("Pick an account to send from.", 400)
-        c.status = "scheduled" if c.start_at and c.start_at > timezone.now() else "running"
-        if c.status == "running":
-            Enrollment.objects.filter(campaign=c, status="active", next_at__lt=timezone.now()).update(next_at=timezone.now())
+        now = timezone.now()
+        if c.send_mode == "now":
+            # Send once, right away: ignore start, stop, days, hours and the hourly cap.
+            c.status = "running"
+            Enrollment.objects.filter(campaign=c, status="stopped", note=engine.STOP_NOTE).update(status="active", note="")
+            Enrollment.objects.filter(campaign=c, status="active").update(next_at=now)
+        else:
+            if c.stop_at and c.stop_at <= now:
+                return deny("The stop date has already passed. Change or clear it first.", 400)
+            if c.stop_at and c.start_at and c.stop_at <= c.start_at:
+                return deny("The stop date must be after the start.", 400)
+            # Restarting a campaign that ended at its old stop date picks up the people it never reached.
+            Enrollment.objects.filter(campaign=c, status="stopped", note=engine.STOP_NOTE).update(status="active", note="", next_at=now)
+            c.status = "scheduled" if c.start_at and c.start_at > now else "running"
+            if c.status == "running":
+                Enrollment.objects.filter(campaign=c, status="active", next_at__lt=now).update(next_at=now)
     elif act == "pause" and c.status in ("running", "scheduled"):
         c.status = "paused"
     elif act == "resume" and c.status == "paused":
+        if engine.past_stop(c):
+            return deny("The stop date has passed. Change or clear it, then start the campaign again.", 400)
         c.status = "running"
     elif act == "cancel":
         c.status = "cancelled"

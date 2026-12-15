@@ -291,3 +291,131 @@ class AfterCallTests(AIFollowUpTests):
         from voiceai import brain
         p = brain.system_prompt({"ask_for": ["Email address"], "max_minutes": 3})
         self.assertIn("find out: Email address", p)
+
+
+class CampaignScheduleTests(TestCase):
+    """Blasts: a stop date the sender enforces, and "Send once now" that skips the schedule."""
+
+    def setUp(self):
+        from mail.models import Campaign, MailSettings
+        self.owner = User.objects.create_user("boss", password="x", role="owner")
+        self.box = MailAccount.objects.create(user=self.owner, provider="other", email="boss@example.com", daily_limit=1000)
+        s = MailSettings.get()
+        s.mailing_address = "1 Main St"
+        s.save()
+        for i in range(5):
+            Record.objects.create(collection="leads", rid=f"L{i}", data={"name": f"Lead {i}", "owner": str(self.owner.pk),
+                                                                         "contacts": [{"name": "Pat", "email": f"p{i}@example.com"}]})
+        self.c = APIClient()
+        self.c.force_authenticate(self.owner)
+        self.Campaign = Campaign
+
+    def make(self, **kw):
+        body = {"name": "Gas stations", "kind": "blast", "account": self.box.pk,
+                "steps": [{"subject": "Hi {{first_name}}", "html": "<p>Hello</p>"}], **kw}
+        cid = self.c.post("/api/mail/campaigns", body, format="json").json()["id"]
+        r = self.c.post(f"/api/mail/campaigns/{cid}/enroll", {"lead_ids": [f"L{i}" for i in range(5)]}, format="json")
+        self.assertEqual(r.json()["added"], 5, r.content)
+        return self.Campaign.objects.get(pk=cid)
+
+    def start(self, c):
+        return self.c.post(f"/api/mail/campaigns/{c.pk}/action", {"action": "start"}, format="json")
+
+    def test_stop_date_is_saved_and_returned(self):
+        stop = (timezone.now() + datetime.timedelta(days=2)).replace(microsecond=0)
+        c = self.make(stop_at=stop.isoformat())
+        self.assertEqual(c.stop_at, stop)
+        got = self.c.get(f"/api/mail/campaigns/{c.pk}").json()
+        self.assertTrue(got["stop_at"])
+        self.assertEqual(got["send_mode"], "schedule")
+
+    def test_sender_stops_after_the_stop_date(self):
+        from mail import engine
+        c = self.make(per_hour=2, stop_at=(timezone.now() + datetime.timedelta(hours=1)).isoformat())
+        self.assertEqual(self.start(c).status_code, 200)
+        engine.process_campaigns()
+        self.assertEqual(Message.objects.filter(campaign=c, folder="outbox").count(), 2)
+        # The stop date passes before the queued mail goes out.
+        self.Campaign.objects.filter(pk=c.pk).update(stop_at=timezone.now() - datetime.timedelta(minutes=1))
+        with mock.patch("mail.engine.providers.send") as send:
+            engine.tick(sync_every=10 ** 9)
+        send.assert_not_called()
+        c.refresh_from_db()
+        self.assertEqual(c.status, "ended")
+        self.assertFalse(Message.objects.filter(campaign=c, folder__in=["outbox", "scheduled"]).exists())
+        self.assertEqual(c.enrollments.filter(status="stopped", note=engine.STOP_NOTE).count(), 5)
+        self.assertEqual(self.c.get(f"/api/mail/campaigns/{c.pk}").json()["status"], "ended")
+
+    def test_outbox_drops_mail_of_a_campaign_past_its_stop_date(self):
+        from mail import engine
+        c = self.make(stop_at=(timezone.now() + datetime.timedelta(hours=1)).isoformat())
+        self.start(c)
+        engine.process_campaigns()
+        self.Campaign.objects.filter(pk=c.pk).update(stop_at=timezone.now() - datetime.timedelta(seconds=1))
+        with mock.patch("mail.engine.providers.send") as send:
+            self.assertEqual(engine.process_outbox(), 0)
+        send.assert_not_called()
+        c.refresh_from_db()
+        self.assertEqual(c.status, "ended")
+
+    def test_paused_campaign_ends_at_its_stop_date_and_cannot_resume(self):
+        from mail import engine
+        c = self.make(stop_at=(timezone.now() + datetime.timedelta(hours=1)).isoformat())
+        self.start(c)
+        self.c.post(f"/api/mail/campaigns/{c.pk}/action", {"action": "pause"}, format="json")
+        self.Campaign.objects.filter(pk=c.pk).update(stop_at=timezone.now() - datetime.timedelta(minutes=1))
+        engine.process_campaigns()
+        c.refresh_from_db()
+        self.assertEqual(c.status, "ended")
+        self.assertEqual(self.start(c).status_code, 400)  # stop date still in the past
+
+    def test_starting_after_the_stop_date_is_refused(self):
+        c = self.make(stop_at=(timezone.now() - datetime.timedelta(hours=1)).isoformat())
+        r = self.start(c)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("stop date", r.json()["detail"].lower())
+
+    def test_restart_with_a_later_stop_date_picks_up_the_rest(self):
+        from mail import engine
+        c = self.make(stop_at=(timezone.now() + datetime.timedelta(hours=1)).isoformat())
+        self.start(c)
+        self.Campaign.objects.filter(pk=c.pk).update(stop_at=timezone.now() - datetime.timedelta(minutes=1))
+        engine.process_campaigns()
+        self.c.put(f"/api/mail/campaigns/{c.pk}", {"stop_at": (timezone.now() + datetime.timedelta(days=1)).isoformat()}, format="json")
+        self.assertEqual(self.start(c).status_code, 200)
+        self.assertEqual(c.enrollments.filter(status="active").count(), 5)
+
+    def test_send_once_now_ignores_the_schedule(self):
+        from mail import engine
+        # A start next week, no day or hour allowed right now, a tiny hourly cap and a stop date already passed:
+        # "Send once now" ignores all of it.
+        now = timezone.localtime()
+        other_day = (now.weekday() + 3) % 7
+        c = self.make(send_mode="now", per_hour=1, send_days=[other_day],
+                      send_from_hour=(now.hour + 2) % 22, send_to_hour=(now.hour + 2) % 22 + 1,
+                      start_at=(timezone.now() + datetime.timedelta(days=7)).isoformat(),
+                      stop_at=(timezone.now() - datetime.timedelta(days=1)).isoformat())
+        self.assertEqual(c.send_mode, "now")
+        r = self.start(c)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["status"], "running")
+        with mock.patch("mail.engine.providers.send", return_value="<id@x>") as send:
+            engine.tick(sync_every=10 ** 9)
+        self.assertEqual(send.call_count, 5)
+        c.refresh_from_db()
+        engine.process_campaigns()
+        c.refresh_from_db()
+        self.assertEqual(c.status, "done")
+
+    def test_schedule_mode_still_keeps_to_its_window(self):
+        from mail import engine
+        now = timezone.localtime()
+        c = self.make(send_days=[(now.weekday() + 3) % 7])
+        self.start(c)
+        engine.process_campaigns()
+        self.assertFalse(Message.objects.filter(campaign=c).exists())
+
+    def test_drips_always_use_the_schedule(self):
+        r = self.c.post("/api/mail/campaigns", {"name": "Drip", "kind": "drip", "send_mode": "now",
+                                                "steps": [{"subject": "a", "html": "<p>a</p>"}]}, format="json")
+        self.assertEqual(r.json()["send_mode"], "schedule")

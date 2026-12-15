@@ -101,7 +101,9 @@ class Template(models.Model):
 
 class Campaign(models.Model):
     KINDS = [("blast", "Blast"), ("drip", "Drip campaign")]
-    STATUSES = [("draft", "Draft"), ("scheduled", "Scheduled"), ("running", "Running"), ("paused", "Paused"), ("done", "Finished"), ("cancelled", "Cancelled")]
+    STATUSES = [("draft", "Draft"), ("scheduled", "Scheduled"), ("running", "Running"), ("paused", "Paused"), ("done", "Finished"), ("cancelled", "Cancelled"),
+                ("ended", "Ended (stop date passed)")]
+    MODES = [("schedule", "Schedule"), ("now", "Send once now")]
     name = models.CharField(max_length=150)
     kind = models.CharField(max_length=6, choices=KINDS, default="blast")
     status = models.CharField(max_length=10, choices=STATUSES, default="draft")
@@ -111,6 +113,9 @@ class Campaign(models.Model):
     steps = models.JSONField(default=list, help_text="[{wait_days, wait_hours, subject, html, template_id}]")
     audience = models.JSONField(default=dict, blank=True, help_text="{group, group_name, all_contacts}")
     start_at = models.DateTimeField(null=True, blank=True)
+    stop_at = models.DateTimeField(null=True, blank=True, help_text="After this, nothing more is sent (schedule mode).")
+    send_mode = models.CharField(max_length=8, choices=MODES, default="schedule",
+                                 help_text="now: send to everyone right away, ignoring start, stop, days, hours and rate.")
     per_hour = models.PositiveIntegerField(default=100, help_text="Most emails sent per hour.")
     send_days = models.JSONField(default=list, blank=True, help_text="0=Mon..6=Sun; empty = any day")
     send_from_hour = models.PositiveSmallIntegerField(default=0)
