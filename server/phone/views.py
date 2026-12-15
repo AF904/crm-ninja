@@ -671,6 +671,7 @@ CAMP_FIELDS = {"name": str, "mode": str, "caller_ids": list, "local_presence": b
 AI_FIELDS = {"ai_concurrent": int, "ai_enabled": bool, "ai_voice_id": str, "ai_voice_name": str, "ai_opening_line": str, "ai_script": str, "ai_goal": str,
              "ai_transfer_to": str, "ai_transfer_number": str, "ai_max_minutes": int, "ai_consent_only": bool,
              "ai_email_tpl": int, "ai_email_from": int, "ai_email_review": bool, "ai_email_outcomes": list,
+             "ai_email_mode": str, "ai_email_style": str, "ai_email_brief": str, "ai_collect": list,
              "consent_landlines": bool, "nonconsent_campaign_id": int,
              "bc_message_text": str, "bc_message_url": str, "bc_press1": bool, "bc_no_agent_text": str, "bc_voicemail_only": bool}
 CAMP_FIELDS.update(AI_FIELDS)
@@ -688,6 +689,25 @@ def _check_ai(request, c, d):
             return err("Pick a voice from the list.")
     if "ai_transfer_to" in d and d["ai_transfer_to"] not in dict(DialerCampaign.AI_TRANSFER):
         return err("Pick who the AI hands calls to.")
+    if "ai_email_mode" in d:
+        if d["ai_email_mode"] not in dict(DialerCampaign.AI_EMAIL_MODES):
+            return err("Pick what happens to the follow-up email.")
+        d["ai_email_review"] = d["ai_email_mode"] != "auto"
+    if "ai_email_style" in d and d["ai_email_style"] not in dict(DialerCampaign.AI_EMAIL_STYLES):
+        return err("Pick how the AI writes the email.")
+    if "ai_email_brief" in d:
+        d["ai_email_brief"] = str(d["ai_email_brief"] or "")[:4000]
+    if "ai_collect" in d:
+        rows = d["ai_collect"] if isinstance(d["ai_collect"], list) else []
+        clean = [{"n": str(x.get("n") or "").strip()[:80], "ask": bool(x.get("ask"))} for x in rows if isinstance(x, dict) and str(x.get("n") or "").strip()]
+        if len(clean) > 15:
+            return err("Up to 15 things to find out per campaign.")
+        d["ai_collect"] = clean
+    mode = d.get("ai_email_mode", c.ai_email_mode)
+    style = d.get("ai_email_style", c.ai_email_style)
+    tpl = d["ai_email_tpl"] if "ai_email_tpl" in d else c.ai_email_tpl
+    if {"ai_email_mode", "ai_email_style", "ai_email_tpl"} & set(d) and mode != "off" and style != "free" and not tpl:
+        return err("Pick an email template, or choose \"Write freely\" so the AI writes it without one.")
     if "ai_max_minutes" in d:
         try:
             m = int(d["ai_max_minutes"])

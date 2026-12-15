@@ -427,7 +427,7 @@ async function pCampaigns(P){
 async function pCampaign(P,id){
  if(!S.camp||S.camp.id!==id){P.innerHTML=`<p class="mute">Loading…</p>`;try{S.camp=await api("GET","/api/dialer/campaigns/"+id);S.queue=null}catch(e){P.innerHTML=esc(e.message);return}}
  const c=S.camp,st=c.stats,d=S.camps,tab=S.ctab;
- const T=[["general","General"],["leads",`Leads (${c.queued})`],["pacing","Pacing & abandons"],["amd","Answering machines"],["callerid","Caller ID"],["hours","Hours & retries"],["script","Script"],["disp","Dispositions"],["ai","AI agent"],["bcast","Voice broadcast"]];
+ const T=[["general","General"],["leads",`Leads (${c.queued})`],["pacing","Pacing & abandons"],["amd","Answering machines"],["callerid","Caller ID"],["hours","Hours & retries"],["script","Script"],["disp","Dispositions"],["ai","AI agent"],["after","After the call"],["bcast","Voice broadcast"]];
  const numsOf=d.numbers.filter(n=>!c.provider||n.provider===c.provider);
  const users=(C.users||[]);
  const body={
@@ -464,6 +464,7 @@ async function pCampaign(P,id){
   <label class="cb"><input type="checkbox" name="all_numbers" ${c.all_numbers?"checked":""}> Try every contact's number on the lead</label>`,
  script:`<label>What agents see while they talk<textarea name="script" rows="14" style="font-size:15px">${esc(c.script)}</textarea></label><p class="help">Fill-ins: {{contact.first_name}} {{contact.name}} {{lead.name}} {{agent.first_name}} {{lead.phone}} and any custom field as {{lead.field_key}}. Add a fallback with a bar: {{contact.first_name|there}}.</p>`,
  ai:aiTab(c),
+ after:afterTab(c),
  bcast:bcTab(c),
  disp:`<p class="mute">Shown as buttons after each call (keys 1–9). Pick what each one does to the lead.</p><div id="drows">${c.dispositions.map(dRow).join("")}</div><button type="button" class="ghost sm" data-dadd>+ Add disposition</button>`};
  P.innerHTML=`<section class="box"><div class="btns" style="align-items:center;margin-bottom:10px"><a href="#dialer/campaigns" class="ebtn">‹ Campaigns</a><h3 style="margin:0;flex:1">${esc(c.name)} <span class="st-pill st-${c.status}">${esc(c.status)}</span></h3>
@@ -494,7 +495,7 @@ function aiTab(c){
   <label>Longest AI call (minutes)<input type="number" name="ai_max_minutes" min="1" max="60" value="${c.ai_max_minutes}"></label>
   <label>Concurrent AI calls<input type="number" name="ai_concurrent" min="1" max="50" value="${c.ai_concurrent||3}"></label><p class="help">How many calls the AI has going at once (ringing or talking). Still limited by the provider's calls per second, calling hours, Do Not Call and retries.</p>
   ${consentBox(c)}
-  ${aiEmailBox(c)}`}
+  <p class="help" style="margin-top:12px">What the AI finds out and the follow-up email it writes are set in the <button type="button" class="ghost sm" data-ctab="after">After the call</button> tab.</p>`}
 /* Who AI and broadcast calls may go to. Consent, or a landline (looked up), and where everyone else goes. */
 function consentBox(c){const owner=C.meInfo&&C.meInfo.role==="owner",others=((S.camps&&S.camps.campaigns)||[]).filter(x=>x.id!==c.id&&!["ai","broadcast"].includes(x.mode));
  return `<div class="pcard" style="margin-top:14px"><h4 style="margin:0 0 4px">Who these calls may go to</h4>
@@ -516,22 +517,29 @@ function bcTab(c){const on=c.mode==="broadcast";
   <label>People answering (short line, voicemail-only mode)<textarea name="abandon_message" rows="2">${esc(c.abandon_message)}</textarea></label>
   <label>Calls at once<input type="number" name="ai_concurrent" min="1" max="100" value="${c.ai_concurrent||3}"></label><p class="help">How many broadcast calls ring or play at the same time. Agents aren't needed unless you use press 1.</p>
   ${consentBox(c)}`}
-/* Follow-up email the AI writes after each call (from a template, filled with what was said). */
-function aiEmailBox(c){
- if(!S.mailOpts){S.mailOpts={loading:true};Promise.all([api("GET","/api/mail/templates").catch(()=>[]),api("GET","/api/mail/meta").catch(()=>({accounts:[]}))]).then(([t,m])=>{S.mailOpts={tpls:t||[],accts:(m.accounts||[])}}).finally(()=>{if(S.ctab==="ai")C.render()})}
- const o=S.mailOpts,outs=c.ai_email_outcomes||[];
- return `<div class="pcard" style="margin-top:14px"><h4 style="margin:0 0 4px">Follow-up email after the call</h4><p class="help" style="margin:0 0 8px">After each answered call the AI fills in this template with what was said (names, what they asked for, next steps). ${c.ai_email_review!==false?"Emails wait in <a class=\"lnk\" href=\"#email/review\">Email → To review</a> until someone approves them.":"Emails go out on their own."}</p>
-  <label>Email template<select name="ai_email_tpl"><option value="">No follow-up email</option>${o.loading?(c.ai_email_tpl?`<option value="${c.ai_email_tpl}" selected>Loading…</option>`:""):(o.tpls||[]).map(t=>`<option value="${t.id}" ${+c.ai_email_tpl===t.id?"selected":""}>${esc((t.category?t.category+" · ":"")+t.name)}</option>`).join("")}</select></label>
+/* "After the call" tab: what the AI finds out on each call, and the follow-up email it drafts or sends. */
+function colRow(x){return `<div class="drow"><input data-coln value="${esc(x.n||"")}" placeholder="e.g. Monthly fuel spend" aria-label="What to find out"><label class="cb" style="flex:0 0 auto;margin:0"><input type="checkbox" data-cola ${x.ask?"checked":""}> AI asks for it</label><button type="button" class="ghost sm" data-coldel aria-label="Remove">✕</button></div>`}
+function afterTab(c){
+ if(!S.mailOpts){S.mailOpts={loading:true};Promise.all([api("GET","/api/mail/templates").catch(()=>[]),api("GET","/api/mail/meta").catch(()=>({accounts:[]}))]).then(([t,m])=>{S.mailOpts={tpls:t||[],accts:(m.accounts||[])}}).finally(()=>{if(S.ctab==="after")C.render()})}
+ const o=S.mailOpts,outs=c.ai_email_outcomes||[],mode=c.ai_email_mode||"off",style=c.ai_email_style||"adapt";
+ return `<div class="pcard"><h4 style="margin:0 0 4px">What the AI finds out on each call</h4>
+  <p class="help" style="margin:0 0 8px">After every answered call the AI reads the conversation and saves these on the lead: an email address goes on the contact, everything else on the lead's timeline (and as fields you can use in templates, like <code>{{lead.ai_best_time_to_call_back}}</code>). Tick <b>AI asks for it</b> to have the AI bring it up on the call; otherwise it's only saved when they mention it.</p>
+  <div id="colrows">${(c.ai_collect||[]).map(colRow).join("")}</div><button type="button" class="ghost sm" data-coladd>+ Add something to find out</button></div>
+ <div class="pcard" style="margin-top:14px"><h4 style="margin:0 0 4px">Follow-up email after the call</h4>
+  <label>After each answered call<select name="ai_email_mode">${[["off","Don't write an email"],["review","Write a draft and keep it for review (suggested)"],["auto","Write it and send it automatically"]].map(([k,n])=>`<option value="${k}" ${mode===k?"selected":""}>${n}</option>`).join("")}</select></label>
+  <p class="help">Drafts wait in <a class="lnk" href="#email/review">Email → To review</a>, where you can edit, send or discard them. Test calls to your own phone always make a draft (marked [Test]) so you can see what it would send.</p>
+  <p style="margin:10px 0 4px;font-weight:600">How the AI writes it</p><div class="chk" style="flex-direction:column">${[["fill","Use the template as it is","only fills in names and details from the call"],["adapt","Follow the template, adjust a little","rewords a sentence or two to fit the call (suggested)"],["free","Write freely","its own words, guided by the template and your notes; a template is optional"]].map(([k,n,h])=>`<label><input type="radio" name="ai_email_style" value="${k}" ${style===k?"checked":""}> <b>${n}</b> <small class="mute">${h}</small></label>`).join("")}</div>
+  <label>Email template<select name="ai_email_tpl"><option value="">No template</option>${o.loading?(c.ai_email_tpl?`<option value="${c.ai_email_tpl}" selected>Loading…</option>`:""):(o.tpls||[]).map(t=>`<option value="${t.id}" ${+c.ai_email_tpl===t.id?"selected":""}>${esc((t.category?t.category+" · ":"")+t.name)}</option>`).join("")}</select></label>
+  <label>Notes for the AI<textarea name="ai_email_brief" rows="3" placeholder="e.g. Thank them for their time, recap what they asked for, link the pricing page, offer a 10-minute call this week.">${esc(c.ai_email_brief||"")}</textarea></label>
   <label>Send from<select name="ai_email_from"><option value="">The lead owner's mailbox</option>${o.loading?(c.ai_email_from?`<option value="${c.ai_email_from}" selected>Loading…</option>`:""):(o.accts||[]).map(a=>`<option value="${a.id}" ${+c.ai_email_from===a.id?"selected":""}>${esc(a.label||a.email)}${a.label?" ("+esc(a.email)+")":""}</option>`).join("")}</select></label>
-  <label class="cb"><input type="checkbox" name="ai_email_review" ${c.ai_email_review!==false?"checked":""}> Review each email before it's sent (suggested)</label>
-  <p style="margin:10px 0 4px;font-weight:600">Send it when the call ends as</p><div class="chk">${(c.dispositions||[]).filter(d=>!d.dnc).map(d=>`<label><input type="checkbox" data-aiout value="${esc(d.k)}" ${outs.includes(d.k)?"checked":""}>${esc(d.n)}</label>`).join("")}</div><p class="help">Tick none to send after every answered call (never after Do Not Call).</p></div>`}
+  <p style="margin:10px 0 4px;font-weight:600">Only when the call ends as</p><div class="chk">${(c.dispositions||[]).filter(d=>!d.dnc).map(d=>`<label><input type="checkbox" data-aiout value="${esc(d.k)}" ${outs.includes(d.k)?"checked":""}>${esc(d.n)}</label>`).join("")}</div><p class="help">Tick none for every answered call (never after Do Not Call). The AI never mentions it's an AI and never promises anything that wasn't said on the call.</p></div>`}
 const ACTS=[["done","Lead is finished"],["retry","Call again later"],["callback","Schedule a call back"],["next_number","Try the next number"],["dnc","Add to Do Not Call"]];
 function dRow(d){const act=d.dnc?"dnc":d.callback?"callback":d.next_number?"next_number":d.retry?"retry":"done";
  return `<div class="drow"><input data-dn value="${esc(d.n)}" aria-label="Name"><select data-da aria-label="Then">${ACTS.map(([v,n])=>`<option value="${v}" ${act===v?"selected":""}>${n}</option>`).join("")}</select><select data-ds aria-label="Move lead to stage"><option value="">Stage: no change</option>${(C.stages()||[]).map(s=>`<option value="${esc(s.k)}" ${d.stage===s.k?"selected":""}>Stage: ${esc(s.n)}</option>`).join("")}</select><button type="button" class="ghost sm" data-ddel aria-label="Remove">✕</button></div>`}
 function queueHtml(){const q=S.queue;return `<div class="scroll" style="max-height:420px;overflow:auto"><table class="stack"><thead><tr><th>Lead</th><th>Number</th><th>Status</th><th>Tries</th><th>Next</th><th>Last result</th><th></th></tr></thead><tbody>${q.rows.map(x=>`<tr><td data-l="Lead">${leadLink(x.leadId,x.leadName)}<br><small class="mute">${esc(x.contact)}</small></td><td data-l="Number">${esc(x.pretty)}</td><td data-l="Status">${esc(x.statusLabel)}</td><td data-l="Tries">${x.attempts}</td><td data-l="Next">${x.nextAt?dt(x.nextAt):""}</td><td data-l="Last">${esc(x.lastDisposition||x.lastResult)}</td><td><button type="button" class="ghost sm" data-qnow="${x.id}" title="Call next">⇧</button> <button type="button" class="ghost sm" data-qdel="${x.id}" aria-label="Remove">✕</button></td></tr>`).join("")||`<tr><td colspan="7" class="empty">Nothing here.</td></tr>`}</tbody></table></div>${q.total>q.rows.length?`<p class="mute" style="font-size:13px">Showing ${q.rows.length} of ${q.total}.</p>`:""}`}
 async function loadQueue(){const p=new URLSearchParams();if(S.qst)p.set("status",S.qst);if(S.qq)p.set("q",S.qq);try{S.queue=await api("GET",`/api/dialer/campaigns/${S.camp.id}/queue?`+p)}catch(e){S.queue={rows:[],total:0}}const b=$q("#qbox");if(b)b.innerHTML=queueHtml()}
 function readCampaign(f){const fd=new FormData(f),o={};const tab=S.ctab;
- const bools={general:["record"],pacing:["auto_ratio"],amd:["amd"],callerid:["local_presence"],hours:["calling_hours","all_numbers"],ai:["ai_consent_only","consent_landlines","ai_email_review"],bcast:["ai_consent_only","consent_landlines","bc_press1","bc_voicemail_only"]}[tab]||[];
+ const bools={general:["record"],pacing:["auto_ratio"],amd:["amd"],callerid:["local_presence"],hours:["calling_hours","all_numbers"],ai:["ai_consent_only","consent_landlines"],bcast:["ai_consent_only","consent_landlines","bc_press1","bc_voicemail_only"]}[tab]||[];
  for(const [k,v] of fd.entries())o[k]=v;bools.forEach(k=>o[k]=!!fd.get(k));
  if(tab==="general"){o.agents=$$("[data-agent]:checked",f).map(x=>x.value);o.provider=+o.provider||null}
  if(tab==="callerid")o.caller_ids=$$("[data-cid-num]:checked",f).map(x=>+x.value);
@@ -541,7 +549,8 @@ function readCampaign(f){const fd=new FormData(f),o={};const tab=S.ctab;
  if("nonconsent_campaign_id" in o)o.nonconsent_campaign_id=+o.nonconsent_campaign_id||null;
  if(tab==="ai"&&S.aiv&&S.aiv.loading){delete o.ai_voice_id}
  else if(tab==="ai"){const sel=$q('[name="ai_voice_id"]',f);o.ai_voice_name=sel&&sel.value?sel.selectedOptions[0].textContent.split(" · ")[0]:"";o.ai_max_minutes=+o.ai_max_minutes||5;o.ai_concurrent=+o.ai_concurrent||3}
- if(tab==="ai"){if(S.mailOpts&&S.mailOpts.loading){delete o.ai_email_tpl;delete o.ai_email_from}else{o.ai_email_tpl=+o.ai_email_tpl||null;o.ai_email_from=+o.ai_email_from||null}o.ai_email_outcomes=$$("[data-aiout]:checked",f).map(x=>x.value)}
+ if(tab==="after"){if(S.mailOpts&&S.mailOpts.loading){delete o.ai_email_tpl;delete o.ai_email_from}else{o.ai_email_tpl=+o.ai_email_tpl||null;o.ai_email_from=+o.ai_email_from||null}o.ai_email_outcomes=$$("[data-aiout]:checked",f).map(x=>x.value);
+  o.ai_collect=$$("#colrows .drow",f).map(r=>({n:$q("[data-coln]",r).value.trim(),ask:$q("[data-cola]",r).checked})).filter(x=>x.n)}
  if(tab==="disp"){o.dispositions=$$(".drow",f).map((r,i)=>{const n=$q("[data-dn]",r).value.trim(),a=$q("[data-da]",r).value,st=$q("[data-ds]",r).value;if(!n)return null;const d={k:(n.toLowerCase().replace(/[^a-z0-9]+/g,"_")||"d"+i).slice(0,40),n};d[a]=true;if(a!=="done"&&a!=="retry"&&a!=="callback"&&a!=="next_number"&&a!=="dnc")d.done=true;if(a==="dnc")d.done=true;if(st)d.stage=st;return d}).filter(Boolean)}
  return o}
 
@@ -699,6 +708,8 @@ function bindPage(r){if(r._b)return;r._b=1;
   if(t.closest("[data-qload]")){S.qst=$q("#qst").value;S.qq=$q("#qq").value;loadQueue();return}
   const qn=t.closest("[data-qnow]");if(qn){await api("PATCH","/api/dialer/queue/"+qn.dataset.qnow,{status:"pending",nextAt:"",priority:100});toast("Moved to the front");loadQueue();return}
   const qd=t.closest("[data-qdel]");if(qd){await api("DELETE","/api/dialer/queue/"+qd.dataset.qdel);loadQueue();return}
+  if(t.closest("[data-coladd]")){$q("#colrows").insertAdjacentHTML("beforeend",colRow({n:"",ask:true}));$q("#colrows .drow:last-child [data-coln]").focus();return}
+  const cdl=t.closest("[data-coldel]");if(cdl){cdl.closest(".drow").remove();return}
   if(t.closest("[data-dadd]")){$q("#drows").insertAdjacentHTML("beforeend",dRow({k:"",n:""}));return}
   const dd=t.closest("[data-ddel]");if(dd){dd.closest(".drow").remove();return}
   const mo=t.closest("[data-mon]");if(mo){monitorStart(+mo.dataset.s,mo.dataset.mon);return}

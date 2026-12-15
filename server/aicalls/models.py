@@ -145,6 +145,8 @@ class AICall(models.Model):
     # per reply: {"heard_ms", "llm_ms", "tts_ms", "total_ms"} (ms from the caller finishing to each step)
     timings = models.JSONField(default=list, blank=True)
     error = models.TextField(blank=True)
+    collected = models.JSONField(default=dict, blank=True, help_text='What the AI found out: {"email_address": {"n": "Email address", "v": "jo@x.com"}}.')
+    collect_state = models.CharField(max_length=8, blank=True, default="", help_text="pending, busy, done or error: pulling the collected data out of the transcript.")
     started_at = models.DateTimeField(auto_now_add=True, db_index=True)
     answered_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)

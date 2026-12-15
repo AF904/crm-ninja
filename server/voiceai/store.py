@@ -116,11 +116,17 @@ def setup(aicall_id, claim=True):
     info = {"company": company, "contact_name": ctx["contact.name"], "lead_name": ctx["lead.name"] or a.lead_name,
             "local_time": _local_time(a.phone) if a.kind != "practice" else "", "goal": goal, "opening": first,
             "instructions": s.instructions, "knowledge": s.knowledge, "reply_length": s.reply_length,
-            "max_minutes": (c.ai_max_minutes if c else 3) or 5, "disclose": bool(s.disclosure_on), "script": script, "can_transfer": can_transfer}
+            "max_minutes": (c.ai_max_minutes if c else 3) or 5, "disclose": bool(s.disclosure_on), "script": script, "can_transfer": can_transfer,
+            "ask_for": [x["n"] for x in _collect_items(c) if x["ask"]] if a.kind in ("dialer", "test") else []}
     return {"id": a.pk, "kind": a.kind, **speech_cfg(s), "anthropic_key": s.anthropic_api_key,
             "voice_id": voice, "opening": first, "outcomes": outcomes,
             "can_transfer": can_transfer, "max_secs": int(info["max_minutes"]) * 60,
             "system": B.system_prompt(info), "tools": B.tools(outcomes, can_transfer), **behaviour(s)}
+
+
+def _collect_items(c):
+    from mail.aifollow import collect_items
+    return collect_items(c)
 
 
 def speech_cfg(s):
@@ -406,12 +412,14 @@ def finish(aicall_id, outcome="", summary="", callback_minutes=None, usage=None,
         S.log_activity(a.lead_id, "call", text, a.outcome_name or ("Transferred" if a.transferred else "AI call"),
                        extra={"callId": call.pk, "aiCallId": a.pk, **({"recording": True} if call.recording_url else {})})
         Call.objects.filter(pk=call.pk).update(logged=True, disposition=call.disposition or a.outcome_name, notes=call.notes or a.summary)
-    if a.kind == "dialer" and not failed and a.answered_at and a.outcome:
+    if a.kind in ("dialer", "test") and c and not failed and a.answered_at and (a.outcome or a.kind == "test"):
         try:
             from mail import aifollow
+            if aifollow.collect_items(c) and a.transcript:
+                AICall.objects.filter(pk=a.pk).update(collect_state="pending")  # the mail worker pulls out what was learned
             aifollow.queue(a)
         except Exception:
-            log.exception("AI follow-up email for call %s failed", a.pk)
+            log.exception("AI follow-up for call %s failed", a.pk)
 
 
 def new_practice(user, campaign_id=None, voice_id="", voice_name="", setup=False):

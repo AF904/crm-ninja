@@ -130,6 +130,10 @@ class DncEntry(models.Model):
         return self.number
 
 
+def default_collect():
+    return [{"n": "Email address", "ask": True}, {"n": "Best time to call back", "ask": False}, {"n": "Decision maker", "ask": False}]
+
+
 class DialerCampaign(models.Model):
     MODES = [("predictive", "Predictive (several lines per agent)"), ("power", "Power (one line per ready agent)"),
              ("preview", "Preview (agent sees the lead, then dials)"), ("ai", "AI agent (the AI talks to people who answer)"),
@@ -195,6 +199,15 @@ class DialerCampaign(models.Model):
     ai_email_from = models.PositiveIntegerField(null=True, blank=True, help_text="Mailbox to send from (mail.MailAccount id). Empty: the lead owner's mailbox.")
     ai_email_review = models.BooleanField(default=True, help_text="Follow-up emails wait in Emails to Review until someone approves them.")
     ai_email_outcomes = models.JSONField(default=list, blank=True, help_text="Disposition keys that get an email. Empty: every answered call except Do Not Call.")
+    AI_EMAIL_MODES = [("off", "No follow-up email"), ("review", "Draft it and wait for review"), ("auto", "Send it automatically")]
+    AI_EMAIL_STYLES = [("fill", "Use the template as it is, only fill in the blanks"),
+                       ("adapt", "Follow the template, adjust a little to the call"),
+                       ("free", "Write freely, using the template and notes as a guide")]
+    ai_email_mode = models.CharField(max_length=8, choices=AI_EMAIL_MODES, default="off")
+    ai_email_style = models.CharField(max_length=8, choices=AI_EMAIL_STYLES, default="adapt")
+    ai_email_brief = models.TextField(blank=True, help_text="Notes for the AI on what the follow-up email should do or include.")
+    ai_collect = models.JSONField(default=default_collect, blank=True,
+                                  help_text='What the AI finds out on each call: [{"n": "Email address", "ask": true}]. Saved to the lead after the call.')
     ai_concurrent = models.PositiveSmallIntegerField(default=3, help_text="Most AI calls at the same time (AI mode paces by this instead of ready agents).")
     cur_ratio = models.FloatField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)

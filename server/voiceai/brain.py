@@ -108,6 +108,10 @@ def system_prompt(ctx):
     if ctx.get("opening"):
         lines.append(f"- You already opened the call by saying: \"{ctx['opening']}\" Don't repeat it; carry on from their answer.")
     lines.append(f"- Keep the call under {ctx.get('max_minutes', 5)} minutes.")
+    if ctx.get("ask_for"):
+        lines.append("- Before the call ends, find out: " + "; ".join(ctx["ask_for"]) + ". Ask naturally when it fits the conversation, "
+                     "one thing at a time, and don't push if they'd rather not say. If they give an email address, read it back "
+                     "letter by letter to check the spelling.")
     lines += training(ctx)
     if ctx.get("script"):
         lines += ["", "Instructions for this campaign (from the team running it; these win over the general ones):", "<instructions>", ctx["script"].strip(), "</instructions>"]
