@@ -466,6 +466,44 @@ function touchIndex(){if(_tK!==acts){_tK=acts;_tM=new Map();for(const a of acts)
   if(a.type==="call"){if((a.at||0)>r.call)r.call=a.at||0}else{if(!/^received/i.test(a.outcome||"")&&(a.at||0)>r.email)r.email=a.at||0;if((a.openedAt||0)>r.open)r.open=a.openedAt}}}return _tM}
 const touches=id=>touchIndex().get(id)||{call:0,email:0,open:0};
 
+/* Every field the leads carry. Settings only lists some custom fields: the Close importer and spreadsheet imports can put
+   other keys in lead.custom, on the lead itself or on its contacts. The data is scanned once when it loads (and again a
+   couple of seconds after it changes), keeping only each key and the kind of value it holds. */
+const LEAD_KEYS=new Set("id name contacts stage value owner source desc url address street city state zip tags custom status createdAt createdBy updatedAt wonAt lastContact closeId showAllFields contact phone email title".split(" "));
+const CON_KEYS=new Set("name title phone email otherPhones otherEmails urls phoneTypes custom".split(" "));
+function scanFields(L){const R={lead:{},cust:{},con:{},ccust:{}};
+ const add=(o,k,v)=>{if(v===undefined||v===null||v===""||(Array.isArray(v)&&!v.length))return;const e=o[k]||(o[k]={n:0,d:0,t:0,a:0});
+  if(Array.isArray(v))e.a=1;else if(typeof v==="number")e.n=1;else if(typeof v==="string"&&/^\d{4}-\d\d-\d\d$/.test(v))e.d=1;else e.t=1};
+ for(const l of L){if(!l)continue;for(const k in l)if(!LEAD_KEYS.has(k))add(R.lead,k,l[k]);const c=l.custom;if(c&&typeof c==="object")for(const k in c)add(R.cust,k,c[k]);
+  const cs=l.contacts;if(Array.isArray(cs))for(const x of cs){if(!x||typeof x!=="object")continue;for(const k in x)if(!CON_KEYS.has(k))add(R.con,k,x[k]);const xc=x.custom;if(xc&&typeof xc==="object")for(const k in xc)add(R.ccust,k,xc[k])}}
+ /* kind per key: list, num, date (yyyy-mm-dd text, or a number kept in a key like fooAt / fooDate), or text */
+ const kind=(k,e)=>e.a&&!e.n&&!e.d&&!e.t?"list":e.t||e.a?"text":e.n&&!e.d?(/(At|Date|_at|_date)$/.test(k)?"date":"num"):e.d&&!e.n?"date":"text";
+ for(const g in R)for(const k in R[g])R[g][k]=kind(k,R[g][k]);return R}
+let _fiK=null,_fiV={lead:{},cust:{},con:{},ccust:{}},_fiVer=0,_fiT=0,_fiSig="";
+function rescanFields(draw){_fiK=leads;const v=scanFields(leads),sig=JSON.stringify(v);if(sig!==_fiSig){_fiSig=sig;_fiV=v;_fiVer++;if(draw)render()}}
+function fieldIndex(){if(_fiK!==leads){
+  /* first load and big imports: now; ordinary edits: a moment later, off the typing path */
+  if(!_fiK||!_fiK.length||Math.abs(_fiK.length-leads.length)>200)rescanFields(false);else if(!_fiT)_fiT=setTimeout(()=>{_fiT=0;rescanFields(true)},2000)}
+ return _fiV}
+const keyName=k=>{const s=String(k).replace(/^close_/,"").replace(/([a-z])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").replace(/^num /i,"# ").trim();return s?s[0].toUpperCase()+s.slice(1):String(k)};
+/* registered custom fields this person may see: view rights always apply; fields hidden in Settings show for admins only */
+const seeF=f=>canSeeF(f)&&(!f.hidden||isAdmin);
+const fLabel=(f,sfx)=>(f.n||keyName(f.k))+(f.hidden?" (hidden)":"")+(sfx||"");
+/* custom keys found in the data that Settings doesn't list (a registered key the person may not see stays out) */
+function extraKeys(){const I=fieldIndex(),regL=new Set(((cfg&&cfg.fields)||[]).map(f=>f.k)),regC=new Set(cfields().map(f=>f.k));
+ const taken=new Set([...BASE_COLS.map(c=>c[1].toLowerCase()),...fields().map(f=>(f.n||"").toLowerCase())]);
+ const nm2=(k,sfx)=>{let n=keyName(k);if(taken.has(n.toLowerCase()))n+=" (data)";return n+(sfx||"")};
+ return{cust:Object.keys(I.cust).filter(k=>!regL.has(k)&&k!=="close_status").sort().map(k=>({k,n:nm2(k),t:I.cust[k]})),
+  ccust:Object.keys(I.ccust).filter(k=>!regC.has(k)).sort().map(k=>({k,n:nm2(k," (contact)"),t:I.ccust[k]})),
+  lead:Object.keys(I.lead).sort().map(k=>({k,n:nm2(k),t:I.lead[k]})),
+  con:Object.keys(I.con).sort().map(k=>({k,n:nm2(k," (contact)"),t:I.con[k]}))}}
+/* what the field lists depend on: settings, the scanned keys, and who is looking */
+const catKey=()=>[cfg,_fiVer,myRank(),isAdmin],sameKey=(a,b)=>!!a&&a.length===b.length&&a.every((x,i)=>x===b[i]);
+const fmtAny=v=>v===undefined||v===null?"":Array.isArray(v)?v.map(fmtAny).filter(Boolean).join(", "):typeof v==="object"?JSON.stringify(v):String(v);
+const allPhones=l=>contactsOf(l).flatMap(c=>[c.phone,...(c.otherPhones||[])]).filter(Boolean);
+const allEmails=l=>contactsOf(l).flatMap(c=>[c.email,...(c.otherEmails||[])]).filter(Boolean);
+const allLinks=l=>contactsOf(l).flatMap(c=>c.urls||[]).filter(Boolean);
+
 /* filtering
    A filter is {q, ids, mode:"and"|"or", rules:[rule or group]}.
    rule:  {f: field key, op, v, v2}     group: {g:1, mode:"and"|"or", rules:[rules]}
@@ -485,7 +523,8 @@ const FNEG={ncontains:"contains",isnot:"is",empty:"nempty",never:"nempty",ne:"eq
 /* what kind of value box an operator needs */
 const vKind=(t,op)=>["empty","nempty","never"].includes(op)||t==="task"?"none":t==="choice"?"list":t==="date"?(["last","notlast","ago"].includes(op)?"days":op==="between"?"dates":"date"):op==="between"?"range":"one";
 let _fdK=null,_fdM=null,_fdL=null;
-function fdefs(){if(_fdK===cfg&&_fdL)return _fdL;_fdK=cfg;
+function fdefs(){fieldIndex();const key=catKey();if(_fdL&&sameKey(_fdK,key))return _fdL;_fdK=key;
+ const X=extraKeys(),xt=t=>t==="num"?"num":t==="date"?"date":"text",flat=a=>a.flat(2);
  const ccv=f=>l=>contactsOf(l).map(c=>(c.custom||{})[f.k]),cft=f=>f.type==="number"?"num":f.type==="date"?"date":f.type==="select"?"choice":"text",fo=f=>()=>[["","(empty)"],...(f.options||[]).map(o=>[o,o])];
  _fdL=[
   {k:"name",n:"Lead name",t:"text",g:l=>l.name},
@@ -496,7 +535,7 @@ function fdefs(){if(_fdK===cfg&&_fdL)return _fdL;_fdK=cfg;
   {k:"source",n:"Source",t:"choice",g:l=>l.source||"",o:()=>[["","No source"],...allSources().map(s=>[s,s])]},
   {k:"value",n:"Value",t:"num",z:1,g:l=>l.value},
   {k:"url",n:"Website",t:"text",g:l=>l.url},
-  {k:"desc",n:"Description",t:"text",g:l=>l.desc},
+  {k:"desc",n:"Notes (description)",t:"text",g:l=>l.desc},
   {k:"address",n:"Address",t:"text",g:l=>l.address},
   {k:"street",n:"Street",t:"text",g:l=>l.street},
   {k:"city",n:"City",t:"text",g:l=>l.city},
@@ -508,14 +547,25 @@ function fdefs(){if(_fdK===cfg&&_fdL)return _fdL;_fdK=cfg;
   {k:"lastCall",n:"Last call",t:"date",g:l=>touches(l.id).call},
   {k:"lastEmail",n:"Last email sent",t:"date",g:l=>touches(l.id).email},
   {k:"emailOpened",n:"Email opened",t:"date",g:l=>touches(l.id).open},
+  {k:"wonAt",n:"Won date",t:"date",g:l=>l.wonAt},
   {k:"task",n:"Tasks",t:"task"},
+  {k:"nextDue",n:"Next task due",t:"date",g:l=>(openTasksFor(l.id)[0]||{}).due},
+  {k:"createdBy",n:"Created by",t:"choice",g:l=>l.createdBy||"",o:()=>[["","Nobody / import"],...ownerIds().map(i=>[i,(i===me&&user?"Me – ":"")+nm(i)])]},
+  {k:"closeId",n:"Close ID",t:"text",g:l=>l.closeId},
   {k:"ncontacts",n:"Number of contacts",t:"num",g:l=>contactsOf(l).length},
-  ...fields().map(f=>({k:"c:"+f.k,n:f.n||f.k,grp:"Custom lead fields",t:cft(f),g:l=>(l.custom||{})[f.k],o:fo(f)})),
+  ...fields().filter(seeF).map(f=>({k:"c:"+f.k,n:fLabel(f),grp:"Custom lead fields",t:cft(f),g:l=>(l.custom||{})[f.k],o:fo(f)})),
+  ...X.cust.map(x=>({k:"c:"+x.k,n:x.n,grp:"Other lead fields (in the data)",t:xt(x.t),m:x.t==="list"?1:0,g:x.t==="list"?l=>flat([(l.custom||{})[x.k]??[]]):l=>(l.custom||{})[x.k]})),
+  ...X.lead.map(x=>({k:"x:"+x.k,n:x.n,grp:"Other lead fields (in the data)",t:xt(x.t),m:x.t==="list"?1:0,g:x.t==="list"?l=>flat([l[x.k]??[]]):l=>l[x.k]})),
   {k:"cname",n:"Contact name",grp:"Contacts",t:"text",m:1,g:l=>contactsOf(l).map(c=>c.name)},
   {k:"ctitle",n:"Contact title",grp:"Contacts",t:"text",m:1,g:l=>contactsOf(l).map(c=>c.title)},
   {k:"cemail",n:"Contact email",grp:"Contacts",t:"text",m:1,g:l=>contactsOf(l).flatMap(c=>[c.email,...(c.otherEmails||[])])},
   {k:"cphone",n:"Contact phone",grp:"Contacts",t:"text",m:1,ph:1,g:l=>contactsOf(l).flatMap(c=>[c.phone,...(c.otherPhones||[])])},
-  ...cfields().map(f=>({k:"cc:"+f.k,n:"Contact: "+(f.n||f.k),grp:"Contacts",t:cft(f),m:1,g:ccv(f),o:fo(f)}))];
+  {k:"cophone",n:"Contact other phones",grp:"Contacts",t:"text",m:1,ph:1,g:l=>contactsOf(l).flatMap(c=>c.otherPhones||[])},
+  {k:"coemail",n:"Contact other emails",grp:"Contacts",t:"text",m:1,g:l=>contactsOf(l).flatMap(c=>c.otherEmails||[])},
+  {k:"clinks",n:"Contact links",grp:"Contacts",t:"text",m:1,g:allLinks},
+  ...cfields().filter(seeF).map(f=>({k:"cc:"+f.k,n:"Contact: "+fLabel(f),grp:"Contacts",t:cft(f),m:1,g:ccv(f),o:fo(f)})),
+  ...X.ccust.map(x=>({k:"cc:"+x.k,n:"Contact: "+x.n.replace(/ \(contact\)$/,""),grp:"Contacts",t:xt(x.t),m:1,g:l=>flat(contactsOf(l).map(c=>(c.custom||{})[x.k]))})),
+  ...X.con.map(x=>({k:"cx:"+x.k,n:"Contact: "+x.n.replace(/ \(contact\)$/,""),grp:"Contacts",t:xt(x.t),m:1,g:l=>flat(contactsOf(l).map(c=>c[x.k]))}))];
  _fdM=new Map(_fdL.map(d=>[d.k,d]));return _fdL}
 const fdef=k=>{fdefs();return _fdM.get(k)};
 /* old fixed filters -> rules */
@@ -713,8 +763,13 @@ function setPref(k,v){prefs();if(v===undefined||v===null)delete PREFS[k];else PR
 const BASE_COLS=[["name","Lead",230],["contact","Contact",170],["title","Contact title",150],["phone","Phone",160],["email","Email",220],["status","Status",180],["stage","Stage",160],["value","Value",110],["owner","Owner",160],["source","Source",160],["tags","Tags",170],["lastContact","Last contact",130],["lastCall","Last Call Date",120],["lastEmail","Last Email Date",120],["emailOpened","Email Opened",120],["next","Next task",220],["created","Create Date",110],["updated","Edit Date",110],["url","Website",200],["address","Address",240],["street","Street",200],["city","City",140],["state","State",80],["zip","Zip",90],["desc","Notes",240],["ncontacts","Contacts",100]];
 const STD_COLS=["name","status","contact","phone","email","stage","value","owner","tags","lastContact","next","lastCall","lastEmail","emailOpened","created","updated"];
 const DATE_COLS=new Set(["lastCall","lastEmail","emailOpened","created","updated"]);
-function allCols(){return[...BASE_COLS,...fields().filter(f=>canSeeF(f)&&!f.hidden).map(f=>["c:"+f.k,f.n,160]),...cfields().filter(f=>canSeeF(f)&&!f.hidden).map(f=>["cc:"+f.k,f.n+" (contact)",160])]}
-const colMeta=()=>Object.fromEntries(allCols().map(([k,n,w])=>[k,{n,w}]));
+const MORE_COLS=[["ophones","Other phones",200],["oemails","Other emails",220],["links","Contact links",220],["cnames","All contacts",220],["wonAt","Won date",110],["createdBy","Created by",150],["closeId","Close ID",170]];
+/* every column: built-in ones, custom fields from Settings this person may see, then keys found in the data */
+function allCols(){const X=extraKeys();return[...BASE_COLS,...MORE_COLS,...fields().filter(seeF).map(f=>["c:"+f.k,fLabel(f),160]),...X.cust.map(x=>["c:"+x.k,x.n,160]),...X.lead.map(x=>["x:"+x.k,x.n,160]),
+ ...cfields().filter(seeF).map(f=>["cc:"+f.k,fLabel(f," (contact)"),160]),...X.ccust.map(x=>["cc:"+x.k,x.n,160]),...X.con.map(x=>["cx:"+x.k,x.n,160])]}
+const xDate=k=>{const I=fieldIndex();return k.startsWith("x:")?I.lead[k.slice(2)]==="date":k.startsWith("c:")?I.cust[k.slice(2)]==="date":false};
+let _cmK=null,_cmV=null;
+const colMeta=()=>{fieldIndex();const key=catKey();if(!_cmV||!sameKey(_cmK,key)){_cmK=key;_cmV=Object.fromEntries(allCols().map(([k,n,w])=>[k,{n,w}]))}return _cmV};
 function normCols(list){const m=colMeta();let out=(list||[]).filter(c=>c&&m[c.k]).map(c=>({k:c.k,w:Math.max(60,+c.w||m[c.k].w)}));if(!out.some(c=>c.k==="name"))out.unshift({k:"name",w:m.name.w});return out}
 const stdCols=()=>normCols(STD_COLS.map(k=>({k})));
 const teamCols=()=>cfg&&Array.isArray(cfg.leadColumns)&&cfg.leadColumns.length?normCols(cfg.leadColumns):null;
@@ -744,10 +799,20 @@ function cellHTML(l,k){const p=primary(l);
   case"url":return l.url&&/^https?:\/\//i.test(l.url)?`<a href="${esc(l.url)}" target="_blank" rel="noopener" style="color:var(--teal)">${esc(l.url.replace(/^https?:\/\/(www\.)?/i,""))}</a>`:esc(l.url||"");
   case"address":return esc(l.address||"");case"street":case"city":case"state":case"zip":return esc(l[k]||"");case"desc":return esc(l.desc||"");case"ncontacts":return String(contactsOf(l).length);
  }
- if(k.startsWith("c:"))return esc((l.custom||{})[k.slice(2)]??"");
- if(k.startsWith("cc:"))return esc((p.custom||{})[k.slice(3)]??"");
+ switch(k){
+  case"ophones":return esc(allPhones(l).filter(x=>x!==p.phone).map(showPhone).join(", "));case"oemails":return esc(allEmails(l).filter(x=>x!==p.email).join(", "));
+  case"links":return allLinks(l).map(u=>/^https?:\/\//i.test(u)?`<a href="${esc(u)}" target="_blank" rel="noopener" style="color:var(--teal)">${esc(u.replace(/^https?:\/\/(www\.)?/i,""))}</a>`:esc(u)).join(", ");
+  case"cnames":return esc(contactsOf(l).map(c=>c.name).filter(Boolean).join(", "));case"wonAt":return dCell(l.wonAt);
+  case"createdBy":return l.createdBy?esc(nm(l.createdBy)):"";case"closeId":return esc(l.closeId||"");}
+ if(k.startsWith("c:")){const v=(l.custom||{})[k.slice(2)];return typeof v==="number"&&xDate(k)?dCell(v):esc(fmtAny(v))}
+ if(k.startsWith("x:")){const v=l[k.slice(2)];return typeof v==="number"&&xDate(k)&&v>1e11?dCell(v):esc(fmtAny(v))}
+ if(k.startsWith("cc:"))return esc(fmtAny((p.custom||{})[k.slice(3)]));
+ if(k.startsWith("cx:"))return esc(fmtAny(p[k.slice(3)]));
  return ""}
-function sortVal(l,k){const p=primary(l);if(k.startsWith("c:")){const v=(l.custom||{})[k.slice(2)];return typeof v==="number"?v:String(v??"").toLowerCase()}if(k.startsWith("cc:"))return String((p.custom||{})[k.slice(3)]??"").toLowerCase();switch(k){case"status":return statusOf(l).toLowerCase();case"title":return(p.title||"").toLowerCase();case"source":return(l.source||"").toLowerCase();case"created":return l.createdAt||0;case"updated":return l.updatedAt||0;case"url":return(l.url||"").toLowerCase();case"address":return(l.address||"").toLowerCase();case"street":case"city":case"state":case"zip":return String(l[k]||"").toLowerCase();case"desc":return(l.desc||"").toLowerCase();case"ncontacts":return contactsOf(l).length;case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"lastCall":return touches(l.id).call;case"lastEmail":return touches(l.id).email;case"emailOpened":return touches(l.id).open;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
+function sortVal(l,k){const p=primary(l);
+ if(k.startsWith("x:")){const v=l[k.slice(2)];return typeof v==="number"?v:fmtAny(v).toLowerCase()}if(k.startsWith("cx:"))return fmtAny(p[k.slice(3)]).toLowerCase();
+ switch(k){case"ophones":return allPhones(l).filter(x=>x!==p.phone).join(",");case"oemails":return allEmails(l).filter(x=>x!==p.email).join(",").toLowerCase();case"links":return allLinks(l).join(",").toLowerCase();
+  case"cnames":return contactsOf(l).map(c=>c.name).join(",").toLowerCase();case"wonAt":return l.wonAt||0;case"createdBy":return l.createdBy?nm(l.createdBy).toLowerCase():"";case"closeId":return l.closeId||""}if(k.startsWith("c:")){const v=(l.custom||{})[k.slice(2)];return typeof v==="number"?v:String(v??"").toLowerCase()}if(k.startsWith("cc:"))return String((p.custom||{})[k.slice(3)]??"").toLowerCase();switch(k){case"status":return statusOf(l).toLowerCase();case"title":return(p.title||"").toLowerCase();case"source":return(l.source||"").toLowerCase();case"created":return l.createdAt||0;case"updated":return l.updatedAt||0;case"url":return(l.url||"").toLowerCase();case"address":return(l.address||"").toLowerCase();case"street":case"city":case"state":case"zip":return String(l[k]||"").toLowerCase();case"desc":return(l.desc||"").toLowerCase();case"ncontacts":return contactsOf(l).length;case"contact":return(p.name||"").toLowerCase();case"phone":return p.phone||"";case"email":return(p.email||"").toLowerCase();case"stage":return stages().findIndex(s=>s.k===l.stage);case"value":return +l.value||0;case"owner":return nm(l.owner).toLowerCase();case"tags":return(l.tags||[]).join(",");case"lastContact":return l.lastContact||0;case"lastCall":return touches(l.id).call;case"lastEmail":return touches(l.id).email;case"emailOpened":return touches(l.id).open;case"next":return(openTasksFor(l.id)[0]||{}).due||"9999";case"name":return(l.name||"").toLowerCase();default:return l[k]||0}}
 function colPopHTML(){const cur=curCols(),on=new Set(cur.map(c=>c.k)),all=allCols();
  return `<div class="colpop" role="dialog" aria-label="Choose columns"><div class="colhead"><b>Columns</b><span class="mute" style="font-size:13px">${on.size} shown · drag headers to reorder · drag edges to resize</span></div>
  <input type="search" placeholder="Find a field…" data-colq aria-label="Find a field" value="${esc(colQ)}">
