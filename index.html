@@ -319,7 +319,7 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
   <div id="iStep3" style="display:none">
    <div id="iSum"></div>
    <div class="scroll" style="max-height:340px;margin-top:10px"><table class="map"><thead><tr><th>Lead</th><th>Street</th><th>City</th><th>State</th><th>Zip</th><th>Emails</th><th>Action</th></tr></thead><tbody id="iPrev"></tbody></table></div>
-   <div class="btns" style="margin-top:14px"><button class="ghost" id="iBack2">Back</button><button class="pri" id="iGo">Import</button><span class="mute" id="iProg" style="align-self:center"></span></div>
+   <div class="btns" style="margin-top:14px"><button class="ghost" id="iBack2">Back</button><button class="pri" id="iGo">Import</button><button class="ghost" id="iMin" style="display:none" title="Keep importing in the background">Minimize</button><span class="mute" id="iProg" style="align-self:center"></span></div>
   </div>
  </div>
 </div>
@@ -353,6 +353,7 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
 <datalist id="tagList"></datalist><datalist id="srcList"></datalist>
 <div id="toast" role="status"><span id="tMsg"></span><button id="tUndo" class="sm">Undo</button></div>
 
+<div id="impPill" style="display:none;position:fixed;left:20px;bottom:20px;z-index:60;align-items:center;gap:10px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 14px;box-shadow:0 6px 24px rgba(0,0,0,.35)"><span id="impPillTxt">Importing leads…</span><button class="sm" id="impPillShow">Show</button></div>
 <script>
 {
 const DEF_STAGES=[{k:"new",n:"New",c:"#3b4fd8",t:"open"},{k:"contacted",n:"Contacted",c:"#6f86ff",t:"open"},{k:"qualified",n:"Qualified",c:"#4fc1c6",t:"open"},{k:"proposal",n:"Proposal",c:"#f7e463",t:"open"},{k:"won",n:"Won",c:"#7ee08a",t:"won"},{k:"lost",n:"Lost",c:"#e8452c",t:"lost"}];
@@ -900,7 +901,7 @@ document.querySelectorAll("#drawer .rz").forEach(hd=>hd.addEventListener("pointe
 const winRO=new ResizeObserver(()=>{if(WIN.mode==="win"&&$("drawer").classList.contains("open")&&innerWidth>=700){const r=winSheet().getBoundingClientRect();if(Math.abs(r.width-WIN.w)>2||Math.abs(r.height-(WIN.h||0))>2){WIN.w=r.width;WIN.h=r.height;LS.set("win",WIN)}}});winRO.observe(winSheet());
 window.addEventListener("resize",()=>{if($("drawer").classList.contains("open"))applyWin()});
 function openOv(id){if(id==="drawer")applyWin();$(id).classList.add("open");$(id).setAttribute("aria-hidden","false")}
-function closeOv(id,fromRoute){$(id).classList.remove("open");$(id).setAttribute("aria-hidden","true");if(id==="drawer"){cur=null;if(!fromRoute&&location.hash.startsWith("#lead-"))location.hash="#"+view}}
+function closeOv(id,fromRoute){$(id).classList.remove("open");$(id).setAttribute("aria-hidden","true");if(id==="imp")impShowPill();if(id==="drawer"){cur=null;if(!fromRoute&&location.hash.startsWith("#lead-"))location.hash="#"+view}}
 function drawDates(l){const el=$("dDates");if(!el)return;if(!l||!l.id){el.innerHTML="";return}
  const t=touches(l.id),f=x=>x?dShort(x):"—",row=(n,v,tip)=>`<span${tip?` title="${esc(tip)}"`:""}>${n}: <b>${v}</b></span>`;
  el.innerHTML=row("Last call",f(t.call),t.call&&when(t.call))+row("Last email",f(t.email),t.email&&when(t.email))+row("Email opened",t.open?f(t.open):t.email?"Not yet":"—",t.open&&when(t.open))+row("Created",f(l.createdAt),l.createdAt&&when(l.createdAt))+row("Edited",f(l.updatedAt),l.updatedAt&&when(l.updatedAt))}
@@ -1012,10 +1013,6 @@ function splitEmails(v){let s=String(v||"");try{s=decodeURIComponent(s)}catch(e)
   if(!EMAIL_RE.test(e)||JUNK_EMAIL.test(e)){bad.push(e);continue}if(!ok.includes(e))ok.push(e)}return{ok,bad}}
 const splitPhones=v=>String(v||"").split(/\s*[;|\/\n]\s*|,\s*(?=[\d(+])/).map(x=>x.trim()).filter(x=>x.replace(/\D/g,"").length>=7);
 const TOLL_FREE=/^(800|833|844|855|866|877|888)/;
-const hostOf=u=>{try{return new URL(/^https?:/i.test(u)?u:"http://"+u).hostname.replace(/^www\./,"").toLowerCase()}catch(e){return""}};
-const rootDom=h=>String(h||"").split(".").slice(-2).join(".");
-function nameInDomain(name,host){const d=(rootDom(host).split(".")[0]||"").replace(/[^a-z0-9]/g,"");
- return (String(name||"").toLowerCase().match(/[a-z0-9]+/g)||[]).some(w=>w.length>=3&&!/^(the|inc|llc|gas|station|store|food|mart|oil|usa|and|corp)$/.test(w)&&d.includes(w))}
 function addToContact(t,c){const em=[t.email,...(t.otherEmails||[])].filter(Boolean),ph=[t.phone,...(t.otherPhones||[])].filter(Boolean);
  for(const e of [c.email,...(c.otherEmails||[])].filter(Boolean))if(!em.includes(e))em.push(e);
  for(const p of [c.phone,...(c.otherPhones||[])].filter(Boolean))if(!ph.some(q=>q===p||(normPhone(q)&&normPhone(q)===normPhone(p))))ph.push(p);
@@ -1052,7 +1049,7 @@ async function readXlsx(buf){
 
 let iRows=[],iPlan=null;
 function impStep(n){$("iStep1").style.display=n===1?"":"none";$("iStep2").style.display=n===2?"":"none";$("iStep3").style.display=n===3?"":"none"}
-function openImport(){impStep(1);iPlan=null;$("iPaste").value="";$("iFile").value="";$("iProg").textContent="";$("iGo").disabled=false;openOv("imp");loadPeople()}
+function openImport(){if(impRun&&impRun.running){openOv("imp");impStep(3);impPillUpdate();return}impStep(1);iPlan=null;$("iPaste").value="";$("iFile").value="";$("iProg").textContent="";$("iGo").disabled=false;openOv("imp");loadPeople()}
 $("iFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;
  if(/\.xlsx$/i.test(f.name)||/spreadsheetml/.test(f.type)){
   try{const rows=await readXlsx(await f.arrayBuffer());$("iPaste").value=rows.map(r=>r.map(csvCell).join(",")).join("\n");toast(`Read ${Math.max(0,rows.length-1)} rows from ${f.name}`)}
@@ -1069,7 +1066,6 @@ $("iBack2").onclick=()=>{$("iGo").disabled=false;impStep(2)};
 
 /* Turn the file into one lead per real-world place, then compare with the CRM. Nothing is saved here. */
 function impBuild(map){
- const H=iRows[0].map(h=>String(h||"").trim().toLowerCase()),wtCol=H.indexOf("website_type");
  const ownerByName=new Map([...Object.entries(names)].map(([i,n])=>[String(n).toLowerCase(),i]));
  const stageByName=new Map(stages().flatMap(s=>[[s.n.toLowerCase(),s.k],[s.k,s.k]]));
  const st={rows:0,noName:0,dropped:0,addrPartial:0},recs=[];
@@ -1084,13 +1080,7 @@ function impBuild(map){
    else if(m==="tags")rec.tags.push(...v.split(/[,;|]/).map(s=>s.trim()).filter(Boolean));else if(m==="value")rec.value=+v.replace(/[^\d.-]/g,"")||0;else if(m==="note")note=v;else rec[m]=v});
   st.rows++;
   if(!c.name&&(first||last))c.name=[first,last].filter(Boolean).join(" ");
-  // Lead Finder files say whether the website is the business's own; emails scraped from directory/chain sites aren't theirs.
-  const wt=wtCol>=0?String(r[wtCol]||"").trim().toLowerCase():"";
-  if(emails.length&&wt&&wt!=="own site"){st.dropped+=emails.length;emails=[]}
-  // A long list from a site that isn't the business's (U-Haul page, property manager, city site) isn't theirs either.
-  if(emails.length>10&&rec.url){const h=hostOf(rec.url);
-   if(!nameInDomain(rec.name||c.name,h)){st.dropped+=emails.length;emails=[]}
-   else{const keep=emails.filter(e=>rootDom(e.split("@")[1])===rootDom(h));st.dropped+=emails.length-keep.length;emails=keep}}
+  // Every real email in the file is kept, wherever it was found. Only broken or placeholder addresses are left out (in splitEmails).
   const pa=rec.address?parseAddress(rec.address):{street:"",city:"",state:"",zip:""};
   const A={street:rec.street||pa.street,city:rec.city||pa.city,state:stateCode(rec.state)||(rec.state||"").trim()||pa.state,zip:fixZip(rec.zip)||pa.zip};
   const address=rec.address||[A.street,A.city,[A.state,A.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
@@ -1162,7 +1152,7 @@ $("iReview").onclick=()=>{
   <li>${isNew.toLocaleString()} new lead${isNew===1?"":"s"}</li>
   <li>${found.toLocaleString()} already in the CRM: ${P.dup==="skip"?"skipped":P.dup==="merge"?"new contacts and empty fields added to the existing lead":"imported anyway"}</li>
   <li>${combined.toLocaleString()} row${combined===1?" was":"s were"} the same place as another row and combined into one lead</li>
-  <li>${withE.length.toLocaleString()} leads get ${nE.toLocaleString()} emails${st.dropped?`; ${st.dropped.toLocaleString()} junk or directory-site emails left out`:""}</li>
+  <li>${withE.length.toLocaleString()} leads get ${nE.toLocaleString()} emails${st.dropped?`; ${st.dropped.toLocaleString()} broken or placeholder emails left out (e.g. email@website.com)`:""}</li>
   ${st.addrPartial?`<li>${st.addrPartial.toLocaleString()} addresses were incomplete; the parts found were filled in</li>`:""}
   ${st.noName?`<li>${st.noName.toLocaleString()} rows had no name or email and are skipped</li>`:""}</ul>`;
  const show=G.slice().sort((a,b)=>(!!b.match-!!a.match)||(b.rows-a.rows)).slice(0,300);
@@ -1170,24 +1160,41 @@ $("iReview").onclick=()=>{
   +(G.length>show.length?`<tr><td colspan="7" class="mute">…and ${(G.length-show.length).toLocaleString()} more</td></tr>`:"");
  $("iGo").textContent=`Import ${willSave.toLocaleString()} lead${willSave===1?"":"s"}`;$("iGo").disabled=!willSave;impStep(3)};
 
-$("iGo").onclick=async()=>{const P=iPlan;if(!P)return;
- $("iGo").disabled=true;
- const tag=$("iTag").value.trim(),now=Date.now(),total=P.groups.length;let n=0,merged=0,skipped=0;
- for(const g of P.groups){
+/* The save runs on its own, not tied to the dialog: closing or minimizing the dialog doesn't stop it.
+   Only closing or reloading the tab would, so the page asks first while an import is running. */
+let impRun=null;
+function impPillUpdate(){const R=impRun,el=$("impPill");if(!el)return;
+ const open=$("imp").classList.contains("open");
+ if(!R||!R.running||open){el.style.display="none";}
+ else{el.style.display="flex";$("impPillTxt").textContent=`Importing leads… ${R.done.toLocaleString()} of ${R.total.toLocaleString()}`}
+ if(R&&R.running)$("iProg").textContent=`Saving ${R.done.toLocaleString()} of ${R.total.toLocaleString()}…`}
+function impShowPill(){impPillUpdate()}
+window.addEventListener("beforeunload",e=>{if(impRun&&impRun.running){e.preventDefault();e.returnValue=""}});
+$("iMin").onclick=()=>closeOv("imp");
+$("impPillShow").onclick=()=>{openOv("imp");impStep(3);impPillUpdate()};
+$("iGo").onclick=async()=>{const P=iPlan;if(!P||(impRun&&impRun.running))return;
+ const tag=$("iTag").value.trim(),now=Date.now(),G=P.groups;
+ const R=impRun={running:true,total:G.length,done:0,n:0,merged:0,skipped:0,failed:0,stopped:false};
+ $("iGo").disabled=true;$("iBack2").style.display="none";$("iMin").style.display="";impPillUpdate();
+ const save=async(path,data)=>{for(let t=0;;t++){try{return await db.doc(path).set(data)}catch(e){if(t>=2)throw e;await new Promise(r=>setTimeout(r,1500*(t+1)))}}};
+ const one=async g=>{
   if(tag)g.tags.push(tag);g.tags=[...new Set(g.tags)];
   const {notes,match,loc,z,rows,names,ph,emails,base,...d}=g;
-  try{
-   if(match&&P.dup==="skip"){skipped++}
-   else if(match&&P.dup==="merge"){const cs=contactsOf(match).map(c=>({...c}));d.contacts.forEach(c=>mergeContact(cs,c));
-    const upd={...strip(match),contacts:cs,tags:[...new Set([...(match.tags||[]),...d.tags])],custom:{...d.custom,...(match.custom||{})},updatedAt:Date.now()};
-    for(const f of ["url","desc","source","address","street","city","state","zip"])if(!upd[f]&&d[f])upd[f]=d[f];
-    await putLead(match.id,upd);merged++}
-   else{const id=uid();await putLead(id,{...d,createdAt:now,createdBy:me||"",updatedAt:now,wonAt:stg(d.stage).t==="won"?now:0,lastContact:0});
-    for(const t of notes)await db.doc("activities/"+uid()).set({leadId:id,type:"note",text:t,outcome:"",by:me||"",at:now});n++}
-  }catch(e){toast("Import stopped: couldn't save. You may only have view access.");break}
-  if((n+merged+skipped)%10===0)$("iProg").textContent=`${n+merged+skipped} of ${total}…`;
- }
- iPlan=null;$("iProg").textContent="";closeOv("imp");toast(`Imported ${n} new lead${n===1?"":"s"}${merged?`, updated ${merged}`:""}${skipped?`, skipped ${skipped} already in the CRM`:""}`);location.hash="#leads";
+  if(match&&P.dup==="skip"){R.skipped++;return}
+  if(match&&P.dup==="merge"){const cs=contactsOf(match).map(c=>({...c}));d.contacts.forEach(c=>mergeContact(cs,c));
+   const upd={...strip(match),contacts:cs,tags:[...new Set([...(match.tags||[]),...d.tags])],custom:{...d.custom,...(match.custom||{})},updatedAt:Date.now()};
+   for(const f of ["url","desc","source","address","street","city","state","zip"])if(!upd[f]&&d[f])upd[f]=d[f];
+   await save("leads/"+match.id,upd);R.merged++;return}
+  const id=uid();await save("leads/"+id,{...d,createdAt:now,createdBy:me||"",updatedAt:now,wonAt:stg(d.stage).t==="won"?now:0,lastContact:0});
+  for(const t of notes)await save("activities/"+uid(),{leadId:id,type:"note",text:t,outcome:"",by:me||"",at:now});R.n++};
+ // A few saves at a time: much faster than one by one, and still gentle on the server.
+ let next=0;const worker=async()=>{while(!R.stopped&&next<G.length){const g=G[next++];
+  try{await one(g)}catch(e){R.failed++;if(R.failed>=10&&R.n+R.merged===0){R.stopped=true}}
+  R.done++;if(R.done%5===0||R.done===R.total)impPillUpdate()}};
+ await Promise.all(Array.from({length:4},worker));
+ R.running=false;iPlan=null;$("iProg").textContent="";$("iBack2").style.display="";$("iMin").style.display="none";impPillUpdate();closeOv("imp");
+ const msg=`Imported ${R.n.toLocaleString()} new lead${R.n===1?"":"s"}${R.merged?`, updated ${R.merged.toLocaleString()}`:""}${R.skipped?`, skipped ${R.skipped.toLocaleString()} already in the CRM`:""}`;
+ toast(R.stopped?"Import stopped: couldn't save. You may only have view access.":R.failed?`${msg}. ${R.failed} couldn't be saved; import the same file again to add them.`:msg);location.hash="#leads";
 };
 async function exportCSV(){
  const L=view==="settings"?leads:filtered(),fs=fields(),max=Math.max(1,...L.map(l=>contactsOf(l).length));
