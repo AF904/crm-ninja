@@ -225,6 +225,7 @@ class DialerCampaign(models.Model):
     ai_book_link = models.CharField(max_length=500, blank=True, help_text="Meeting link to use when the host's calendar can't make one (e.g. a Zoom room).")
     ai_callback_calendar = models.BooleanField(default=False, help_text="Callbacks the AI agrees to also go on the calendar (they stay tasks too).")
     ai_concurrent = models.PositiveSmallIntegerField(default=3, help_text="Most AI calls at the same time (AI mode paces by this instead of ready agents).")
+    quick = models.BooleanField(default=False, help_text="A one-person calling list started from the Leads or Calls list (Start calling).")
     cur_ratio = models.FloatField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

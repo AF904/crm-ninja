@@ -102,6 +102,13 @@ main{max-width:none;margin:auto;padding:10px 16px 60px}
 .meta{color:var(--mute);font-size:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .due{color:var(--yel)}
 .empty{color:var(--mute);font-size:14px;padding:8px 4px}
+@media(min-width:1100px){
+ body.dl-embed #drawer:not(.win){pointer-events:none}
+ body.dl-embed #drawer:not(.win) .shade{display:none}
+ body.dl-embed #drawer:not(.win) .sheet{pointer-events:auto;top:var(--dl-top,0px);width:min(46vw,760px)!important;box-shadow:-12px 0 40px #0006}
+ body.dl-embed:has(#drawer.open:not(.win)) #dl-root{margin-right:calc(min(46vw,760px) + 8px)}
+ body.dl-embed:has(#drawer.open:not(.win)) .dl-wrap{grid-template-columns:minmax(0,1fr)}
+}
 .lwrap{display:grid;grid-template-columns:280px minmax(0,1fr);gap:16px}
 .pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0;font-size:14px}.pager span{color:var(--mute)}.pager label{margin-left:auto;display:flex;align-items:center;gap:6px}.pager select{width:auto;min-height:32px;font-size:13px;padding:2px 6px}
 @media(max-width:900px){.lwrap{grid-template-columns:minmax(0,1fr)}}
@@ -566,7 +573,7 @@ function renderList(M){
    :`<div class="gi" draggable="true" data-gid="${esc(v.id)}"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${v.visibility==="private"?`<span title="Only you can see this">🔒 </span>`:""}${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span>${groupCount(v)}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`).join("")}
   ${list.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
  </aside><div>${filterBar()}
- <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button><span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
+ <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button>${serverMode&&window.PhoneUI&&L.length?`<button class="sm pri" data-qcall title="Call these leads one after another, in this order">📞 Start calling${visSel.length?` (${visSel.length} selected)`:""}</button>`:""}<span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
  ${visSel.length?`<div class="bulk"><b>${visSel.length} selected</b>
   <select id="bStage" aria-label="Move to stage">${stageOpts("","Move to stage…")}</select>
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
@@ -741,14 +748,14 @@ function customInputs(l){const n=hiddenCount(l);return `<label class="showall fu
  const dis=canEditF(f)?"":" disabled";
  if(f.type==="select")return `<label>${esc(f.n)}${lockTag(f)}<select data-cust="${esc(f.k)}"${dis}><option value=""></option>${(f.options||[]).map(o=>`<option ${o===v?"selected":""}>${esc(o)}</option>`).join("")}</select></label>`;
  return `<label>${esc(f.n)}${lockTag(f)}<input data-cust="${esc(f.k)}" type="${f.type==="number"?"number":f.type==="date"?"date":"text"}" value="${esc(v)}"${dis}></label>`}).join("")}
-async function openLead(id){
+async function openLead(id,opt){
  cur=id?leads.find(l=>l.id===id):null;formDirty=false;const l=cur||{stage:stages()[0].k,owner:me};showAllNow=!!l.showAllFields;actF="all";
  $("dName").textContent=cur?cur.name:"New lead";
  $("fStatus").innerHTML=statusOpts(statusOf(l));$("fName").value=l.name||"";$("fStage").innerHTML=stageOpts(stg(l.stage).k);$("fValue").value=l.value||"";$("fSource").value=l.source||"";$("fDesc").value=l.desc||"";$("fUrl").value=l.url||"";$("fAddr").value=l.address||"";$("fTags").value=(l.tags||[]).join(", ");
  $("fCustom").innerHTML=customInputs(l);
  const cs=contactsOf(l);$("fContacts").innerHTML=(cs.length?cs.map((c,i)=>contactRow(c,i)):[contactRow({},"new")]).join("");
  $("fDel").style.display=cur?"":"none";$("dMore").style.display=cur?"":"none";$("fSave").textContent=cur?"Save changes":"Create lead";
- $("fOwner").innerHTML=ownerOpts(l.owner||"");drawDetail();drawNav();if(cur&&window.CalUI)CalUI.leadBox(cur.id);const wasOpen=$("drawer").classList.contains("open");openOv("drawer");if(!wasOpen)setTimeout(()=>$("fName").focus(),30);
+ $("fOwner").innerHTML=ownerOpts(l.owner||"");drawDetail();drawNav();if(cur&&window.CalUI)CalUI.leadBox(cur.id);const wasOpen=$("drawer").classList.contains("open");openOv("drawer");if(!wasOpen&&!(opt&&opt.noFocus))setTimeout(()=>$("fName").focus(),30);
  await loadPeople();$("fOwner").innerHTML=ownerOpts($("fOwner").value||l.owner||"");
 }
 /* lead window: dock / floating / maximized */
@@ -994,6 +1001,7 @@ $("slForm").addEventListener("submit",async e=>{e.preventDefault();const name=$(
 
 document.addEventListener("click",async e=>{
  const t=e.target;
+ if(t.closest("[data-qcall]")){const ids=sel.size?navIds.filter(id=>sel.has(id)):navIds;PhoneUI.startCalling({leadIds:ids.slice(0,1000)},ids.length,sel.size?"selected leads":"leads");return}
  const pg=t.closest("[data-pg]");if(pg){const d=pg.dataset.pg;listPage=d==="first"?0:d==="prev"?Math.max(0,listPage-1):d==="next"?listPage+1:1e9;render();const sc=document.querySelector(".scroll");if(sc){sc.scrollTop=0;sc.scrollIntoView({block:"start"})}return}
  if(t.closest("[data-close]")){const ov=t.closest(".ov");if(ov)closeOv(ov.id);return}
  const eo=t.closest("[data-emopen]");if(eo&&window.EmailUI){EmailUI.openEmail(+eo.dataset.emopen);return}
@@ -1201,7 +1209,7 @@ async function start(){
  const lt=setTimeout(()=>{if(!ready.l)$("msg").textContent="Still waiting for your team's data. Check your connection, or make sure you're signed in to Claude."},10000);
  if(typeof claude==="undefined"){
   let m=null;try{const r=await fetch("/api/me",{credentials:"same-origin"});if(r.ok&&(r.headers.get("content-type")||"").includes("json"))m=await r.json();else if(r.status===401||r.status===403){location.href="/login/?next="+encodeURIComponent(location.pathname+location.hash);return}}catch(e){}
-  if(m){serverMode=true;meInfo=m;db=serverDb();user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render);for(const f of ["email.js","admin.js","phone.js","calendar.js"]){const es=document.createElement("script");es.src="/app/"+f;es.onload=()=>{if(["email","admin","phone","dialer","calendar"].includes(view))render();if(f==="calendar.js"&&cur&&window.CalUI)CalUI.leadBox(cur.id)};document.head.appendChild(es)}}
+  if(m){serverMode=true;meInfo=m;db=serverDb();user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render);for(const f of ["email.js","admin.js","phone.js","calendar.js"]){const es=document.createElement("script");es.src="/app/"+f;es.onload=()=>{if(["email","admin","phone","dialer","calendar"].includes(view)||(f==="phone.js"&&view==="leads"))render();if(f==="calendar.js"&&cur&&window.CalUI)CalUI.leadBox(cur.id)};document.head.appendChild(es)}}
   else{db=localDb();me="local";names.local="Me"}}
  else{
   try{db=await claude.use("db")}catch(e){db=null}
@@ -1217,7 +1225,7 @@ async function start(){
  sub("leads",r=>leads=r,"l");sub("tasks",r=>tasks=r);sub("activities",r=>acts=r);sub("views",r=>views=r);
  db.doc("config/main").onSnapshot(s=>{cfg=s.exists?s.data():null;if(view!=="settings"){draftStages=null;draftFields=null;draftCF=null}render()},()=>{});
 }
-window.CRM={esc,toast,api,matches,contactsOf,leadHref,filtered,stages,stg,nm,render:()=>render(),renderUsers:M=>renderUsers(M),orderedViews:()=>orderedViews(),blankF,logAct,fieldsCfg:()=>fields(),get users(){return people},get leads(){return leads},get views(){return views},get view(){return view},get me(){return me},get meInfo(){return meInfo},get isAdmin(){return isAdmin},get cur(){return cur}};
+window.CRM={openLead:(id,o)=>openLead(id,o),closeLead:()=>closeOv("drawer"),leadDirty:()=>!!(cur&&formDirty),esc,toast,api,matches,contactsOf,leadHref,filtered,stages,stg,nm,render:()=>render(),renderUsers:M=>renderUsers(M),orderedViews:()=>orderedViews(),blankF,logAct,fieldsCfg:()=>fields(),get users(){return people},get leads(){return leads},get views(){return views},get view(){return view},get me(){return me},get meInfo(){return meInfo},get isAdmin(){return isAdmin},get cur(){return cur}};
 start();
 }
 </script>

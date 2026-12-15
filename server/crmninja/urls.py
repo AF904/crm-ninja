@@ -98,6 +98,8 @@ urlpatterns = [
     path("api/dialer/agent/dispose", pv.agent_dispose),
     path("api/dialer/agent/hangup", pv.agent_hangup),
     path("api/dialer/agent/preview", pv.agent_preview),
+    path("api/dialer/agent/skip", pv.agent_skip),
+    path("api/dialer/quick", pv.quick_list),
     path("api/dialer/monitor", pv.monitor),
     path("api/dialer/monitor/<int:sid>", pv.monitor_force),
     # Twilio and voip.ms webhooks

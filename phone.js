@@ -271,7 +271,7 @@ function pCalls(P){
  P.innerHTML=`<section class="box"><form class="adm-bar" id="cF" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><input type="search" name="q" placeholder="Search names, numbers, notes" value="${esc(q.q||"")}" style="flex:1 1 220px;width:auto">
  <select name="mine" style="width:auto">${can("calls")?`<option value="">Everyone's calls</option>`:`<option value="">Calls I can see</option>`}<option value="1" ${q.mine?"selected":""}>My calls</option></select>
  <select name="status" style="width:auto"><option value="">Any result</option><option value="voicemail" ${q.status==="voicemail"?"selected":""}>Voicemails</option><option value="no-answer,busy,canceled" ${q.status==="no-answer,busy,canceled"?"selected":""}>Missed / no answer</option><option value="completed" ${q.status==="completed"?"selected":""}>Connected</option><option value="abandoned" ${q.status==="abandoned"?"selected":""}>Abandoned</option></select>
- <select name="kind" style="width:auto"><option value="">All kinds</option><option value="manual" ${q.kind==="manual"?"selected":""}>Phone</option><option value="inbound" ${q.kind==="inbound"?"selected":""}>Incoming</option><option value="dialer" ${q.kind==="dialer"?"selected":""}>Dialer</option></select><button class="ghost sm">Filter</button></form>
+ <select name="kind" style="width:auto"><option value="">All kinds</option><option value="manual" ${q.kind==="manual"?"selected":""}>Phone</option><option value="inbound" ${q.kind==="inbound"?"selected":""}>Incoming</option><option value="dialer" ${q.kind==="dialer"?"selected":""}>Dialer</option></select><button class="ghost sm">Filter</button>${d.total&&S.me.dialer?`<button type="button" class="sm pri" data-qcalls title="Call these numbers one after another, newest first">📞 Start calling (${Math.min(d.total,1000)})</button>`:""}</form>
  <div class="scroll"><table class="ph-list stack"><thead><tr><th></th><th>When</th><th>Who</th><th>Number</th><th>By</th><th>Result</th><th>Length</th><th>Recording</th><th></th></tr></thead><tbody>
  ${d.rows.map(r=>{const other=r.direction==="in"?r.from:r.to;return `<tr ${!r.seen?'style="background:#f7e46314"':""}><td>${r.direction==="in"?"↙":"↗"}${r.kind==="dialer"?" 🤖":""}</td><td data-l="When">${dt(r.at)}</td><td data-l="Who">${r.leadId?leadLink(r.leadId,r.contact?r.contact+" · "+r.leadName:r.leadName):esc(r.contact||"Unknown")}</td>
  <td data-l="Number">${esc(pretty(other))}</td><td data-l="By">${esc(r.user||"")}</td><td data-l="Result">${esc(r.disposition||r.statusLabel)}${r.campaign?`<br><small class="mute">${esc(r.campaign)}</small>`:""}</td><td data-l="Length">${r.duration?dur(r.duration):""}</td>
@@ -354,7 +354,7 @@ async function pDial(P){
  if(!S.agent||S.agent.state==="offline"){if(!S.camps)await loadCamps()}
  paintDial();
 }
-function paintDial(){const el=$q("#dl-dial");if(!el)return;const a=S.agent||{state:"offline"};
+function paintDial(){const el=$q("#dl-dial");if(!el)return;const a=S.agent||{state:"offline"};syncLead(a);
  if(a.state==="offline"){const run=(S.camps&&S.camps.campaigns||[]).filter(c=>c.status==="running");
   el.innerHTML=`<section class="box"><h3>Start dialing</h3><p class="mute">Pick a campaign. ${S.me.browserKind==="twilio"?"Put on your headset: your browser will ask to use the microphone.":S.me.browserKind==="practice"?"This is Practice mode: calls are pretend.":""}</p>
   ${run.length?run.map(c=>`<div class="pcard" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1"><h4 style="margin:0">${esc(c.name)}</h4><span class="mute" style="font-size:14px">${esc(c.modeLabel)} · ${c.agentsOn} agent${c.agentsOn===1?"":"s"} dialing${c.stats?` · ${c.stats.due} leads ready`:""}</span></div><button class="pri" data-join="${c.id}">Start dialing</button></div>`).join("")
@@ -365,28 +365,29 @@ function paintDial(){const el=$q("#dl-dial");if(!el)return;const a=S.agent||{sta
  const leadCard=L?leadHtml(L,c,a):"";
  el.innerHTML=`<div class="dl-state ${a.state}"><span class="big">${label}</span><span class="tm" data-since="${esc(a.since)}">${dur(since(a.since))}</span>${a.state==="paused"?`<span class="pill">${esc(a.pauseReason)}</span>`:""}${a.pauseAfter&&a.state!=="paused"?`<span class="pill">Pausing after this call</span>`:""}<span style="flex:1"></span>
  ${a.state==="paused"?`<button class="pri" data-astate="ready">Resume</button>`:a.state!=="connecting"?`<select data-apause style="width:auto;min-height:40px"><option value="">${a.state==="ready"?"Pause…":"Pause after this call…"}</option>${PAUSES.map(p=>`<option>${p}</option>`).join("")}</select>`:""}
+ ${canSkip(a)?`<button class="ghost" data-askip title="Skip this lead and go to the next (S)">Skip ⏭</button>`:""}
  ${a.state==="on_call"?`<button class="ghost" data-amute aria-pressed="${!!S.agentMuted}">${S.agentMuted?"🔇 Unmute":"🎙 Mute"}</button><button class="ghost" data-xfer>⇄ Transfer</button><button class="ph-end" data-ahang>Hang up</button>`:""}<button class="ghost" data-aleave>Sign out</button></div>
  <div class="dl-wrap"><div>
  ${a.state==="ready"&&!L&&c.mode!=="preview"?`<section class="box" style="text-align:center;padding:40px 20px"><div style="font-size:44px">🎧</div><h3>Waiting for a live person</h3><p class="mute">The dialer is calling ${st.agents?"":""}for you. When someone answers you'll hear them and their lead opens here.</p></section>`:""}
  ${a.state==="connecting"?`<section class="box" style="text-align:center;padding:40px 20px"><p class="mute">Connecting… If your browser asks to use the microphone, click Allow.</p><button class="ghost" data-areconnect>Try again</button></section>`:""}
- ${leadCard}
- ${a.state==="wrap"||a.state==="on_call"?`<section class="box" style="margin-top:14px"><h3>Disposition ${a.state==="on_call"?`<small class="mute" style="font-size:14px">(picking one hangs up)</small>`:""}</h3><div class="dl-disp">${disp.map((d,i)=>`<button data-disp="${esc(d.k)}" class="${S.pick===d.k?"sel":""}">${esc(d.n)}${i<9?`<kbd>${i+1}</kbd>`:""}</button>`).join("")}</div>
+ ${a.state==="wrap"||a.state==="on_call"?`<section class="box" style="margin-bottom:14px"><h3>${a.state==="wrap"?"How did it go?":"Result"} <small class="mute" style="font-size:14px">${a.state==="wrap"?"click one: it's saved and the next call starts":"pick one, then Save and hang up"}</small></h3><div class="dl-disp">${disp.map((d,i)=>`<button data-disp="${esc(d.k)}" class="${S.pick===d.k?"sel":""}">${esc(d.n)}${i<9?`<kbd>${i+1}</kbd>`:""}</button>`).join("")}</div>
   <form id="dl-dispf" class="ce-form" style="max-width:none"><label>Notes<textarea name="notes" rows="3">${esc(S.dnotes||"")}</textarea></label>
   ${S.pick&&(disp.find(d=>d.k===S.pick)||{}).callback?`<label>Call back at<input type="datetime-local" name="callbackAt" required value="${esc(S.cbAt||defCb())}"></label>`:""}
   <label class="cb"><input type="checkbox" name="pauseAfter" ${a.pauseAfter?"checked":""}> Pause after this call</label>
   <div class="btns"><button class="pri" ${S.pick?"":"disabled"}>Save${a.state==="on_call"?" and hang up":""}</button>${a.wrapUntil?`<span class="mute" data-wrapuntil="${esc(a.wrapUntil)}"></span>`:""}</div></form></section>`:""}
+ ${leadCard}
  </div><aside>
  ${c.script?`<section class="box"><h3>Script</h3><div class="dl-script">${esc(merge(c.script,L,a))}</div></section>`:""}
  <section class="box" style="margin-top:${c.script?14:0}px"><h3>${esc(c.name)}</h3><div class="dl-tiles" style="grid-template-columns:repeat(2,1fr)"><div class="box"><b>${a.me.calls}</b><small>my calls</small></div><div class="box"><b>${dur(a.me.talk)}</b><small>my talk time</small></div><div class="box"><b>${st.due||0}</b><small>leads ready</small></div><div class="box"><b>${(st.agents||{}).ready||0}/${Object.values(st.agents||{}).reduce((x,y)=>x+y,0)}</b><small>agents ready</small></div></div>
  ${a.me.dispositions.length?`<div class="bars2">${a.me.dispositions.map(x=>`<div class="bar" style="--c:var(--teal)"><span>${esc(x.disposition)}</span><i style="width:${100*x.n/Math.max(...a.me.dispositions.map(y=>y.n))}%"></i><span>${x.n}</span></div>`).join("")}</div>`:""}
- <p class="mute" style="font-size:13px;margin-top:10px">Keys: 1–9 pick a disposition, Enter saves.</p></section></aside></div>`;
+ <p class="mute" style="font-size:13px;margin-top:10px">Keys: 1–9 pick a result${a.state==="wrap"?" (saves it)":""}, Enter saves, S skips.</p></section></aside></div>`;
 }
 const defCb=()=>{const d=new Date(Date.now()+864e5);d.setHours(10,0,0,0);return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,16)};
 function merge(t,L,a){const d=(L&&L.data)||{},c=((d.contacts||[]).find(x=>x.name===L.contact)||(d.contacts||[])[0]||{});const me=(C.meInfo||{}).name||"";
  return String(t).replace(/\{\{\s*([\w.]+)(?:\|([^}]*))?\s*\}\}/g,(m,k,fb)=>{const v={"contact.first_name":first(L&&L.contact||c.name),"contact.name":L&&L.contact||c.name,"contact.title":c.title,"lead.name":L&&L.name,"agent.name":me,"agent.first_name":first(me),"lead.phone":L&&L.pretty}[k]??(k.startsWith("lead.")?(d.custom||{})[k.slice(5)]??d[k.slice(5)]:undefined);return v==null||v===""?(fb||""):v})}
 function leadHtml(L,c,a){const d=L.data||{};const cs=d.contacts||[];const stg=(C.stages()||[]).find(s=>s.k===d.stage);
  const custom=Object.entries(d.custom||{}).filter(([k,v])=>v!==""&&v!=null).slice(0,12);
- return `<section class="box dl-lead"><div class="btns" style="justify-content:space-between;align-items:flex-start"><div><h3>${esc(L.name)}</h3><span class="mute">${esc(L.contact||"")} · <b style="color:var(--ink)">${esc(L.pretty)}</b> · ${esc(L.region||"")}${L.tz?" · "+new Date().toLocaleTimeString([],{timeZone:L.tz,hour:"numeric",minute:"2-digit"})+" there":""}</span></div><a class="ebtn" href="${C.leadHref(L.id)}">Open full lead</a></div>
+ return `<section class="box dl-lead"><div class="btns" style="justify-content:space-between;align-items:flex-start"><div><h3>${esc(L.name)}</h3><span class="mute">${esc(L.contact||"")} · <b style="color:var(--ink)">${esc(L.pretty)}</b> · ${esc(L.region||"")}${L.tz?" · "+new Date().toLocaleTimeString([],{timeZone:L.tz,hour:"numeric",minute:"2-digit"})+" there":""}</span></div>${L.id&&leadKnown(L.id)?`<button class="ghost sm" data-dlshow="${esc(L.id)}">Show full lead</button>`:L.id?`<a class="ebtn" href="${C.leadHref(L.id)}">Open full lead</a>`:""}</div>
  ${c.mode==="preview"&&a.state==="ready"?`<div class="btns" style="margin:12px 0"><select id="dl-pnum" style="width:auto">${(L.phones||[]).map(p=>`<option value="${esc(p.phone)}" ${p.phone===L.phone?"selected":""}>${esc(pretty(p.phone))}${p.name?" · "+esc(p.name):""}</option>`).join("")}</select><button class="ph-go" data-pdial style="min-width:160px">📞 Call</button><button class="ghost" data-pskip>Skip</button></div>`:""}
  <div class="dl-kv"><div><small>Stage</small>${esc(stg?stg.n:d.stage||"")}</div><div><small>Attempts</small>${L.attempts}</div>${L.lastDisposition?`<div><small>Last result</small>${esc(L.lastDisposition)}</div>`:""}${d.address?`<div><small>Address</small>${esc(d.address)}</div>`:""}${d.url?`<div><small>Website</small>${esc(d.url)}</div>`:""}${d.source?`<div><small>Source</small>${esc(d.source)}</div>`:""}${(d.tags||[]).length?`<div><small>Tags</small>${d.tags.map(t=>`<span class="pill">${esc(t)}</span>`).join("")}</div>`:""}
  ${custom.map(([k,v])=>`<div><small>${esc(fieldName(k))}</small>${esc(v)}</div>`).join("")}</div>
@@ -395,6 +396,21 @@ function leadHtml(L,c,a){const d=L.data||{};const cs=d.contacts||[];const stg=(C
 const fieldName=k=>{try{const cfg=C.fieldsCfg&&C.fieldsCfg();const f=(cfg||[]).find(x=>x.k===k);return f?f.n:k.replace(/^close_/,"").replace(/_/g," ")}catch(e){return k}};
 async function join(cid){
  try{S.agent=await api("POST","/api/dialer/agent/join",{campaign:cid})}catch(e){toast(e.message);return}
+ await connectAgent();
+}
+/* Start calling: from the Leads list (leadIds, in the list's order) or the Calls list (its filters). */
+async function startCalling(body,count,what){
+ if(!S.me||!S.me.dialer){toast("Calling a list needs a phone provider that can run the dialer (Admin > Phone).");return}
+ if(S.agentOn()&&!confirm("You're signed in to a dialer campaign. Sign out of it and start calling this list?"))return;
+ const n=Math.min(count,1000);
+ openModal(`Call ${n} ${what}`,`<p>The dialer calls them one at a time, in the order shown${count>1000?" (the first 1,000)":""}. When someone answers you're connected; when nobody does it moves on by itself.</p>
+  <p class="mute">After each call, click a result: it's saved and the next call starts. Use Skip to pass on one. Each lead opens beside the call so you can see and edit everything.</p>
+  <form id="qs" class="ce-form" style="max-width:none"><label>Name (optional)<input name="name" placeholder="e.g. Florida tow follow-ups"></label><div class="btns"><button class="pri">📞 Start calling</button><button type="button" class="ghost" data-phclose>Cancel</button></div></form>`);
+ $q("#qs").onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector("button.pri");b.disabled=true;
+  try{const r=await api("POST","/api/dialer/quick",{...body,name:e.target.name.value});S.agent=r;closeModal();
+   toast(`${r.queued} to call${r.skippedNoPhone?` · ${r.skippedNoPhone} had no phone number`:""}`);
+   location.hash="#dialer/dial";await connectAgent()}catch(err){b.disabled=false;toast(err.message)}}}
+async function connectAgent(){
  if(S.agent.provider==="twilio"){
   if(!S.dev||S.devState!=="on")await startDevice();
   if(S.devState!=="on"){toast("Couldn't connect the headset: "+(S.devErr||""));return}
@@ -407,8 +423,27 @@ async function astate(body){try{S.agent=await api("POST","/api/dialer/agent/stat
 async function dispose(){const f=$q("#dl-dispf");const fd=f?Object.fromEntries(new FormData(f)):{};
  const body={disposition:S.pick,notes:fd.notes||"",pauseAfter:!!fd.pauseAfter};if(fd.callbackAt)body.callbackAt=fd.callbackAt;
  try{S.agent=await api("POST","/api/dialer/agent/dispose",body);S.pick="";S.dnotes="";S.cbAt="";toast("Saved")}catch(e){toast(e.message)}paintDial()}
-document.addEventListener("keydown",e=>{if(C.view!=="dialer"||!S.agent||!["wrap","on_call"].includes(S.agent.state))return;if(e.target.matches("input,textarea,select"))return;
- const n=+e.key;if(n>=1&&n<=9){const d=(S.agent.campaign.dispositions||[])[n-1];if(d){S.pick=d.k;paintDial()}}if(e.key==="Enter"&&S.pick){e.preventDefault();dispose()}});
+document.addEventListener("keydown",e=>{if(C.view!=="dialer"||!S.agent)return;if(e.target.matches("input,textarea,select,[contenteditable]")||e.target.closest("#drawer"))return;
+ if((e.key==="s"||e.key==="S")&&canSkip(S.agent)){e.preventDefault();skipLead();return}
+ if(!["wrap","on_call"].includes(S.agent.state))return;
+ const n=+e.key;if(n>=1&&n<=9){const d=(S.agent.campaign.dispositions||[])[n-1];if(d)pickDisp(d.k)}if(e.key==="Enter"&&S.pick){e.preventDefault();dispose()}});
+const canSkip=a=>["reserved","on_call","wrap"].includes(a.state)||(a.state==="ready"&&!!a.lead);
+async function skipLead(){try{S.agent=await api("POST","/api/dialer/agent/skip",{});S.pick="";S.dnotes="";S.cbAt="";toast("Skipped")}catch(e){toast(e.message)}paintDial()}
+/* One click saves after the call (wrap-up). During the call it only selects, so a stray click can't hang up on someone.
+   A call-back result needs a time first. */
+function pickDisp(k){const f=$q("#dl-dispf");if(f){S.dnotes=f.notes.value;if(f.callbackAt)S.cbAt=f.callbackAt.value}S.pick=k;
+ const d=((S.agent&&S.agent.campaign.dispositions)||[]).find(x=>x.k===k)||{};
+ if(S.agent.state==="wrap"&&!d.callback){dispose();return}paintDial()}
+/* The lead of the call, open in full beside the dialer (the CRM's own lead panel). */
+const leadKnown=id=>(C.leads||[]).some(l=>l.id===id);
+function syncLead(a){const on=C.view==="dialer"&&a.state&&a.state!=="offline";document.body.classList.toggle("dl-embed",!!on);
+ if(!on){if(S.shownLead&&C.cur&&C.cur.id===S.shownLead)C.closeLead();S.shownLead="";return}
+ const top=document.querySelector(".top");document.body.style.setProperty("--dl-top",Math.max(0,top?top.getBoundingClientRect().bottom:0)+"px");
+ const id=a.lead&&a.lead.id;if(!id||id===S.shownLead)return;
+ if(!leadKnown(id)){S.shownLead=id;return}
+ if(C.leadDirty()){if(S.warnedDirty!==id){S.warnedDirty=id;toast("Save the open lead to see the next one beside the call.")}return}
+ S.shownLead=id;C.openLead(id,{noFocus:true})}
+window.addEventListener("hashchange",()=>setTimeout(()=>{if(C.view!=="dialer")document.body.classList.remove("dl-embed");else if(S.agent)syncLead(S.agent)},0));
 
 /* ---------- campaigns ---------- */
 async function loadCamps(){try{S.camps=await api("GET","/api/dialer/campaigns")}catch(e){S.camps={campaigns:[],error:e.message}}}
@@ -712,7 +747,10 @@ function bindPage(r){if(r._b)return;r._b=1;
   if(t.closest("[data-ahang]")){try{S.agent=await api("POST","/api/dialer/agent/hangup")}catch(err){toast(err.message)}paintDial();return}
   if(t.closest("[data-amute]")){S.agentMuted=!S.agentMuted;if(S.agentCall)S.agentCall.mute(S.agentMuted);paintDial();return}
   if(t.closest("[data-areconnect]")){reconnectAgent();return}
-  const dp=t.closest("[data-disp]");if(dp){const f=$q("#dl-dispf");if(f){S.dnotes=f.notes.value;if(f.callbackAt)S.cbAt=f.callbackAt.value}S.pick=dp.dataset.disp;paintDial();return}
+  const dp=t.closest("[data-disp]");if(dp){pickDisp(dp.dataset.disp);return}
+  if(t.closest("[data-askip]")){skipLead();return}
+  const dls=t.closest("[data-dlshow]");if(dls){C.openLead(dls.dataset.dlshow,{noFocus:true});S.shownLead=dls.dataset.dlshow;return}
+  if(t.closest("[data-qcalls]")){startCalling({calls:{...S.cq}},(S.calls&&S.calls.total)||0,"numbers from these calls");return}
   if(t.closest("[data-pdial]")){const n=$q("#dl-pnum");try{S.agent=await api("POST","/api/dialer/agent/preview",{phone:n?n.value:""})}catch(err){toast(err.message)}paintDial();return}
   if(t.closest("[data-pskip]")){try{S.agent=await api("POST","/api/dialer/agent/preview",{action:"skip"})}catch(err){toast(err.message)}paintDial();return}
   if(t.closest("[data-dlcnew]")){const n=prompt("Name the campaign","Fuel stations — "+new Date().toLocaleDateString([],{month:"long"}));if(!n)return;try{const c=await api("POST","/api/dialer/campaigns",{name:n});S.camps=null;S.camp=null;S.ctab="leads";location.hash="#dialer/campaigns/"+c.id}catch(err){toast(err.message)}return}
@@ -764,7 +802,7 @@ function bindPage(r){if(r._b)return;r._b=1;
  });
 }
 
-window.PhoneUI={mount,ready,call,text,openCall,bulkDialer,bulkText,refresh,get agentOn(){return S.agentOn()}};
+window.PhoneUI={mount,ready,call,text,openCall,bulkDialer,bulkText,refresh,startCalling,get agentOn(){return S.agentOn()}};
 window.addEventListener("hashchange",()=>{if(!location.hash.startsWith("#dialer"))stopMon()});
 window.addEventListener("beforeunload",e=>{if(S.agentOn()&&S.agent.state==="on_call"){e.preventDefault();e.returnValue=""}});
 init();

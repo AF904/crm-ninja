@@ -430,7 +430,7 @@ def retry(dl, result):
 def dispose(s, key, notes="", callback_at=None, pause_after=False, user=None):
     call = s.current_call
     c = s.campaign
-    d = next((x for x in dispositions(c) if x.get("k") == key), None) or {"k": key, "n": key or "No disposition", "done": True}
+    d = next((x for x in dispositions(c) if x.get("k") == key), None) or {"k": key, "n": "Skipped" if key == "skipped" else key or "No disposition", "done": True}
     dl = s.current_lead or (call.dialer_lead if call else None)
     if call:
         call.disposition, call.notes = d["n"], notes or call.notes
@@ -572,6 +572,42 @@ def leave(s):
             pass
     s.state, s.ended_at = "offline", now()
     s.save(update_fields=["state", "ended_at"])
+    c = s.campaign
+    if c.quick and c.status == "running" and not c.sessions.exclude(state="offline").exists():
+        c.status = "done"  # a Start-calling list ends when its caller signs out
+        c.save(update_fields=["status"])
+
+
+def skip(s, user=None):
+    """The agent skips the lead in front of them: stop a call that's ringing or live, note it as Skipped, move on."""
+    from . import providers as P
+    call = s.current_call
+    dl = s.current_lead or (call.dialer_lead if call else None)
+    if s.state in ("reserved", "on_call") and call:
+        if call.provider and call.sid:
+            try:
+                P.get(call.provider).hangup(call.sid)
+            except Exception:
+                log.warning("hanging up call %s to skip it failed", call.pk)
+        ended(call, "canceled" if s.state == "reserved" else "completed")
+        s.refresh_from_db()
+    if s.state == "wrap":
+        dispose(s, "skipped", user=user)
+        s.refresh_from_db()
+    elif s.current_lead_id and s.state == "ready":  # preview: the lead is on screen, not dialed
+        s.current_lead = None
+        s.save(update_fields=["current_lead"])
+    if dl:
+        dl.refresh_from_db()
+        if dl.status not in ("dnc", "done"):
+            dl.status, dl.held_by, dl.last_result = "skipped", None, "Skipped by agent"
+            dl.save(update_fields=["status", "held_by", "last_result"])
+        elif dl.status == "done" and dl.last_disposition == "Skipped":
+            dl.status = "skipped"
+            dl.save(update_fields=["status"])
+    if s.campaign.mode == "preview" and s.state == "ready" and not s.current_lead_id:
+        preview_next(s)
+    return s
 
 
 # ---------------- the worker's job every second ----------------

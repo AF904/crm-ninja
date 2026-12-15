@@ -323,8 +323,15 @@ def calls_scope(request):
 def calls(request):
     if request.method == "POST":
         return start_call(request)
-    g = request.GET
-    qs = calls_scope(request)
+    qs = filter_calls(request, calls_scope(request), request.GET)
+    total = qs.count()
+    off = int(request.GET.get("offset") or 0)
+    missed = calls_scope(request).filter(seen=False, direction="in").filter(Q(user=request.user) | Q(user__isnull=True)).count()
+    return Response({"total": total, "offset": off, "missed": missed, "rows": [call_json(c) for c in qs[off:off + 50]]})
+
+
+def filter_calls(request, qs, g):
+    """The Calls list's filters (also used to start calling the calls in the list)."""
     if g.get("mine"):
         qs = qs.filter(user=request.user)
     if g.get("leadId"):
@@ -344,10 +351,7 @@ def calls(request):
         if digits:
             cond |= Q(from_number__contains=digits) | Q(to_number__contains=digits)
         qs = qs.filter(cond)
-    total = qs.count()
-    off = int(g.get("offset") or 0)
-    missed = calls_scope(request).filter(seen=False, direction="in").filter(Q(user=request.user) | Q(user__isnull=True)).count()
-    return Response({"total": total, "offset": off, "missed": missed, "rows": [call_json(c) for c in qs[off:off + 50]]})
+    return qs
 
 
 def start_call(request):
@@ -651,7 +655,7 @@ def vms_sms(request, pid):
 def camp_json(c, full=False):
     out = {"id": c.id, "name": c.name, "status": c.status, "mode": c.mode, "modeLabel": c.get_mode_display(), "owner": str(c.owner_id or ""),
            "provider": c.provider_id, "leadGroup": c.lead_group, "leadGroupName": c.lead_group_name, "updatedAt": iso(c.updated_at),
-           "queued": c.queue.count(), "agents": [str(x) for x in c.agents.values_list("id", flat=True)]}
+           "queued": c.queue.count(), "quick": c.quick, "agents": [str(x) for x in c.agents.values_list("id", flat=True)]}
     if full:
         for f in ("caller_ids", "local_presence", "auto_ratio", "dial_ratio", "max_ratio", "max_abandon_pct", "abandon_wait_secs",
                   "abandon_message", "amd", "amd_action", "vm_drop_text", "vm_drop_url", "ring_timeout", "wrap_secs", "max_attempts",
@@ -787,6 +791,8 @@ def campaigns(request):
     if request.method == "GET":
         out = []
         for c in DialerCampaign.objects.select_related("provider").prefetch_related("agents"):
+            if c.quick and (c.status == "done" or c.owner_id != u.id):
+                continue  # Start-calling lists: only their caller sees them, and only while running
             if u.has_area("dialer") or (c.status == "running" and can_agent(u, c)):
                 j = camp_json(c)
                 if u.has_area("dialer"):
@@ -1060,6 +1066,81 @@ def agent_state(request):
     elif a == "pause_after":
         s.pause_after = bool(request.data.get("value", True))
     s.save()
+    return Response(agent_json(s))
+
+
+QUICK_MAX = 1000
+
+
+@api_view(["POST"])
+def quick_list(request):
+    """Start calling: dial the leads (or the calls) in the list, in its order, one at a time, with this person as the caller.
+    Body: {leadIds: [...]} from the Leads list, or {calls: {the Calls list filters}} from the Calls list."""
+    from core.access import lead_scope
+    u = request.user
+    if u.role == User.Role.VIEWER and not u.is_superuser:
+        return err("View-only users can't make calls.", 403)
+    p = S.default_provider("dialer")
+    if not p:
+        return err("Connect a phone provider that can run the dialer first (Admin > Phone).")
+    if not PhoneNumber.objects.filter(provider=p, voice=True, dialer=True).exists():
+        return err("No caller ID: mark at least one number for the dialer under Admin > Phone.")
+    d = request.data
+    rows = []
+    if d.get("calls") is not None:
+        g = d.get("calls") if isinstance(d.get("calls"), dict) else {}
+        qs = filter_calls(request, calls_scope(request), g)
+        seen = set()
+        for call in qs[:QUICK_MAX * 3]:
+            n = call.to_number if call.direction == "out" else call.from_number
+            n = S.norm(n)
+            if not n or n in seen:
+                continue
+            seen.add(n)
+            rows.append({"lead_id": call.lead_id or "", "lead_name": call.lead_name or "", "phones": [{"phone": n, "name": call.contact_name or ""}]})
+            if len(rows) >= QUICK_MAX:
+                break
+        what = "calls"
+    else:
+        ids = [str(x) for x in d.get("leadIds") or []][:QUICK_MAX]
+        order = {rid: i for i, rid in enumerate(ids)}
+        recs = Record.objects.filter(Q(collection="leads") & lead_scope(u), rid__in=ids)
+        for rec in sorted(recs, key=lambda r: order.get(r.rid, 0)):
+            phones = S.lead_phones(rec.data, False)
+            if phones:
+                rows.append({"lead_id": rec.rid, "lead_name": (rec.data or {}).get("name", ""), "phones": phones})
+        what = "leads"
+    if not rows:
+        return err("None of these have a phone number to call.")
+    DialerCampaign.objects.filter(quick=True, owner=u, status="running").update(status="done")
+    ps = PhoneSettings.load()
+    name = (str(d.get("name") or "").strip() or f"Calling {len(rows)} {what}")[:120]
+    c = DialerCampaign.objects.create(
+        name=f"{name} · {timezone.localtime():%b %-d, %-I:%M %p}"[:150], owner=u, provider=p, mode="power", quick=True, status="running",
+        dispositions=DEFAULT_DISPOSITIONS, retry_on=[], max_attempts=1, amd=False, all_numbers=False, wrap_secs=0,
+        calling_hours=True, hours_start=ps.hours_start, hours_end=ps.hours_end)
+    c.agents.set([u])
+    DialerLead.objects.bulk_create([DialerLead(campaign=c, lead_id=r["lead_id"], lead_name=r["lead_name"][:200], phones=r["phones"],
+                                               phone=r["phones"][0]["phone"], contact_name=(r["phones"][0].get("name") or "")[:150])
+                                    for r in rows], batch_size=500)
+    audit(request, "create", "dialer:campaign", c.pk, None, {"name": c.name, "quick": True, "queued": len(rows)})
+    for old in AgentSession.objects.filter(user=u).exclude(state="offline"):
+        D.leave(old)
+    practice = p.kind == "practice"
+    s = AgentSession.objects.create(user=u, campaign=c, state="ready" if practice else "connecting", last_seen=timezone.now(),
+                                    idle_since=timezone.now())
+    return Response({**agent_json(s), "queued": len(rows), "skippedNoPhone": max(0, len(d.get("leadIds") or []) - len(rows)) if what == "leads" else 0})
+
+
+@api_view(["POST"])
+def agent_skip(request):
+    s = my_session(request)
+    if not s:
+        return err("You're not dialing.")
+    if s.state not in ("reserved", "on_call", "wrap") and not (s.state == "ready" and s.current_lead_id):
+        return err("There's nothing to skip right now.")
+    D.skip(s, request.user)
+    s.refresh_from_db()
     return Response(agent_json(s))
 
 
