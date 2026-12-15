@@ -105,6 +105,7 @@ body.em-dragging,body.em-dragging *{user-select:none!important}body.em-dragging 
 #em-comp .cfoot .sp{flex:1}
 #em-comp .rz{position:absolute;z-index:6;touch-action:none}
 /* templates */
+.tpl-list td{vertical-align:top}.tpl-list .tsort{border:0;padding:0 4px;min-height:28px;font-weight:800;font-size:13px}.tpl-list .tbtns{white-space:nowrap;text-align:right}.tpl-list .tbtns button{min-height:32px;padding:0 10px;font-size:13px}.tpl-list tr.open>td{border-bottom:0}.tpl-list .tpvrow td{padding-top:0}
 .tpl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
 .tpl-card{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel);display:flex;flex-direction:column}
 .tpl-card .th{height:170px;overflow:hidden;background:#fff;position:relative;cursor:pointer}
@@ -427,15 +428,27 @@ function designHTML(ds){const st={...DEF_STYLE,...(ds.style||{})};
  return `<div style="margin:0;padding:24px 0;background:${st.bg}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${st.bg}"><tr><td align="center"><table role="presentation" width="${st.width}" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:${st.width}px;background:${st.card};border-radius:10px"><tr><td style="padding:${st.pad}px;font-family:${st.font};color:${st.color}">`+
  (ds.blocks||[]).map(b=>`<div style="padding:${b.t==="spacer"||b.t==="divider"?"0":"8px"} 0">${blockHTML(b,st,false)}</div>`).join("")+
  `<!--crm-footer--></td></tr></table></td></tr></table></div><style>a{color:${st.link}}@media(max-width:620px){table[width="${st.width}"]{width:100%!important}}</style>`}
+const tplViewKey=()=>"crmninja.tplView."+(C.me||"");
+const tplView=()=>{try{return localStorage.getItem(tplViewKey())==="cards"?"cards":"list"}catch(e){return"list"}};
 async function drawTemplates(B){
  if(S.tpl)return drawBuilder(B);
- B.innerHTML=`<div class="em-tabs" style="margin:0 0 10px"><h2 style="font-size:22px">Email templates</h2><span class="sp"></span><button class="pri" data-tnew>+ New template</button><button class="ghost" data-tnewcode>+ New from HTML code</button></div><div id="tplList" class="mute">Loading…</div>`;
+ S.tplSort=S.tplSort||{k:"name",dir:1};S.tplOpen=S.tplOpen||new Set();const v=tplView();
+ B.innerHTML=`<div class="em-tabs" style="margin:0 0 10px"><h2 style="font-size:22px">Email templates</h2><input id="tplQ" type="search" value="${esc(S.tplQ||"")}" placeholder="Search name or subject…" aria-label="Search templates" style="width:240px;min-height:38px"><div class="seg" role="group" aria-label="Show templates as">${[["list","☰ List"],["cards","▦ Cards"]].map(([k,n])=>`<button data-tview="${k}" aria-pressed="${v===k}">${n}</button>`).join("")}</div><span class="sp"></span><button class="pri" data-tnew>+ New template</button><button class="ghost" data-tnewcode>+ New from HTML code</button></div><div id="tplList" class="mute">Loading…</div>`;
  try{S.tpls=await api("GET","/api/mail/templates")}catch(e){S.tpls=[]}
- const el=$q("#tplList");if(!el)return;
+ drawTplList()}
+function drawTplList(){const el=$q("#tplList");if(!el||!S.tpls)return;el.classList.remove("mute");
  if(!S.tpls.length){el.innerHTML=`<div class="box" style="padding:24px;text-align:center"><p>No templates yet. Make one with the drag-and-drop builder, or paste your own HTML.</p><button class="pri" data-tstarter>Start with 3 ready-made templates</button></div>`;return}
- const cats=[...new Set(S.tpls.map(t=>t.category||"General"))];
- el.innerHTML=cats.map(c=>`<h3 style="margin:14px 0 8px;font-size:16px" class="mute">${esc(c)}</h3><div class="tpl-grid">${S.tpls.filter(t=>(t.category||"General")===c).map(t=>`<div class="tpl-card"><div class="th" data-tedit="${t.id}" title="Edit"><iframe tabindex="-1" sandbox data-tthumb="${t.id}"></iframe></div><div class="inf"><b>${esc(t.name)}</b><small>${esc(t.subject||"No subject")}</small><small>${t.shared?"Team":"Only me"} · ${esc(t.owner)} · ${esc(fmt(t.updated_at))}</small></div><div class="btns"><button data-tedit="${t.id}" ${t.can_edit?"":"disabled"}>Edit</button><button class="ghost" data-tdup="${t.id}">Duplicate</button><button class="ghost" data-tuse="${t.id}">✉ Use</button>${t.can_edit?`<button class="ghost" data-emtdel="${t.id}">Delete</button>`:""}</div></div>`).join("")}</div>`).join("");
- S.tpls.forEach(t=>{const f=$q(`[data-tthumb="${t.id}"]`);if(f)f.srcdoc=`<!doctype html><html><body style="margin:0">${t.html||"<p style='font:14px Arial;padding:20px;color:#888'>Empty</p>"}</body></html>`})}
+ const q=(S.tplQ||"").toLowerCase(),L=S.tpls.filter(t=>!q||[t.name,t.subject,t.category].some(x=>(x||"").toLowerCase().includes(q)));
+ if(!L.length){el.innerHTML=`<p class="mute">No templates match "${esc(S.tplQ)}".</p>`;return}
+ const btns=t=>`<button ${t.can_edit?"":"disabled"} data-tedit="${t.id}">Edit</button><button class="ghost" data-tdup="${t.id}">Duplicate</button><button class="ghost" data-tuse="${t.id}">✉ Use</button>${t.can_edit?`<button class="ghost" data-emtdel="${t.id}">Delete</button>`:""}`;
+ if(tplView()==="cards"){const cats=[...new Set(L.map(t=>t.category||"General"))];
+  el.innerHTML=cats.map(c=>`<h3 style="margin:14px 0 8px;font-size:16px" class="mute">${esc(c)}</h3><div class="tpl-grid">${L.filter(t=>(t.category||"General")===c).map(t=>`<div class="tpl-card"><div class="th" data-tedit="${t.id}" title="Edit"><iframe tabindex="-1" sandbox data-tthumb="${t.id}"></iframe></div><div class="inf"><b>${esc(t.name)}</b><small>${esc(t.subject||"No subject")}</small><small>${t.shared?"Team":"Only me"} · ${esc(t.owner)} · ${esc(fmt(t.updated_at))}</small></div><div class="btns">${btns(t)}</div></div>`).join("")}</div>`).join("");
+  L.forEach(t=>{const f=$q(`[data-tthumb="${t.id}"]`);if(f)f.srcdoc=`<!doctype html><html><body style="margin:0">${t.html||"<p style='font:14px Arial;padding:20px;color:#888'>Empty</p>"}</body></html>`});return}
+ const {k,dir}=S.tplSort,val=t=>k==="updated_at"?new Date(t.updated_at||0).getTime():(t[k]||"").toString().toLowerCase();
+ L.sort((a,b)=>{const x=val(a),y=val(b);return(x<y?-1:x>y?1:0)*dir});
+ const th=(key,n)=>`<th><button class="ghost sm tsort" data-tsort="${key}" aria-label="Sort by ${n}">${n}${k===key?(dir>0?" ▲":" ▼"):""}</button></th>`;
+ el.innerHTML=`<div class="scroll"><table class="ctab tpl-list"><thead><tr><th style="width:34px"></th>${th("name","Name")}${th("subject","Subject")}<th>Sharing</th>${th("owner","Owner")}${th("updated_at","Last edited")}<th></th></tr></thead><tbody>${L.map(t=>{const open=S.tplOpen.has(t.id);return `<tr class="${open?"open":""}"><td><button class="ghost sm" data-tlpv="${t.id}" aria-expanded="${open}" aria-label="${open?"Hide":"Show"} preview of ${esc(t.name)}" title="Preview">${open?"▾":"▸"}</button></td><td><a href="#email/templates" data-tlpv="${t.id}" style="color:var(--ink);font-weight:700">${esc(t.name)}</a>${t.category?`<br><small class="mute">${esc(t.category)}</small>`:""}${(t.files||[]).length?` <small class="mute">📎${t.files.length}</small>`:""}</td><td>${esc(t.subject||"")||'<span class="mute">No subject</span>'}</td><td>${t.shared?"Team":"Only me"}</td><td>${esc(t.owner)}</td><td style="white-space:nowrap">${esc(fmt(t.updated_at))}</td><td class="tbtns">${btns(t)}</td></tr>${open?`<tr class="tpvrow"><td></td><td colspan="6"><div class="cpv" data-tpvbox="${t.id}"><div class="cpvh mute">Loading preview…</div></div></td></tr>`:""}`}).join("")}</tbody></table></div>`;
+ $$("[data-tpvbox]",el).forEach(b=>{const t=S.tpls.find(z=>z.id===+b.dataset.tpvbox);if(t)pvInto(b,{html:t.html||"",subject:t.subject||"",lead_id:"",bulk:true},"merge fields filled for a sample lead",t.files)})}
 function newDesign(kind){const id=()=>Math.random().toString(36).slice(2,9),B=(t,d)=>({id:id(),t,d:{...BLOCKS[t].d,...d}});
  if(kind==="intro")return{style:{...DEF_STYLE},blocks:[B("text",{html:"Hi {{contact.first_name|there}},<br><br>I help businesses like {{lead.name}} stop paying card processing fees. Most owners we talk to save 3–4% on every sale.<br><br>Worth a quick 10-minute call this week?"}),B("button",{label:"Pick a time",url:"https://"}),B("sig")]};
  if(kind==="news")return{style:{...DEF_STYLE},blocks:[B("image"),B("heading",{text:"This month at {{company.name}}",align:"center"}),B("text",{html:"Hi {{contact.first_name|there}}, here's what's new.",align:"center"}),B("divider"),B("columns"),B("spacer"),B("button",{label:"Read more",align:"center"}),B("social")]};
@@ -529,17 +542,19 @@ function drawSteps(){const c=S.camp,el=$q("#cmSteps");if(!el)return;const ro=!c.
  stepPreviews()}
 const subjNote=(own,ts)=>own&&own.trim()&&own.trim()!==ts.trim()?"Your own subject. Clear it to use the template's.":"The template's subject. Edits to it in the template apply here. Type to use your own.";
 // The email as it will go out, for templated steps: merge fields filled in for the first recipient (or a sample lead).
-function stepPreviews(only){const c=S.camp;S.pvCache=S.pvCache||{};
+// Render an email preview (subject bar + auto-sized frame) into box. note: text after the subject. Cached per request.
+function pvInto(box,body,note,files){S.pvCache=S.pvCache||{};const key=JSON.stringify(body);
+ const show=r=>{if(!box.isConnected)return;box.innerHTML=`<div class="cpvh"><b>Subject:</b> <span>${esc(r.subject||"(no subject)")}</span><small class="mute">· ${esc(note)}</small>${(files||[]).length?`<small class="mute">· 📎 ${files.map(f=>esc(f.name)).join(", ")}</small>`:""}</div><iframe sandbox="allow-same-origin" title="Email preview"></iframe>`;
+  const f=$q("iframe",box);f.onload=()=>{try{f.style.height=Math.min(700,Math.max(200,f.contentDocument.documentElement.scrollHeight+4))+"px"}catch(e){}};
+  f.srcdoc=`<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body style="margin:0">${r.html}</body></html>`};
+ if(S.pvCache[key])return show(S.pvCache[key]);
+ api("POST","/api/mail/preview",body).then(r=>{S.pvCache[key]=r;show(r)}).catch(()=>{if(box.isConnected)box.innerHTML=`<div class="cpvh mute">Couldn't load the preview.</div>`})}
+function stepPreviews(only){const c=S.camp;
  $$("#cmSteps [data-cpv]").forEach(box=>{const i=+box.dataset.cpv;if(only!==undefined&&only!==i)return;const s=c.steps[i],T=stepTpl(s);
   if(!T){box.innerHTML=`<div class="cpvh mute">Loading preview…</div>`;return}
   const inp=$q(`.step[data-step="${i}"] [data-ssubj]`),subj=(inp&&inp.value.trim())||T.subject||"";
   const lid=(c.recipients||[]).map(r=>r.lead_id).find(Boolean)||"";
-  const body={html:T.html||"",subject:subj,lead_id:lid,account:c.account,bulk:true},key=JSON.stringify(body);
-  const show=r=>{if(!box.isConnected)return;box.innerHTML=`<div class="cpvh"><b>Subject:</b> <span>${esc(r.subject||"(no subject)")}</span><small class="mute">· ${lid?"filled in for "+esc(leadName(lid)||"the first recipient"):"sample lead (add recipients to see a real one)"}</small>${(T.files||[]).length?`<small class="mute">· 📎 ${T.files.map(f=>esc(f.name)).join(", ")}</small>`:""}</div><iframe sandbox="allow-same-origin" title="Email preview"></iframe>`;
-   const f=$q("iframe",box);f.onload=()=>{try{f.style.height=Math.min(700,Math.max(200,f.contentDocument.documentElement.scrollHeight+4))+"px"}catch(e){}};
-   f.srcdoc=`<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body style="margin:0">${r.html}</body></html>`};
-  if(S.pvCache[key])return show(S.pvCache[key]);
-  api("POST","/api/mail/preview",body).then(r=>{S.pvCache[key]=r;show(r)}).catch(()=>{if(box.isConnected)box.innerHTML=`<div class="cpvh mute">Couldn't load the preview.</div>`})})}
+  pvInto(box,{html:T.html||"",subject:subj,lead_id:lid,account:c.account,bulk:true},lid?"filled in for "+(leadName(lid)||"the first recipient"):"sample lead (add recipients to see a real one)",T.files)})}
 function drawCampStats(){const c=S.camp,el=$q("#cmStats");if(!el||!c.stats)return;const s=c.stats,p=(a,b)=>b?Math.round(a/b*100)+"%":"–";
  el.innerHTML=`<div class="kp"><div><b>${s.recipients}</b><small>recipients</small></div><div><b>${s.sent}</b><small>sent${s.queued?` · ${s.queued} queued`:""}</small></div><div><b>${p(s.opened,s.sent)}</b><small>opened (${s.opened})</small></div><div><b>${p(s.clicked,s.sent)}</b><small>clicked (${s.clicked})</small></div><div><b>${s.replied}</b><small>replied</small></div><div><b>${s.unsubscribed}</b><small>unsubscribed</small></div><div><b>${s.bounced}</b><small>bounced</small></div>${s.failed?`<div><b style="color:#ff8c78">${s.failed}</b><small>failed</small></div>`:""}</div>`}
 function drawRecips(){const c=S.camp,el=$q("#cmRecips");if(!el)return;const ro=!c.can_edit;
@@ -641,6 +656,9 @@ document.addEventListener("click",async e=>{const t=e.target;
  if(g("[data-tnew]")){editTemplate({name:"",subject:"",shared:true,design:newDesign()});return}
  if(g("[data-tnewcode]")){S.tpl={name:"",subject:"",shared:true,design:{code:true},html:"",mode:"code",sel:null,pv:"desktop"};drawBuilder($q("#em-body"));return}
  if(g("[data-tstarter]")){starterTemplates();return}
+ if(x=g("[data-tview]")){try{localStorage.setItem(tplViewKey(),x.dataset.tview)}catch(z){}$$("[data-tview]").forEach(b=>b.setAttribute("aria-pressed",b===x));drawTplList();return}
+ if(x=g("[data-tsort]")){const k=x.dataset.tsort,o=S.tplSort;S.tplSort={k,dir:o.k===k?-o.dir:(k==="updated_at"?-1:1)};drawTplList();return}
+ if(x=g("[data-tlpv]")){e.preventDefault();const id=+x.dataset.tlpv;S.tplOpen.has(id)?S.tplOpen.delete(id):S.tplOpen.add(id);drawTplList();return}
  if(x=g("[data-tedit]")){const T=S.tpls.find(z=>z.id===+x.dataset.tedit);if(T&&T.can_edit)editTemplate(T);return}
  if(x=g("[data-tdup]")){const T=S.tpls.find(z=>z.id===+x.dataset.tdup);await api("POST","/api/mail/templates",{...T,name:T.name+" (copy)",shared:T.shared});S.tpls=null;drawTemplates($q("#em-body"));toast("Duplicated");return}
  if(x=g("[data-emtdel]")){if(!confirm("Delete this template? Campaigns using it will stop working."))return;await api("DELETE","/api/mail/templates/"+x.dataset.emtdel);S.tpls=null;drawTemplates($q("#em-body"));return}
@@ -709,6 +727,7 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.closest("#cmSteps,.grid2")&&S.camp)S.camp.dirty=true;
 });
 document.addEventListener("input",e=>{const t=e.target;
+ if(t.id==="tplQ"){S.tplQ=t.value.trim();drawTplList();return}
  if(t.id==="em-q"){clearTimeout(S.qt);S.qt=setTimeout(()=>{S.q=t.value.trim();S.key=null;S.offset=0;refreshList(true);drawReader()},250);return}
  if(t.matches("[data-bedit]")){const b=S.tpl.design.blocks.find(z=>z.id===t.dataset.bedit);if(b){const f=t.dataset.bf;b.d[f]=f==="text"?t.innerHTML.replace(/<br>$/,""):t.innerHTML;S.tpl.dirty=true}S.lastEd=t;return}
  if(t.matches("[data-bp]")&&S.tpl){const b=S.tpl.design.blocks.find(z=>z.id===S.tpl.sel);if(b){b.d[t.dataset.bp]=t.type==="number"?+t.value:t.value;S.tpl.dirty=true;drawCanvas()}return}
