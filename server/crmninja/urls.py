@@ -136,6 +136,8 @@ urlpatterns = [
     path("api/mail/files", mv.upload_file),
     path("api/mail/files/<path:path>", mv.download_file),
     path("api/mail/preview", mv.preview),
+    path("api/mail/signatures", mv.signatures),
+    path("api/mail/signatures/<int:aid>", mv.signature),
     path("api/mail/templates", mv.templates),
     path("api/mail/templates/<int:tid>", mv.template),
     path("api/mail/campaigns", mv.campaigns),

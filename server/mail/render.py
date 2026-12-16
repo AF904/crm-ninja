@@ -77,6 +77,18 @@ def merge(text, ctx, html=True):
     return MERGE.sub(rep, text or "")
 
 
+def add_signature(merged, raw, account):
+    """Add the signature of the address the email sends from, unless the email already places one with
+    {{user.signature}}. Built templates mark where their content box ends: the signature goes inside it, above the footer."""
+    sig = (account.signature or "").strip() if account else ""
+    if not sig or "user.signature" in (raw or ""):
+        return merged
+    block = f'<br><br><div data-sig>{account.signature}</div>'
+    if "<!--crm-footer-->" in merged:
+        return merged.replace("<!--crm-footer-->", block + "<!--crm-footer-->", 1)
+    return merged + block
+
+
 def with_footer(merged, token, raw):
     """Put the bulk-email footer inside the email's content box when the template marks the spot."""
     f = footer(token, raw)

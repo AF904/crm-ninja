@@ -494,23 +494,54 @@ def preview(request):
     ctx = render.build_ctx(lead=lead, contact=contact, sender=u, account=acct, token="preview")
     raw = request.data.get("html") or ""
     html = render.merge(raw, ctx)
+    if request.data.get("signature"):
+        html = render.add_signature(html, raw, acct)
     if request.data.get("bulk"):
         html = render.with_footer(html, "preview", raw)
     return Response({"subject": render.merge(request.data.get("subject") or "", ctx, html=False), "html": html})
+
+
+# ---------- signatures (one per sending address) ----------
+def sig_json(a, u):
+    return {"id": a.id, "email": a.email, "label": a.label, "from_name": a.from_name, "provider": a.provider,
+            "owner": a.user.display_name, "owner_id": str(a.user_id), "mine": a.user_id == u.id, "signature": a.signature}
+
+
+@api_view(["GET"])
+def signatures(request):
+    """Everyone sees their own addresses; Owners and Admins see every user's, to set up signatures for the team."""
+    u = request.user
+    qs = MailAccount.objects.select_related("user")
+    if not u.is_admin_role:
+        qs = qs.filter(user=u)
+    return Response([sig_json(a, u) for a in qs.order_by("user__first_name", "user__username", "email")])
+
+
+@api_view(["PUT"])
+def signature(request, aid):
+    u = request.user
+    a = MailAccount.objects.select_related("user").filter(pk=aid).first()
+    if not a or not (a.user_id == u.id or u.is_admin_role):
+        return deny("Not found", 404)
+    if not can_write(u):
+        return deny()
+    a.signature = str(request.data.get("signature") or "")[:20000]
+    a.save(update_fields=["signature"])
+    return Response(sig_json(a, u))
 
 
 # ---------- templates ----------
 def tpl_json(t, u):
     return {"id": t.id, "name": t.name, "category": t.category, "subject": t.subject, "html": t.html, "design": t.design,
             "shared": t.shared, "mine": t.owner_id == u.id, "files": [pub_file(f) for f in t.files or []], "from_close": bool(t.close_id), "owner": t.owner.display_name if t.owner else "",
-            "updated_at": ts(t.updated_at), "can_edit": t.owner_id == u.id or u.is_admin_role}
+            "created_at": ts(t.created_at), "updated_at": ts(t.updated_at), "can_edit": t.owner_id == u.id or u.is_admin_role}
 
 
 @api_view(["GET", "POST"])
 def templates(request):
     u = request.user
     if request.method == "GET":
-        qs = Template.objects.filter(Q(shared=True) | Q(owner=u)).select_related("owner").order_by("category", "name")
+        qs = Template.objects.filter(Q(shared=True) | Q(owner=u)).select_related("owner").order_by("-created_at", "-id")
         return Response([tpl_json(t, u) for t in qs])
     if not can_write(u):
         return deny()

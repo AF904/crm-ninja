@@ -416,7 +416,7 @@ async function openRaw(col,rid){
 function rSettings(P){
  if(!S.cfg){P.innerHTML=`<p class="mute">Loading…</p>`;load("cfg",async()=>{S.cfg=await api("GET","/api/config/main")});return}
  P.innerHTML=`<div class="set"><section class="box"><h3>Pipeline, fields and access</h3><p class="mute">Stages, custom fields, who can see and edit each field: use the Settings page.</p><a class="ebtn" href="#settings">Open Settings</a>
- <h3 style="margin-top:18px">Email</h3><p class="mute">Company name, mailing address and footer for bulk email, mailboxes and campaigns.</p><a class="ebtn" href="#email/accounts">Email accounts & settings</a>
+ <h3 style="margin-top:18px">Email</h3><p class="mute">Company name, mailing address and footer for bulk email, mailboxes and campaigns.</p><a class="ebtn" href="#email/accounts">Email accounts & settings</a> <a class="ebtn" href="#email/accounts" onclick="try{sessionStorage.setItem('crmninja.goSig','1')}catch(e){}" title="A signature for each user and each address they send from">Signatures for each user</a>
  <h3 style="margin-top:18px">Phone & dialer</h3><p class="mute">Providers, numbers, calling hours and the Do Not Call list.</p><a class="ebtn" href="#admin/phone">Phone setup</a> <a class="ebtn" href="#dialer/campaigns">Dialer campaigns</a></section>
  <section class="box"><h3>Raw settings (advanced)</h3><p class="mute">Everything the Settings page saves, as JSON. Mistakes here can hide fields or stages; every save is in the audit log and can be restored.</p>
  <form id="cfgForm"><textarea class="adm-json" spellcheck="false" style="min-height:40vh">${esc(JSON.stringify(S.cfg.data||{},null,2))}</textarea><div class="btns" style="margin-top:8px"><button class="pri">Save raw settings</button></div></form></section></div>`;

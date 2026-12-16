@@ -141,6 +141,13 @@ body.em-dragging,body.em-dragging *{user-select:none!important}body.em-dragging 
 .cmode{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 12px}.cmode .seg button{min-height:38px;padding:0 14px;font-weight:700}
 .copyband{display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--ink)}.copyband>span:first-child{flex:1 1 300px}.copyband .sp{display:none}
 .cpv{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}.cpv .cpvh{background:var(--panel2);color:var(--ink);padding:8px 12px;font-size:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}.cpv iframe{width:100%;border:0;display:block;height:360px;background:#fff}
+.tpick{position:relative;display:inline-block}.tpick-btn{min-height:36px;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tpick-pop{position:absolute;z-index:60;top:calc(100% + 4px);left:0;width:min(520px,80vw);background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px #0008;padding:8px;display:grid;gap:6px}
+.tpick-pop[hidden]{display:none}.tpick-pop input{min-height:38px}.tpick-list{max-height:360px;overflow:auto;display:grid;gap:2px}
+.tpick-it{display:grid;gap:1px;text-align:left;padding:7px 10px;border-radius:8px;cursor:pointer;border:0;background:none;color:var(--ink);min-height:0;font-weight:400}.tpick-it b{font-weight:700;font-size:14px}.tpick-it small{color:var(--mute);font-size:12px}
+.tpick-it:hover,.tpick-it.act{background:var(--panel2)}.tpick-it.act{outline:2px solid var(--acc,#6f86ff)}
+.sigrow{display:grid;grid-template-columns:minmax(180px,260px) 1fr auto;gap:10px;align-items:start;padding:10px 0;border-top:1px solid var(--line)}.sigrow:first-child{border-top:0}.sigrow .ed{min-height:70px;max-height:220px;overflow:auto}
+@media(max-width:700px){.sigrow{grid-template-columns:1fr}}
 .step{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--panel);margin-bottom:10px;display:grid;gap:8px}
 .step .sh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.step .sh b{flex:1}
 .wait{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--mute);flex-wrap:wrap}.wait input{width:80px;min-height:36px}
@@ -226,6 +233,7 @@ function fillFrame(m,root){const f=$q(`[data-eframe="${m.id}"]`,root||$q("#em-re
  f.onload=()=>{try{const h=f.contentDocument.documentElement.scrollHeight;f.style.height=Math.min(Math.max(h+8,60),6000)+"px"}catch(e){f.style.height="500px"}}}
 
 /* ---------- compose ---------- */
+const sigBlock=a=>a&&(a.signature||"").trim()?`<br><br>${a.signature}`:"";
 let CP=null;
 function compose(o={}){
  if(!S.meta)return loadMeta().then(()=>compose(o));
@@ -235,7 +243,7 @@ function compose(o={}){
  closeCompose();
  const acc=accts.find(a=>a.id===o.account)||accts.find(a=>a.mine&&a.provider!=="mailgun")||accts[0];
  CP={id:o.draftId||null,reply:o.replyTo||null,lead:o.leadId||"",acc:acc.id,files:(o.files||[]).slice()};
- const sig=o.html!==undefined?"":(acc.signature?`<br><br><div data-sig>${acc.signature}</div>`:"");
+ const sig=o.html!==undefined?"":`<div data-sig>${sigBlock(acc)}</div>`;
  document.body.insertAdjacentHTML("beforeend",`<section id="em-comp" role="dialog" aria-label="New email"><div class="chead" data-cdrag><b id="cTitle">${esc(o.subject||"New email")}</b><button class="ghost" data-cmin title="Minimize">_</button><button class="ghost" data-cmax title="Full screen">⤢</button><button class="ghost" data-cclose title="Close">✕</button></div>
  <div class="cbody"><div class="fld">From<select id="cFrom">${accts.map(a=>`<option value="${a.id}" ${a.id===acc.id?"selected":""}>${esc((a.from_name?a.from_name+" ":"")+"<"+a.email+">")}${a.provider==="mailgun"?" · Mailgun":""}${a.mine?"":" · shared"}</option>`).join("")}</select><span></span></div>
  <div class="fld">To<input id="cTo" list="emAddr" value="${esc((o.to||[]).join(", "))}" placeholder="name@company.com, …" autocomplete="off"><button class="ghost sm" data-ccc>Cc/Bcc</button></div>
@@ -251,7 +259,8 @@ function compose(o={}){
  const W=$q("#em-comp");winify(W,$q("[data-cdrag]",W));drawFiles();
  setTimeout(()=>{(o.to&&o.to.length?(o.subject?$q("#cEd"):$q("#cSubj")):$q("#cTo")).focus();if(o.to&&o.to.length&&o.subject){const r=document.createRange();r.setStart($q("#cEd"),0);r.collapse(true);const s=getSelection();s.removeAllRanges();s.addRange(r)}},30);
  $q("#cSubj").addEventListener("input",e=>{$q("#cTitle").textContent=e.target.value||"New email"});
- $q("#cFrom").addEventListener("change",e=>{const a=acctById(+e.target.value),sg=$q("#cEd [data-sig]");if(sg)sg.innerHTML=a&&a.signature||"";CP.acc=+e.target.value});
+ // The signature follows the address it sends from (each address has its own, in Accounts & settings).
+ $q("#cFrom").addEventListener("change",e=>{const a=acctById(+e.target.value),sg=$q("#cEd [data-sig]");CP.acc=+e.target.value;if(sg)sg.innerHTML=sigBlock(a)});
 }
 /* attachments (Compose and templates): uploaded first, then sent with the email as {name,path,size,type} */
 const kb=n=>n>1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";
@@ -266,9 +275,35 @@ document.addEventListener("click",e=>{const d=e.target.closest&&e.target.closest
  if(d.dataset.cfdel!==undefined&&CP){CP.files.splice(+d.dataset.cfdel,1);drawFiles()}else if(d.dataset.tfdel!==undefined&&S.tpl){S.tpl.files.splice(+d.dataset.tfdel,1);S.tpl.dirty=true;drawTplFiles()}});
 function drawTplFiles(){const el=$q("#tFiles");if(el&&S.tpl)el.innerHTML=fileChips(S.tpl.files,"data-tfdel")||`<span class="mute" style="font-size:13px">No attachments. Files added here go out with every email that uses this template.</span>`}
 function closeCompose(){const w=$q("#em-comp");if(w)w.remove();const d=$q("#emAddr");if(d)d.remove();CP=null}
-function toolbar(p){return `<div class="tbar2" role="toolbar" aria-label="Formatting"><button data-cmd="bold" title="Bold"><b>B</b></button><button data-cmd="italic" title="Italic"><i>I</i></button><button data-cmd="underline" title="Underline"><u>U</u></button><button data-cmd="insertUnorderedList" title="Bullets">• List</button><button data-cmd="insertOrderedList" title="Numbers">1. List</button><button data-cmd="createLink" title="Link">🔗 Link</button><button data-cmd="insertImage" title="Image from a web address">🖼 Image</button><button data-cmd="removeFormat" title="Clear formatting">Clear</button><select data-cmerge aria-label="Insert merge field"><option value="">{{ }} Merge field…</option>${MERGE.map(([k,n])=>`<option value="${k}">${esc(n)}</option>`).join("")}</select>${p==="c"?`<select data-ctpl aria-label="Insert template"><option value="">📄 Template…</option></select>`:""}</div>`}
-async function fillTplSelect(){const s=$q("[data-ctpl]");if(!s)return;if(!S.tpls){try{S.tpls=await api("GET","/api/mail/templates")}catch(e){S.tpls=[]}}
- s.innerHTML=`<option value="">📄 Template…</option>`+S.tpls.map(t=>`<option value="${t.id}">${esc((t.category?t.category+" · ":"")+t.name)}</option>`).join("")}
+function toolbar(p){return `<div class="tbar2" role="toolbar" aria-label="Formatting"><button data-cmd="bold" title="Bold"><b>B</b></button><button data-cmd="italic" title="Italic"><i>I</i></button><button data-cmd="underline" title="Underline"><u>U</u></button><button data-cmd="insertUnorderedList" title="Bullets">• List</button><button data-cmd="insertOrderedList" title="Numbers">1. List</button><button data-cmd="createLink" title="Link">🔗 Link</button><button data-cmd="insertImage" title="Image from a web address">🖼 Image</button><button data-cmd="removeFormat" title="Clear formatting">Clear</button><select data-cmerge aria-label="Insert merge field"><option value="">{{ }} Merge field…</option>${MERGE.map(([k,n])=>`<option value="${k}">${esc(n)}</option>`).join("")}</select>${p==="c"?`<div class="tpick"><button type="button" class="ghost tpick-btn" data-ctplbtn aria-haspopup="listbox" aria-expanded="false" title="Insert a template">📄 Template… ▾</button><div class="tpick-pop" hidden><input type="search" data-ctplq placeholder="Search templates by name or subject…" aria-label="Search templates" autocomplete="off"><div class="tpick-list" role="listbox" aria-label="Templates, newest first" data-ctpllist></div></div></div>`:""}</div>`}
+// Template picker in Compose: searchable, newest first.
+async function openTplPick(btn){const pop=btn.nextElementSibling;if(!pop)return;
+ const ed=$q("#cEd"),sel=getSelection();if(CP&&ed&&sel.rangeCount&&ed.contains(sel.getRangeAt(0).startContainer))CP.range=sel.getRangeAt(0).cloneRange();
+ pop.hidden=false;btn.setAttribute("aria-expanded","true");const q=$q("[data-ctplq]",pop);q.value="";S.tpIdx=0;
+ $q("[data-ctpllist]",pop).innerHTML=`<div class="mute" style="padding:8px">Loading…</div>`;q.focus();
+ if(!S.tpls){try{S.tpls=await api("GET","/api/mail/templates")}catch(e){S.tpls=[]}}drawTplPick()}
+function closeTplPick(){const pop=$q(".tpick-pop:not([hidden])");if(!pop)return;pop.hidden=true;const b=pop.previousElementSibling;if(b)b.setAttribute("aria-expanded","false")}
+function tplPickList(){const q=(($q("[data-ctplq]")||{}).value||"").trim().toLowerCase();
+ return tplSorted((S.tpls||[]).filter(t=>!q||[t.name,t.subject,t.category].some(x=>(x||"").toLowerCase().includes(q))),"created_at",-1)}
+function drawTplPick(){const el=$q("[data-ctpllist]");if(!el)return;const L=tplPickList();S.tpIdx=Math.max(0,Math.min(S.tpIdx||0,L.length-1));
+ el.innerHTML=L.length?L.map((t,i)=>`<button type="button" role="option" class="tpick-it${i===S.tpIdx?" act":""}" aria-selected="${i===S.tpIdx}" data-ctplpick="${t.id}"><b>${esc(t.name)}</b><small>${esc(t.subject||"No subject")}${t.category?" · "+esc(t.category):""} · ${t.shared?"Team":"Only me"} · created ${esc(fmt(t.created_at))}</small></button>`).join(""):`<div class="mute" style="padding:8px">${(S.tpls||[]).length?"No templates match.":"No templates yet."}</div>`;
+ const a=$q(".tpick-it.act",el);if(a)a.scrollIntoView({block:"nearest"})}
+function applyTpl(T){closeTplPick();if(!T||!$q("#cEd"))return;if(!$q("#cSubj").value){$q("#cSubj").value=T.subject||"";$q("#cTitle").textContent=T.subject||"New email"}
+ const ed=$q("#cEd");ed.focus();const sel=getSelection();sel.removeAllRanges();
+ if(CP&&CP.range&&ed.contains(CP.range.startContainer))sel.addRange(CP.range);else{const r=document.createRange();r.setStart(ed,0);r.collapse(true);sel.addRange(r)}
+ document.execCommand("insertHTML",false,T.html||"");if(CP)CP.range=null;
+ if(CP&&(T.files||[]).length){for(const f of T.files)if(!CP.files.some(x=>x.path===f.path))CP.files.push(f);drawFiles()}}
+document.addEventListener("click",e=>{const t=e.target;if(!t.closest)return;const b=t.closest("[data-ctplbtn]");
+ if(b){const pop=b.nextElementSibling;if(pop&&!pop.hidden)closeTplPick();else openTplPick(b);return}
+ const p=t.closest("[data-ctplpick]");if(p){applyTpl((S.tpls||[]).find(z=>z.id===+p.dataset.ctplpick));return}
+ if(!t.closest(".tpick"))closeTplPick()});
+document.addEventListener("pointerdown",e=>{const b=e.target.closest&&e.target.closest("[data-ctplbtn]");if(!b||!CP)return;const ed=$q("#cEd"),sel=getSelection();if(ed&&sel.rangeCount&&ed.contains(sel.getRangeAt(0).startContainer))CP.range=sel.getRangeAt(0).cloneRange()});
+document.addEventListener("input",e=>{if(e.target.matches&&e.target.matches("[data-ctplq]")){S.tpIdx=0;drawTplPick()}});
+document.addEventListener("keydown",e=>{const t=e.target;if(!(t.matches&&t.closest&&t.closest(".tpick")))return;
+ if(e.key==="Escape"){e.preventDefault();e.stopPropagation();closeTplPick();const b=$q("[data-ctplbtn]");if(b)b.focus();return}
+ if(!t.matches("[data-ctplq]"))return;const L=tplPickList();
+ if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();S.tpIdx=Math.max(0,Math.min(L.length-1,(S.tpIdx||0)+(e.key==="ArrowDown"?1:-1)));drawTplPick();return}
+ if(e.key==="Enter"){e.preventDefault();if(L[S.tpIdx||0])applyTpl(L[S.tpIdx||0])}},true);
 function readList(id){return($q(id)?.value||"").split(/[,;]+/).map(s=>s.trim()).filter(Boolean)}
 async function sendCompose(mode,schedule){if(!CP)return;
  const body={account:+$q("#cFrom").value,to:readList("#cTo"),cc:readList("#cCc"),bcc:readList("#cBcc"),subject:$q("#cSubj").value,html:$q("#cEd").innerHTML,lead_id:CP.lead,reply_to:CP.reply,draft_id:CP.id,track:$q("#cTrack").checked,files:CP.files};
@@ -431,10 +466,21 @@ function designHTML(ds){const st={...DEF_STYLE,...(ds.style||{})};
  `<!--crm-footer--></td></tr></table></td></tr></table></div><style>a{color:${st.link}}@media(max-width:620px){table[width="${st.width}"]{width:100%!important}}</style>`}
 const tplViewKey=()=>"crmninja.tplView."+(C.me||"");
 const tplView=()=>{try{return localStorage.getItem(tplViewKey())==="cards"?"cards":"list"}catch(e){return"list"}};
+// Sort for both views: name, date created or date last edited, either way. Remembered per person.
+const TPL_SORTS=[["name:1","Name A–Z"],["name:-1","Name Z–A"],["created_at:-1","Newest created"],["created_at:1","Oldest created"],["updated_at:-1","Recently edited"],["updated_at:1","Least recently edited"],["subject:1","Subject A–Z"],["owner:1","Owner A–Z"]];
+const tplSortKey=()=>"crmninja.tplSort."+(C.me||"");
+function tplSortGet(){if(!S.tplSort){let k="name",dir=1;try{const v=(localStorage.getItem(tplSortKey())||"").split(":");if(v[0]&&v[1]){k=v[0];dir=+v[1]||1}}catch(e){}S.tplSort={k,dir}}return S.tplSort}
+function tplSortSet(k,dir){S.tplSort={k,dir};try{localStorage.setItem(tplSortKey(),k+":"+dir)}catch(e){}}
+function tplSortOpts(){const so=tplSortGet(),cur=so.k+":"+so.dir,nm={name:"Name",subject:"Subject",owner:"Owner"};
+ return TPL_SORTS.map(([val,n])=>`<option value="${val}" ${cur===val?"selected":""}>${n}</option>`).join("")+(TPL_SORTS.some(([val])=>val===cur)?"":`<option value="${cur}" selected>${esc((nm[so.k]||so.k)+(so.dir>0?" A–Z":" Z–A"))}</option>`)}
+function syncTplSortSel(){const el=$q("#tplSort");if(el)el.innerHTML=tplSortOpts()}
+const tplTime=v=>new Date(v||0).getTime()||0;
+function tplSorted(L,k,dir){const val=t=>k==="updated_at"||k==="created_at"?tplTime(t[k]):(t[k]||"").toString().toLowerCase();
+ return L.slice().sort((a,b)=>{const x=val(a),y=val(b);return((x<y?-1:x>y?1:0)*dir)||(tplTime(b.created_at)-tplTime(a.created_at))||(b.id-a.id)})}
 async function drawTemplates(B){
  if(S.tpl)return drawBuilder(B);
- S.tplSort=S.tplSort||{k:"name",dir:1};S.tplOpen=S.tplOpen||new Set();const v=tplView();
- B.innerHTML=`<div class="em-tabs" style="margin:0 0 10px"><h2 style="font-size:22px">Email templates</h2><input id="tplQ" type="search" value="${esc(S.tplQ||"")}" placeholder="Search name or subject…" aria-label="Search templates" style="width:240px;min-height:38px"><div class="seg" role="group" aria-label="Show templates as">${[["list","☰ List"],["cards","▦ Cards"]].map(([k,n])=>`<button data-tview="${k}" aria-pressed="${v===k}">${n}</button>`).join("")}</div><span class="sp"></span><button class="pri" data-tnew>+ New template</button><button class="ghost" data-tnewcode>+ New from HTML code</button></div><div id="tplList" class="mute">Loading…</div>`;
+ const so=tplSortGet();S.tplOpen=S.tplOpen||new Set();const v=tplView();
+ B.innerHTML=`<div class="em-tabs" style="margin:0 0 10px"><h2 style="font-size:22px">Email templates</h2><input id="tplQ" type="search" value="${esc(S.tplQ||"")}" placeholder="Search subjects…" aria-label="Search template subjects and names" title="Searches subjects and template names" style="width:260px;min-height:38px"><label style="display:flex;gap:6px;align-items:center;font-size:14px" class="mute">Sort<select id="tplSort" aria-label="Sort templates" style="width:auto;min-height:38px">${tplSortOpts()}</select></label><div class="seg" role="group" aria-label="Show templates as">${[["list","☰ Links"],["cards","▦ Thumbnails"]].map(([k,n])=>`<button data-tview="${k}" aria-pressed="${v===k}">${n}</button>`).join("")}</div><span class="sp"></span><button class="pri" data-tnew>+ New template</button><button class="ghost" data-tnewcode>+ New from HTML code</button></div><div id="tplList" class="mute">Loading…</div>`;
  try{S.tpls=await api("GET","/api/mail/templates")}catch(e){S.tpls=[]}
  drawTplList()}
 function drawTplList(){const el=$q("#tplList");if(!el||!S.tpls)return;el.classList.remove("mute");
@@ -442,13 +488,15 @@ function drawTplList(){const el=$q("#tplList");if(!el||!S.tpls)return;el.classLi
  const q=(S.tplQ||"").toLowerCase(),L=S.tpls.filter(t=>!q||[t.name,t.subject,t.category].some(x=>(x||"").toLowerCase().includes(q)));
  if(!L.length){el.innerHTML=`<p class="mute">No templates match "${esc(S.tplQ)}".</p>`;return}
  const btns=t=>`<button ${t.can_edit?"":"disabled"} data-tedit="${t.id}">Edit</button><button class="ghost" data-tdup="${t.id}">Duplicate</button><button class="ghost" data-tuse="${t.id}">✉ Use</button>${t.can_edit?`<button class="ghost" data-emtdel="${t.id}">Delete</button>`:""}`;
- if(tplView()==="cards"){const cats=[...new Set(L.map(t=>t.category||"General"))];
-  el.innerHTML=cats.map(c=>`<h3 style="margin:14px 0 8px;font-size:16px" class="mute">${esc(c)}</h3><div class="tpl-grid">${L.filter(t=>(t.category||"General")===c).map(t=>`<div class="tpl-card"><div class="th" data-tedit="${t.id}" title="Edit"><iframe tabindex="-1" sandbox data-tthumb="${t.id}"></iframe></div><div class="inf"><b>${esc(t.name)}</b><small>${esc(t.subject||"No subject")}</small><small>${t.shared?"Team":"Only me"} · ${esc(t.owner)} · ${esc(fmt(t.updated_at))}</small></div><div class="btns">${btns(t)}</div></div>`).join("")}</div>`).join("");
+ const {k,dir}=tplSortGet(),SL=tplSorted(L,k,dir),dateLine=t=>k==="created_at"?"Created "+fmt(t.created_at):"Edited "+fmt(t.updated_at);
+ if(tplView()==="cards"){const card=t=>`<div class="tpl-card"><div class="th" data-tedit="${t.id}" title="Edit"><iframe tabindex="-1" sandbox data-tthumb="${t.id}"></iframe></div><div class="inf"><b>${esc(t.name)}</b><small>${esc(t.subject||"No subject")}</small><small>${t.shared?"Team":"Only me"} · ${esc(t.owner)} · ${esc(dateLine(t))}</small>${k!=="name"&&t.category?`<small class="mute">${esc(t.category)}</small>`:""}</div><div class="btns">${btns(t)}</div></div>`;
+  // Sorted by name: grouped under each category, as before. Any other sort: one grid in that order.
+  if(k==="name"){const cats=[...new Set(SL.map(t=>t.category||"General"))].sort((a,b)=>a.localeCompare(b)*dir);
+   el.innerHTML=cats.map(c=>`<h3 style="margin:14px 0 8px;font-size:16px" class="mute">${esc(c)}</h3><div class="tpl-grid">${SL.filter(t=>(t.category||"General")===c).map(card).join("")}</div>`).join("")}
+  else el.innerHTML=`<div class="tpl-grid" style="margin-top:14px">${SL.map(card).join("")}</div>`;
   L.forEach(t=>{const f=$q(`[data-tthumb="${t.id}"]`);if(f)f.srcdoc=`<!doctype html><html><body style="margin:0">${t.html||"<p style='font:14px Arial;padding:20px;color:#888'>Empty</p>"}</body></html>`});return}
- const {k,dir}=S.tplSort,val=t=>k==="updated_at"?new Date(t.updated_at||0).getTime():(t[k]||"").toString().toLowerCase();
- L.sort((a,b)=>{const x=val(a),y=val(b);return(x<y?-1:x>y?1:0)*dir});
- const th=(key,n)=>`<th><button class="ghost sm tsort" data-tsort="${key}" aria-label="Sort by ${n}">${n}${k===key?(dir>0?" ▲":" ▼"):""}</button></th>`;
- el.innerHTML=`<div class="scroll"><table class="ctab tpl-list"><thead><tr><th style="width:34px"></th>${th("name","Name")}${th("subject","Subject")}<th>Sharing</th>${th("owner","Owner")}${th("updated_at","Last edited")}<th></th></tr></thead><tbody>${L.map(t=>{const open=S.tplOpen.has(t.id);return `<tr class="${open?"open":""}"><td><button class="ghost sm" data-tlpv="${t.id}" aria-expanded="${open}" aria-label="${open?"Hide":"Show"} preview of ${esc(t.name)}" title="Preview">${open?"▾":"▸"}</button></td><td><a href="#email/templates" data-tlpv="${t.id}" style="color:var(--ink);font-weight:700">${esc(t.name)}</a>${t.category?`<br><small class="mute">${esc(t.category)}</small>`:""}${(t.files||[]).length?` <small class="mute">📎${t.files.length}</small>`:""}</td><td>${esc(t.subject||"")||'<span class="mute">No subject</span>'}</td><td>${t.shared?"Team":"Only me"}</td><td>${esc(t.owner)}</td><td style="white-space:nowrap">${esc(fmt(t.updated_at))}</td><td class="tbtns">${btns(t)}</td></tr>${open?`<tr class="tpvrow"><td></td><td colspan="6"><div class="cpv" data-tpvbox="${t.id}"><div class="cpvh mute">Loading preview…</div></div></td></tr>`:""}`}).join("")}</tbody></table></div>`;
+  const th=(key,n)=>`<th><button class="ghost sm tsort" data-tsort="${key}" aria-label="Sort by ${n}">${n}${k===key?(dir>0?" ▲":" ▼"):""}</button></th>`;
+ el.innerHTML=`<div class="scroll"><table class="ctab tpl-list"><thead><tr><th style="width:34px"></th>${th("name","Name")}${th("subject","Subject")}<th>Sharing</th>${th("owner","Owner")}${th("created_at","Created")}${th("updated_at","Last edited")}<th></th></tr></thead><tbody>${SL.map(t=>{const open=S.tplOpen.has(t.id);return `<tr class="${open?"open":""}"><td><button class="ghost sm" data-tlpv="${t.id}" aria-expanded="${open}" aria-label="${open?"Hide":"Show"} preview of ${esc(t.name)}" title="Preview">${open?"▾":"▸"}</button></td><td><a href="#email/templates" data-tlpv="${t.id}" style="color:var(--ink);font-weight:700">${esc(t.name)}</a>${t.category?`<br><small class="mute">${esc(t.category)}</small>`:""}${(t.files||[]).length?` <small class="mute">📎${t.files.length}</small>`:""}</td><td>${esc(t.subject||"")||'<span class="mute">No subject</span>'}</td><td>${t.shared?"Team":"Only me"}</td><td>${esc(t.owner)}</td><td style="white-space:nowrap">${esc(fmt(t.created_at))}</td><td style="white-space:nowrap">${esc(fmt(t.updated_at))}</td><td class="tbtns">${btns(t)}</td></tr>${open?`<tr class="tpvrow"><td></td><td colspan="7"><div class="cpv" data-tpvbox="${t.id}"><div class="cpvh mute">Loading preview…</div></div></td></tr>`:""}`}).join("")}</tbody></table></div>`;
  $$("[data-tpvbox]",el).forEach(b=>{const t=S.tpls.find(z=>z.id===+b.dataset.tpvbox);if(t)pvInto(b,{html:t.html||"",subject:t.subject||"",lead_id:"",bulk:true},"merge fields filled for a sample lead",t.files)})}
 function newDesign(kind){const id=()=>Math.random().toString(36).slice(2,9),B=(t,d)=>({id:id(),t,d:{...BLOCKS[t].d,...d}});
  if(kind==="intro")return{style:{...DEF_STYLE},blocks:[B("text",{html:"Hi {{contact.first_name|there}},<br><br>I help businesses like {{lead.name}} stop paying card processing fees. Most owners we talk to save 3–4% on every sale.<br><br>Worth a quick 10-minute call this week?"}),B("button",{label:"Pick a time",url:"https://"}),B("sig")]};
@@ -460,7 +508,7 @@ function editTemplate(t){S.tpl={...t,design:t.design&&t.design.blocks?JSON.parse
 function drawBuilder(B){const T=S.tpl,code=!!T.design.code;
  B.innerHTML=`<div class="em-tabs" style="margin:0 0 10px"><button class="ghost sm" data-tback>← Templates</button><input id="tName" value="${esc(T.name||"")}" placeholder="Template name" aria-label="Template name" style="width:220px;min-height:38px"><input id="tCat" value="${esc(T.category||"")}" placeholder="Category" list="tCats" aria-label="Category" style="width:150px;min-height:38px"><datalist id="tCats">${[...new Set((S.tpls||[]).map(t=>t.category).filter(Boolean))].map(c=>`<option value="${esc(c)}">`).join("")}</datalist>
  <div class="seg" role="group" aria-label="Editor mode">${[["design","Design"],["code","HTML code"],["preview","Preview"]].map(([k,n])=>`<button data-tmode="${k}" aria-pressed="${T.mode===k}" ${k==="design"&&code?'title="Built in code. Switching to Design starts a new layout."':""}>${n}</button>`).join("")}</div>
- <span class="sp"></span><label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="tShared" ${T.shared!==false?"checked":""}> Team can use it</label><button class="ghost sm" data-ttest>Send me a test</button><button class="pri" data-emtsave>Save</button></div>
+ <span class="sp"></span><label style="display:flex;gap:6px;align-items:center;font-size:14px" title="Only me: only you see and use it. Team: every user sees and uses it.">Who can see it<select id="tShared" aria-label="Who can see and use this template" style="width:auto;min-height:36px"><option value="me" ${T.shared===false?"selected":""}>Only me</option><option value="team" ${T.shared!==false?"selected":""}>Team (all users)</option></select></label><button class="ghost sm" data-ttest>Send me a test</button><button class="pri" data-emtsave>Save</button></div>
  <div class="fld" style="display:grid;grid-template-columns:70px 1fr auto;gap:8px;align-items:center;margin-bottom:10px"><span class="mute">Subject</span><input id="tSubj" value="${esc(T.subject||"")}" placeholder="Subject line (merge fields work here too)"><select data-tsubjmerge style="width:auto" aria-label="Insert merge field in subject"><option value="">{{ }}</option>${MERGE.slice(0,7).map(([k,n])=>`<option value="${k}">${esc(n)}</option>`).join("")}</select></div>
  <div class="fld" style="display:grid;grid-template-columns:70px 1fr auto;gap:8px;align-items:center;margin-bottom:10px"><span class="mute">Files</span><div id="tFiles" class="em-att" style="margin:0"></div><label class="ghost sm" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:0 10px;min-height:36px;font-size:14px">📎 Attach<input type="file" multiple data-tattach style="display:none"></label></div>
  <div id="tWork"></div>`;
@@ -498,7 +546,7 @@ function drawProps(){const T=S.tpl,el=$q("#tProps");if(!el)return;const b=T.desi
  h+=`<button class="ghost sm" data-tdesel>Done</button>`;el.innerHTML=h}
 function moveBlock(id,to){const bl=S.tpl.design.blocks,i=bl.findIndex(b=>b.id===id);if(i<0)return;const [b]=bl.splice(i,1);bl.splice(Math.max(0,Math.min(to>i?to-1:to,bl.length)),0,b);S.tpl.dirty=true;drawCanvas()}
 async function saveTpl(){const T=S.tpl;if(T.mode==="code"){const v=$q("#tCode").value;if(!T.design.code&&v!==designHTML(T.design)){T.design={code:true}}if(T.design.code)T.html=v}
- const body={name:$q("#tName").value.trim()||"Untitled template",category:$q("#tCat").value.trim(),subject:$q("#tSubj").value,shared:$q("#tShared").checked,design:T.design.code?{}:T.design,html:tplHTML(),files:T.files||[]};
+ const body={name:$q("#tName").value.trim()||"Untitled template",category:$q("#tCat").value.trim(),subject:$q("#tSubj").value,shared:$q("#tShared").value==="team",design:T.design.code?{}:T.design,html:tplHTML(),files:T.files||[]};
  try{const r=T.id?await api("PUT","/api/mail/templates/"+T.id,body):await api("POST","/api/mail/templates",body);T.id=r.id;Object.assign(T,{name:body.name,category:body.category,subject:body.subject,shared:body.shared});T.dirty=false;S.tpls=null;toast("Template saved")}catch(e){toast(e.message||"Couldn't save")}}
 
 /* ---------- campaigns ---------- */
@@ -511,7 +559,7 @@ async function drawCampaigns(B){
  const pct=(a,b)=>b?Math.round(a/b*100)+"%":"–";
  el.innerHTML=`<div class="scroll"><table class="ctab"><thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Recipients</th><th>Sent</th><th>Opened</th><th>Clicked</th><th>Replied</th><th>Unsub.</th><th>Bounced</th><th>Owner</th></tr></thead><tbody>${S.camps.map(c=>{const s=c.stats;return `<tr class="crow-c" data-copen="${c.id}" style="cursor:pointer"><td><a href="#email/campaigns" data-copen="${c.id}" style="color:var(--ink);font-weight:700">${esc(c.name)}</a></td><td>${c.kind==="drip"?`Drip · ${c.steps.length} email${c.steps.length===1?"":"s"}`:"Blast"}</td><td><span class="st ${c.status}">${esc(stName(c.status))}</span>${c.status==="scheduled"&&c.start_at?`<br><small class="mute">${esc(full(c.start_at))}</small>`:""}${c.send_mode!=="now"&&c.stop_at&&["running","scheduled","paused"].includes(c.status)?`<br><small class="mute">stops ${esc(full(c.stop_at))}</small>`:""}${c.status==="ended"&&c.stop_at?`<br><small class="mute">stopped ${esc(full(c.stop_at))}</small>`:""}</td><td>${s.recipients}</td><td>${s.sent}${s.queued?` <small class="mute">+${s.queued} queued</small>`:""}</td><td>${pct(s.opened,s.sent)}</td><td>${pct(s.clicked,s.sent)}</td><td>${s.replied}</td><td>${s.unsubscribed}</td><td>${s.bounced}</td><td>${esc(c.owner)}</td></tr>`}).join("")}</tbody></table></div><p class="mute" style="font-size:13px">Opens are estimates: many mail apps block images, and Apple Mail opens everything automatically.</p>`}
 async function loadCamp(id,quiet){try{const c=await api("GET","/api/mail/campaigns/"+id);const keepDirty=S.camp&&S.camp.dirty&&quiet;if(keepDirty){S.camp.stats=c.stats;S.camp.recipients=c.recipients;S.camp.status=c.status;drawCampStats();return}S.camp={...c,dirty:false};drawCampaigns($q("#em-body"))}catch(e){if(!quiet)toast(e.message||"Couldn't open")}}
-function blankCamp(kind){return{id:null,name:kind==="blast"?"New blast":"New drip campaign",kind,status:"draft",account:null,steps:kind==="blast"?[{subject:"",html:"",template_id:null}]:[{wait_days:0,wait_hours:0,subject:"",html:"",template_id:null},{wait_days:3,wait_hours:0,subject:"",html:"",template_id:null,same_thread:true}],start_at:null,stop_at:null,send_mode:kind==="blast"?"now":"schedule",per_hour:kind==="blast"?300:60,send_days:kind==="drip"?[0,1,2,3,4]:[],send_from_hour:kind==="drip"?8:0,send_to_hour:kind==="drip"?18:24,stop_on_reply:true,track_opens:true,track_clicks:true,stats:null,recipients:[],can_edit:true,dirty:true}}
+function blankCamp(kind){return{id:null,name:kind==="blast"?"New blast":"New drip campaign",kind,status:"draft",account:null,steps:kind==="blast"?[{subject:"",html:"",template_id:null,signature:true}]:[{wait_days:0,wait_hours:0,subject:"",html:"",template_id:null,signature:true},{wait_days:3,wait_hours:0,subject:"",html:"",template_id:null,same_thread:true,signature:true}],start_at:null,stop_at:null,send_mode:kind==="blast"?"now":"schedule",per_hour:kind==="blast"?300:60,send_days:kind==="drip"?[0,1,2,3,4]:[],send_from_hour:kind==="drip"?8:0,send_to_hour:kind==="drip"?18:24,stop_on_reply:true,track_opens:true,track_clicks:true,stats:null,recipients:[],can_edit:true,dirty:true}}
 const campNow=c=>c.kind==="blast"&&c.send_mode==="now";
 function startLabel(c){if(c.kind!=="blast")return"Start campaign";return campNow(c)?"Send now":"Schedule blast"}
 function drawCampEditor(B){const c=S.camp,ro=!c.can_edit,live=["running","scheduled"].includes(c.status),accts=(S.meta.accounts||[]),now=campNow(c),hide=now?' style="display:none"':"";
@@ -539,8 +587,15 @@ const tplSubj=(c,s,i)=>{const T=stepTpl(s);return T&&(c.kind==="blast"||i===0)?T
 function drawSteps(){const c=S.camp,el=$q("#cmSteps");if(!el)return;const ro=!c.can_edit;
  el.innerHTML=c.steps.map((s,i)=>{const ts=s.copy?null:tplSubj(c,s,i);return `<div class="step" data-step="${i}"><div class="sh"><b>${c.kind==="blast"?"Email":`Email ${i+1}`}</b>${c.kind==="drip"?`<span class="wait">${i===0?"Send":"Wait"} <input type="number" min="0" step="1" data-sw="days" value="${+s.wait_days||0}" ${ro?"disabled":""} aria-label="Days"> days <input type="number" min="0" max="23" data-sw="hours" value="${+s.wait_hours||0}" ${ro?"disabled":""} aria-label="Hours"> hours ${i===0?"after someone is added":"after the previous email"}</span>`:""}${c.kind==="drip"&&i&&!ro?`<button class="ghost sm" data-emsup="${i}" ${i>1?"":"disabled"}>↑</button><button class="ghost sm" data-srm="${i}">Remove</button>`:""}</div>
  <div class="grid2"><label>Use a template<select data-stpl ${ro?"disabled":""}><option value="">Write it here</option>${(S.tpls||[]).map(t=>`<option value="${t.id}" ${+s.template_id===t.id?"selected":""}>${esc(t.name)}</option>`).join("")}</select></label><label>Subject${c.kind==="drip"&&i?` <small class="mute">(empty = "Re:" the first email, sent in the same thread)</small>`:""}<input data-ssubj value="${esc(s.subject||ts||"")}" ${ts!==null?`data-tsubj="${esc(ts)}"`:""} placeholder="${s.template_id?"Uses the template's subject":""}" ${ro?"disabled":""}>${ts!==null?`<small class="mute" data-ssubjnote>${subjNote(s.subject,ts)}</small>`:""}</label></div>
+ ${sigToggle(c,s,i,ro)}
  ${s.template_id&&s.copy?copyEditor(s,i,ro):s.template_id?`<div class="mute" style="font-size:14px">Uses the template "${esc((stepTpl(s)||{}).name||"")}". ${ro?"":`<button class="sm" data-sedit="${i}">✎ Edit this email</button> `}<button class="ghost sm" data-spv="${i}">Open in a window</button> <a href="#email/templates" class="mute">Edit templates</a></div><div class="cpv" data-cpv="${i}"><div class="cpvh mute">Loading preview…</div></div>`:`${ro?"":toolbar("s")}<div class="ed" style="min-height:160px;max-height:420px" ${ro?"":'contenteditable="true"'} data-sed="${i}">${s.html||""}</div><div><button class="ghost sm" data-spv="${i}">Preview with a real lead</button></div>`}</div>`}).join("");
  stepPreviews();copyFrames()}
+// "Include signature" on each email: the signature of the address it sends from.
+function sigToggle(c,s,i,ro){const a=c.account&&acctById(+c.account),T=stepTpl(s),raw=(s.copy||!T?s.html:T.html)||"",has=raw.includes("user.signature");
+ const note=has?"This email already places a signature with {{user.signature}}, so it isn't added twice."
+  :a?((a.signature||"").trim()?`Adds the signature for ${esc(a.email)}.`:`${esc(a.email)} has no signature yet. <a href="#email/accounts">Add one in Accounts &amp; settings</a>.`)
+  :"Adds each sender's signature for the address it goes out from (each lead owner's own mailbox).";
+ return `<label style="display:flex;gap:8px;align-items:center;font-size:14px;flex-wrap:wrap"><input type="checkbox" data-ssig="${i}" ${s.signature?"checked":""} ${ro?"disabled":""}> <b>Include signature</b> <small class="mute">${note}</small></label>`}
 // An edited copy of a template, for this campaign only: edited right in the email, merge fields kept as {{ }}.
 function copyEditor(s,i,ro){const T=stepTpl(s);
  return `<div class="help copyband"><span>Uses an <b>edited copy</b> of "${esc((T||{}).name||"the template")}". Changes made to the template later don't reach this ${S.camp.kind==="blast"?"blast":"email"}.</span>${ro?"":`<span class="sp"></span><span style="display:flex;gap:6px;flex-wrap:nowrap"><button class="ghost sm" data-ssavetpl="${i}">Save to template…</button><button class="ghost sm" data-srevert="${i}">Revert to template</button></span>`}</div>
@@ -588,7 +643,7 @@ function stepPreviews(only){const c=S.camp;
   if(!T){box.innerHTML=`<div class="cpvh mute">Loading preview…</div>`;return}
   const inp=$q(`.step[data-step="${i}"] [data-ssubj]`),subj=(inp&&inp.value.trim())||T.subject||"";
   const lid=(c.recipients||[]).map(r=>r.lead_id).find(Boolean)||"";
-  pvInto(box,{html:T.html||"",subject:subj,lead_id:lid,account:c.account,bulk:true},lid?"filled in for "+(leadName(lid)||"the first recipient"):"sample lead (add recipients to see a real one)",T.files)})}
+  pvInto(box,{html:T.html||"",subject:subj,lead_id:lid,account:c.account,bulk:true,signature:!!s.signature},lid?"filled in for "+(leadName(lid)||"the first recipient"):"sample lead (add recipients to see a real one)",T.files)})}
 function drawCampStats(){const c=S.camp,el=$q("#cmStats");if(!el||!c.stats)return;const s=c.stats,p=(a,b)=>b?Math.round(a/b*100)+"%":"–";
  el.innerHTML=`<div class="kp"><div><b>${s.recipients}</b><small>recipients</small></div><div><b>${s.sent}</b><small>sent${s.queued?` · ${s.queued} queued`:""}</small></div><div><b>${p(s.opened,s.sent)}</b><small>opened (${s.opened})</small></div><div><b>${p(s.clicked,s.sent)}</b><small>clicked (${s.clicked})</small></div><div><b>${s.replied}</b><small>replied</small></div><div><b>${s.unsubscribed}</b><small>unsubscribed</small></div><div><b>${s.bounced}</b><small>bounced</small></div>${s.failed?`<div><b style="color:#ff8c78">${s.failed}</b><small>failed</small></div>`:""}</div>`}
 function drawRecips(){const c=S.camp,el=$q("#cmRecips");if(!el)return;const ro=!c.can_edit;
@@ -601,7 +656,7 @@ function readCamp(){const c=S.camp;if(!$q("#cmName"))return c;
  const days=$$("[data-cday]").filter(x=>x.checked).map(x=>+x.dataset.cday);c.send_days=days.length===7?[]:days;
  c.stop_on_reply=$q("#cmStop").checked;c.track_opens=$q("#cmOpen").checked;c.track_clicks=$q("#cmClick").checked;
  $$("#cmSteps .step").forEach(el=>{const i=+el.dataset.step,s=c.steps[i];const ed=$q("[data-sed]",el);if(ed)s.html=ed.innerHTML;const si=$q("[data-ssubj]",el);s.subject=si.value;if(si.dataset.tsubj!==undefined&&si.value.trim()===si.dataset.tsubj.trim())s.subject="";const fr=$q("[data-sedf]",el);if(fr&&fr.dataset.ready)s.html=fr.contentDocument.body.innerHTML;
-  const tp=$q("[data-stpl]",el).value,nid=tp?+tp:null;if(nid!==(s.template_id?+s.template_id:null)){if(nid)s.html="";s.copy=false;s.copyDirty=false}s.template_id=nid;const d=$q('[data-sw="days"]',el),h=$q('[data-sw="hours"]',el);if(d){s.wait_days=+d.value||0;s.wait_hours=+h.value||0}});
+  const sg=$q("[data-ssig]",el);if(sg)s.signature=sg.checked;const tp=$q("[data-stpl]",el).value,nid=tp?+tp:null;if(nid!==(s.template_id?+s.template_id:null)){if(nid)s.html="";s.copy=false;s.copyDirty=false}s.template_id=nid;const d=$q('[data-sw="days"]',el),h=$q('[data-sw="hours"]',el);if(d){s.wait_days=+d.value||0;s.wait_hours=+h.value||0}});
  return c}
 async function saveCamp(quiet){const c=readCamp();if(!(await settleCopies(c))){drawSteps();return false}const body={name:c.name,kind:c.kind,account:c.account,start_at:c.start_at,stop_at:c.stop_at,send_mode:c.send_mode||"schedule",per_hour:c.per_hour,send_days:c.send_days,send_from_hour:c.send_from_hour,send_to_hour:c.send_to_hour,stop_on_reply:c.stop_on_reply,track_opens:c.track_opens,track_clicks:c.track_clicks,steps:c.steps.map(({copyDirty,...x})=>x)};
  try{const r=c.id?await api("PUT","/api/mail/campaigns/"+c.id,body):await api("POST","/api/mail/campaigns",body);c.id=r.id;c.dirty=false;c.stats=r.stats;if(!quiet)toast("Saved");return true}catch(e){toast(e.message||"Couldn't save");return false}}
@@ -615,10 +670,19 @@ async function drawAccounts(B){await loadMeta();const M=S.meta,A=M.accounts||[];
  <div id="accForm"></div>
  ${A.length?A.map(a=>`<div class="acct"><div class="ah"><b>${esc(a.label||a.email)}</b><span class="chipx">${esc((M.presets[a.provider]||{}).label||a.provider)}</span>${a.shared?`<span class="chipx camp">Everyone can send</span>`:""}${(a.share_team_names||[]).length||(a.share_users||[]).length?`<span class="chipx camp" title="Shared mailbox">Shared: ${esc([...(a.share_team_names||[]),...((a.share_users||[]).length?[(a.share_users.length)+" "+(a.share_users.length===1?"person":"people")]:[])].join(", "))}</span>`:""}${a.mine?"":`<span class="mute" style="font-size:13px">owned by ${esc(a.owner)}</span>`}<span style="flex:1"></span>${a.mine||M.isAdmin?`<button class="ghost sm" data-atest="${a.id}">Test connection</button>${a.can_receive?`<button class="ghost sm" data-async="${a.id}">Check mail now</button>`:""}<button class="ghost sm" data-aedit="${a.id}">Edit</button><button class="ghost sm" data-emadel="${a.id}">Remove</button>`:""}</div>
  <div class="mute" style="font-size:14px">${esc(a.email)} · sent ${a.sent_today} of ${a.daily_limit} today${a.can_receive?` · ${a.last_sync?"last checked "+esc(full(a.last_sync)):"not checked yet"}`:" · sending only"}</div>${a.last_error?`<div style="color:#ff8c78;font-size:14px">⚠ ${esc(a.last_error)}</div>`:""}</div>`).join(""):`<p class="mute">No accounts yet. Add one to start sending and receiving.</p>`}
+ <h2 style="font-size:22px;margin:26px 0 10px" id="signatures">Signatures</h2><div class="box"><p class="mute" style="margin-top:0;font-size:14px">Each address you send from has its own signature. It goes on emails you write from that address, and on blasts and drips where <b>Include signature</b> is on.${M.isAdmin?" As an admin you can set them for every user and each of their addresses.":""}</p><div id="sigList" class="mute">Loading…</div></div>
  ${M.isAdmin?`<h2 style="font-size:22px;margin:26px 0 10px">Team email settings</h2><div class="box grid2"><label>Company name<input id="msCo" value="${esc(M.settings.company)}"></label><label class="full">Mailing address <small class="mute">(required on bulk email by CAN-SPAM in the US and CASL in Canada)</small><textarea id="msAddr" rows="2">${esc(M.settings.mailing_address)}</textarea></label><label class="full">Extra footer for bulk email (HTML, optional)<textarea id="msFoot" rows="2">${esc(M.settings.footer_html)}</textarea></label><div><button class="pri" data-msave>Save settings</button></div></div>`:""}
  <h2 style="font-size:22px;margin:26px 0 10px">Do-not-email list</h2><div class="box"><p class="mute" style="margin-top:0;font-size:14px">People who unsubscribed or bounced. Drips and blasts skip them. One-to-one emails still go through.</p>${M.canBlast?`<div style="display:flex;gap:8px;margin-bottom:10px"><input id="spAdd" placeholder="email@company.com, another@…"><button data-spadd>Add</button></div>`:""}<div id="spList" class="mute">Loading…</div></div>`;
+ drawSigs();
  api("GET","/api/mail/suppressions").then(L=>{const el=$q("#spList");if(el)el.innerHTML=L.length?`<div class="scroll" style="max-height:300px;overflow:auto"><table class="ctab"><tbody>${L.map(s=>`<tr><td>${esc(s.email)}</td><td>${esc(s.reason)}</td><td class="mute">${esc(fmt(s.at))}</td><td>${M.canBlast?`<button class="ghost sm" data-sprm="${esc(s.email)}">Remove</button>`:""}</td></tr>`).join("")}</tbody></table></div>`:"Nobody yet."}).catch(()=>{});
  if(S.accEdit)drawAccForm()}
+async function drawSigs(){const el=$q("#sigList");if(!el)return;let L;try{L=await api("GET","/api/mail/signatures")}catch(e){el.textContent="Couldn't load signatures.";return}
+ if(!el.isConnected)return;el.classList.remove("mute");if(!L.length){el.innerHTML=`<p class="mute">No email addresses yet. Add an account above first.</p>`;return}
+ const admin=S.meta&&S.meta.isAdmin,owners=[...new Set(L.map(a=>a.owner))];
+ el.innerHTML=owners.map(o=>`${admin&&owners.length>1?`<h3 style="margin:14px 0 4px;font-size:16px">${esc(o)}</h3>`:""}${L.filter(a=>a.owner===o).map(a=>`<div class="sigrow"><div><b>${esc(a.email)}</b>${a.label?`<br><small class="mute">${esc(a.label)}</small>`:""}${a.from_name?`<br><small class="mute">Sends as ${esc(a.from_name)}</small>`:""}${a.provider==="mailgun"?`<br><small class="mute">Mailgun (bulk)</small>`:""}</div><div class="ed" contenteditable="${S.meta&&S.meta.canWrite?"true":"false"}" role="textbox" aria-multiline="true" aria-label="Signature for ${esc(a.email)}" data-siged="${a.id}">${a.signature||""}</div><div style="display:grid;gap:6px"><button class="pri sm" data-sigsave="${a.id}">Save</button><button class="ghost sm" data-sigcopy="${a.id}" title="Use this signature on another of ${esc(o)}'s addresses">Copy to…</button></div></div>`).join("")}`).join("");
+ S.sigs=L;
+ // Opened from Admin > Signatures: jump straight to this section.
+ try{if(sessionStorage.getItem("crmninja.goSig")){sessionStorage.removeItem("crmninja.goSig");$q("#signatures").scrollIntoView({behavior:"smooth",block:"start"})}}catch(e){}}
 function drawAccForm(){const el=$q("#accForm");if(!el)return;const a=S.accEdit;if(!a){el.innerHTML="";return}
  if(S.meta.isAdmin&&!S.teams){S.teams=[];api("GET","/api/admin/users").then(r=>{S.teams=(r&&r.teams)||[];drawAccForm()}).catch(()=>{})}const P=S.meta.presets,p=a.provider,isMg=p==="mailgun",isNew=!a.id;
  const help={gmail:`<b>Gmail / Google Workspace:</b> turn on 2-Step Verification, then make an <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">app password</a> and paste it below (not your normal password). In Google Workspace, your admin may need to allow it.`,
@@ -655,6 +719,11 @@ async function saveAcc(){const a=S.accEdit,v=id=>{const e=$q(id);return e?e.valu
 document.addEventListener("click",async e=>{const t=e.target;
  if(!t.closest("#em-menu")&&!t.closest("[data-esnooze],[data-elink],[data-csched]"))closeMenu();
  const g=s=>t.closest(s);let x;
+ if(x=g("[data-sigsave]")){const id=+x.dataset.sigsave,ed=$q(`[data-siged="${id}"]`);x.disabled=true;
+  try{const r=await api("PUT","/api/mail/signatures/"+id,{signature:ed.innerHTML.trim()});const a=acctById(id);if(a)a.signature=r.signature;const m=(S.sigs||[]).find(z=>z.id===id);if(m)m.signature=r.signature;toast("Signature saved for "+r.email)}catch(e){toast(e.message||"Couldn't save")}x.disabled=false;return}
+ if(x=g("[data-sigcopy]")){const id=+x.dataset.sigcopy,src=(S.sigs||[]).find(z=>z.id===id);if(!src)return;const ed=$q(`[data-siged="${id}"]`),others=(S.sigs||[]).filter(z=>z.owner_id===src.owner_id&&z.id!==id);
+  if(!others.length){toast("No other addresses for "+src.owner);return}
+  menu(x,others.map(o=>({label:"Copy to "+o.email,run:()=>{const t2=$q(`[data-siged="${o.id}"]`);if(t2){t2.innerHTML=ed.innerHTML;t2.focus();toast("Copied. Press Save on "+o.email+" to keep it.")}}})));return}
  if(g("[data-ecompose]")){compose();return}
  // compose window
  if(g("[data-cclose]")){const ed=$q("#cEd");if(ed&&ed.textContent.trim().length>20&&!CP.id&&!confirm("Discard this email?"))return;closeCompose();return}
@@ -692,7 +761,7 @@ document.addEventListener("click",async e=>{const t=e.target;
  if(g("[data-tnewcode]")){S.tpl={name:"",subject:"",shared:true,design:{code:true},html:"",mode:"code",sel:null,pv:"desktop"};drawBuilder($q("#em-body"));return}
  if(g("[data-tstarter]")){starterTemplates();return}
  if(x=g("[data-tview]")){try{localStorage.setItem(tplViewKey(),x.dataset.tview)}catch(z){}$$("[data-tview]").forEach(b=>b.setAttribute("aria-pressed",b===x));drawTplList();return}
- if(x=g("[data-tsort]")){const k=x.dataset.tsort,o=S.tplSort;S.tplSort={k,dir:o.k===k?-o.dir:(k==="updated_at"?-1:1)};drawTplList();return}
+ if(x=g("[data-tsort]")){const k=x.dataset.tsort,o=tplSortGet();tplSortSet(k,o.k===k?-o.dir:(k==="updated_at"||k==="created_at"?-1:1));syncTplSortSel();drawTplList();return}
  if(x=g("[data-tlpv]")){e.preventDefault();const id=+x.dataset.tlpv;S.tplOpen.has(id)?S.tplOpen.delete(id):S.tplOpen.add(id);drawTplList();return}
  if(x=g("[data-tedit]")){const T=S.tpls.find(z=>z.id===+x.dataset.tedit);if(T&&T.can_edit)editTemplate(T);return}
  if(x=g("[data-tdup]")){const T=S.tpls.find(z=>z.id===+x.dataset.tdup);await api("POST","/api/mail/templates",{...T,name:T.name+" (copy)",shared:T.shared});S.tpls=null;drawTemplates($q("#em-body"));toast("Duplicated");return}
@@ -725,11 +794,11 @@ document.addEventListener("click",async e=>{const t=e.target;
  if(x=g("[data-fcmd]")){e.preventDefault();const f=frameOf(x);if(!f||!f.dataset.ready)return;const cmd=x.dataset.fcmd;let arg=null;if(cmd==="createLink"){arg=prompt("Link address (https://…)","https://");if(!arg)return}
   f.contentWindow.focus();f.contentDocument.execCommand(cmd,false,arg);f.contentDocument.dispatchEvent(new Event("input"));return}
  if(x=g("[data-cmode]")){readCamp();S.camp.send_mode=x.dataset.cmode;S.camp.dirty=true;drawCampEditor($q("#em-body"));return}
- if(g("[data-caddstep]")){readCamp();S.camp.steps.push({wait_days:3,wait_hours:0,subject:"",html:"",template_id:null,same_thread:true});S.camp.dirty=true;drawSteps();return}
+ if(g("[data-caddstep]")){readCamp();S.camp.steps.push({wait_days:3,wait_hours:0,subject:"",html:"",template_id:null,same_thread:true,signature:true});S.camp.dirty=true;drawSteps();return}
  if(x=g("[data-srm]")){readCamp();S.camp.steps.splice(+x.dataset.srm,1);S.camp.dirty=true;drawSteps();return}
  if(x=g("[data-emsup]")){readCamp();const i=+x.dataset.emsup,s=S.camp.steps;[s[i-1],s[i]]=[s[i],s[i-1]];S.camp.dirty=true;drawSteps();return}
  if(x=g("[data-spv]")){readCamp();const s=S.camp.steps[+x.dataset.spv],T=s.template_id&&(S.tpls||[]).find(z=>z.id===+s.template_id);const lid=(S.camp.recipients||[]).map(r=>r.lead_id).find(Boolean)||"";
-  const r=await api("POST","/api/mail/preview",{html:s.html||(T&&T.html)||"",subject:s.subject||(T&&T.subject)||"",lead_id:lid,account:S.camp.account,bulk:true});
+  const r=await api("POST","/api/mail/preview",{html:s.html||(T&&T.html)||"",subject:s.subject||(T&&T.subject)||"",lead_id:lid,account:S.camp.account,bulk:true,signature:!!s.signature});
   const w=window.open("","_blank","width=760,height=820");if(w){w.document.write(`<title>${esc(r.subject)}</title><div style="font:15px Arial;padding:10px;background:#eef;border-bottom:1px solid #ccd"><b>Subject:</b> ${esc(r.subject)}${lid?` <small>(filled in for ${esc(leadName(lid))})</small>`:" <small>(sample lead)</small>"}</div>${r.html}`);w.document.close()}else toast("Allow pop-ups to see the preview");return}
  if(g("[data-cadd]")){const v=$q("#cmGroup").value;if(!v){toast("Choose a Lead Group");return}const L=groupLeads(v);if(!L.length){toast("That group has no leads");return}
   if(L.length>200&&!confirm(`Add ${L.length} leads?`))return;await addRecipients(L.map(l=>l.id),$q("#cmAllC").checked);return}
@@ -759,17 +828,19 @@ document.addEventListener("click",async e=>{const t=e.target;
 });
 document.addEventListener("change",async e=>{const t=e.target;
  if(t.matches("[data-cmerge]")){if(!t.value)return;const tok=`{{${t.value}}}`;const ed=t.closest("#em-comp")?$q("#cEd"):(S.lastEd||null);t.value="";if(ed){ed.focus();document.execCommand("insertText",false,tok);ed.dispatchEvent(new Event("input",{bubbles:true}))}return}
- if(t.matches("[data-ctpl]")){const T=(S.tpls||[]).find(z=>z.id===+t.value);t.value="";if(!T)return;if(!$q("#cSubj").value)$q("#cSubj").value=T.subject;$q("#cEd").focus();document.execCommand("insertHTML",false,T.html);if(CP&&(T.files||[]).length){for(const f of T.files)if(!CP.files.some(x=>x.path===f.path))CP.files.push(f);drawFiles()}return}
  if(t.matches("[data-tsubjmerge]")){if(!t.value)return;const s=$q("#tSubj");s.value+=`{{${t.value}}}`;S.tpl.subject=s.value;t.value="";S.tpl.dirty=true;return}
- if(t.id==="tShared"&&S.tpl){S.tpl.shared=t.checked;return}
+ if(t.id==="tShared"&&S.tpl){S.tpl.shared=t.value==="team";S.tpl.dirty=true;return}
  if(t.id==="tPvLead"){S.tpl.pvLead=t.value;drawWork();return}
  if(t.matches("[data-fmerge]")){if(!t.value)return;const f=frameOf(t),tok=`{{${t.value}}}`;t.value="";if(f&&f.dataset.ready){f.contentWindow.focus();f.contentDocument.execCommand("insertText",false,tok);f.contentDocument.dispatchEvent(new Event("input"))}return}
  if(t.matches("[data-stpl]")){readCamp();S.camp.dirty=true;drawSteps();return}
+ if(t.matches("[data-ssig]")&&S.camp){readCamp();S.camp.dirty=true;stepPreviews(+t.dataset.ssig);return}
+ if(t.id==="cmAcct"&&S.camp){readCamp();S.camp.dirty=true;drawSteps();return}
  if(t.id==="cmGroup"){const L=t.value?groupLeads(t.value):[];$q("#cmGcount").textContent=t.value?`${L.length} lead${L.length===1?"":"s"}, ${L.filter(l=>C.contactsOf(l).some(c=>c.email)).length} with an email`:"";return}
  if(t.closest("#cmSteps,.grid2")&&S.camp)S.camp.dirty=true;
 });
 document.addEventListener("input",e=>{const t=e.target;
  if(t.id==="tplQ"){S.tplQ=t.value.trim();drawTplList();return}
+ if(t.id==="tplSort"){const [k,d]=t.value.split(":");tplSortSet(k,+d||1);syncTplSortSel();drawTplList();return}
  if(t.id==="em-q"){clearTimeout(S.qt);S.qt=setTimeout(()=>{S.q=t.value.trim();S.key=null;S.offset=0;refreshList(true);drawReader()},250);return}
  if(t.matches("[data-bedit]")){const b=S.tpl.design.blocks.find(z=>z.id===t.dataset.bedit);if(b){const f=t.dataset.bf;b.d[f]=f==="text"?t.innerHTML.replace(/<br>$/,""):t.innerHTML;S.tpl.dirty=true}S.lastEd=t;return}
  if(t.matches("[data-bp]")&&S.tpl){const b=S.tpl.design.blocks.find(z=>z.id===S.tpl.sel);if(b){b.d[t.dataset.bp]=t.type==="number"?+t.value:t.value;S.tpl.dirty=true;drawCanvas()}return}
@@ -802,8 +873,6 @@ document.addEventListener("keydown",e=>{if(C.view!=="email"||S.tab!=="inbox")ret
  else if(k==="c"){compose();e.preventDefault()}else if(k==="/"){$q("#em-q")?.focus();e.preventDefault()}
  else if(!S.key)return;else if(k==="r")reply("r");else if(k==="a")reply("a");else if(k==="f")reply("f");else if(k==="e")threadAct({folder:"archive"},"Archived");else if(k==="#")threadAct({folder:"trash"},"Moved to Trash");else if(k==="s"){const st=S.thread.some(m=>m.starred);threadAct({starred:!st},st?"Unstarred":"Starred")}else if(k==="u")threadAct({read:false},"Marked unread")});
 window.addEventListener("hashchange",()=>setTimeout(()=>{if(C.view!=="email")unmount()},0));
-document.addEventListener("focusin",e=>{if(e.target.matches&&e.target.matches("[data-ctpl]"))fillTplSelect()});
-document.addEventListener("pointerdown",e=>{if(e.target.matches&&e.target.matches("[data-ctpl]"))fillTplSelect()});
 
 async function draftBody(id){const m=await api("GET","/api/mail/messages/"+id);return{account:m.account,to:m.to,cc:m.cc,bcc:m.bcc,subject:m.subject,html:m.html,lead_id:m.lead_id,draft_id:m.id,track:true}}
 async function openDraft(id){const m=await api("GET","/api/mail/messages/"+id);compose({draftId:m.id,account:m.account,to:m.to,cc:m.cc,subject:m.subject,html:m.html,leadId:m.lead_id,files:m.files||[]})}

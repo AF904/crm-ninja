@@ -461,3 +461,105 @@ class CampaignTemplateCopyTests(TestCase):
         c = self.make(steps=[step])
         got = self.c.get(f"/api/mail/campaigns/{c.pk}").json()["steps"][0]
         self.assertEqual((got["copy"], got["html"], got["template_id"]), (True, "<p>B</p>", self.tpl.pk))
+
+
+class StepSignatureTests(TestCase):
+    """Blasts and drips: "Include signature" on each email adds the signature of the address it sends from."""
+    make, start = CampaignScheduleTests.make, CampaignScheduleTests.start
+
+    def setUp(self):
+        CampaignScheduleTests.setUp(self)
+        self.box.signature = "<b>Boss</b> · Billerbolt"
+        self.box.save()
+
+    def sent(self, step, account=None):
+        from mail import engine
+        c = self.make(send_mode="now", steps=[step], account=(account or self.box).pk)
+        self.assertEqual(self.start(c).status_code, 200)
+        engine.process_campaigns()
+        return Message.objects.filter(campaign=c).order_by("id").first()
+
+    def test_on_adds_the_sending_address_signature(self):
+        m = self.sent({"subject": "Hi", "html": "<p>Hello</p>", "signature": True})
+        self.assertIn("<b>Boss</b> · Billerbolt", m.html)
+        self.assertLess(m.html.index("Hello"), m.html.index("Boss"))
+        self.assertLess(m.html.index("Boss"), m.html.index("1 Main St"))  # above the bulk footer
+
+    def test_off_or_missing_adds_nothing(self):
+        self.assertNotIn("Billerbolt", self.sent({"subject": "Hi", "html": "<p>Hello</p>", "signature": False}).html)
+        self.assertNotIn("Billerbolt", self.sent({"subject": "Hi", "html": "<p>Hello</p>"}).html)
+
+    def test_follows_the_from_address(self):
+        other = MailAccount.objects.create(user=self.owner, provider="other", email="adam@zfc.example", daily_limit=1000,
+                                           signature="ZFC signature")
+        m = self.sent({"subject": "Hi", "html": "<p>Hello</p>", "signature": True}, account=other)
+        self.assertIn("ZFC signature", m.html)
+        self.assertNotIn("Billerbolt", m.html)
+
+    def test_not_added_twice_when_the_email_places_it(self):
+        m = self.sent({"subject": "Hi", "html": "<p>Hello</p>{{user.signature}}", "signature": True})
+        self.assertEqual(m.html.count("Billerbolt"), 1)
+
+    def test_goes_inside_a_built_template_above_the_footer_mark(self):
+        m = self.sent({"subject": "Hi", "html": "<table><tr><td><p>Hello</p><!--crm-footer--></td></tr></table>", "signature": True})
+        self.assertLess(m.html.index("Billerbolt"), m.html.index("</td>"))
+
+    def test_preview_shows_it(self):
+        r = self.c.post("/api/mail/preview", {"html": "<p>Hello</p>", "account": self.box.pk, "signature": True}, format="json")
+        self.assertIn("Billerbolt", r.json()["html"])
+
+
+class SignatureApiTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user("adm", password="x", role="admin")
+        self.rep = User.objects.create_user("rep", password="x", role="rep")
+        self.other = User.objects.create_user("oth", password="x", role="rep")
+        self.a1 = MailAccount.objects.create(user=self.rep, provider="other", email="rep@a.example")
+        self.a2 = MailAccount.objects.create(user=self.rep, provider="other", email="rep@b.example")
+        self.a3 = MailAccount.objects.create(user=self.other, provider="other", email="oth@a.example")
+        self.c = APIClient()
+
+    def test_people_see_and_edit_only_their_own(self):
+        self.c.force_authenticate(self.rep)
+        self.assertEqual({a["email"] for a in self.c.get("/api/mail/signatures").json()}, {"rep@a.example", "rep@b.example"})
+        self.assertEqual(self.c.put(f"/api/mail/signatures/{self.a2.pk}", {"signature": "B sig"}, format="json").status_code, 200)
+        self.a2.refresh_from_db()
+        self.assertEqual(self.a2.signature, "B sig")
+        self.a1.refresh_from_db()
+        self.assertEqual(self.a1.signature, "")  # each address keeps its own
+        self.assertEqual(self.c.put(f"/api/mail/signatures/{self.a3.pk}", {"signature": "x"}, format="json").status_code, 404)
+
+    def test_admin_sees_and_edits_everyone(self):
+        self.c.force_authenticate(self.admin)
+        self.assertEqual(len(self.c.get("/api/mail/signatures").json()), 3)
+        self.assertEqual(self.c.put(f"/api/mail/signatures/{self.a3.pk}", {"signature": "Set by admin"}, format="json").status_code, 200)
+        self.a3.refresh_from_db()
+        self.assertEqual(self.a3.signature, "Set by admin")
+
+
+class TemplateListTests(TestCase):
+    def setUp(self):
+        self.rep = User.objects.create_user("rep", password="x", role="rep")
+        self.other = User.objects.create_user("oth", password="x", role="rep")
+        self.c = APIClient()
+        self.c.force_authenticate(self.rep)
+
+    def test_newest_first_with_dates_and_private_templates_hidden(self):
+        old = Template.objects.create(name="Old", owner=self.rep, shared=True)
+        Template.objects.filter(pk=old.pk).update(created_at=timezone.now() - datetime.timedelta(days=5))
+        Template.objects.create(name="New", owner=self.rep, shared=False)
+        Template.objects.create(name="Theirs private", owner=self.other, shared=False)
+        Template.objects.create(name="Theirs team", owner=self.other, shared=True)
+        L = self.c.get("/api/mail/templates").json()
+        self.assertEqual([t["name"] for t in L], ["Theirs team", "New", "Old"])
+        self.assertTrue(all(t["created_at"] and t["updated_at"] for t in L))
+
+    def test_only_me_and_team_can_be_set(self):
+        t = self.c.post("/api/mail/templates", {"name": "T", "shared": False}, format="json").json()
+        self.assertFalse(t["shared"])
+        self.c.force_authenticate(self.other)
+        self.assertNotIn("T", [x["name"] for x in self.c.get("/api/mail/templates").json()])
+        self.c.force_authenticate(self.rep)
+        self.c.put(f"/api/mail/templates/{t['id']}", {"shared": True}, format="json")
+        self.c.force_authenticate(self.other)
+        self.assertIn("T", [x["name"] for x in self.c.get("/api/mail/templates").json()])
