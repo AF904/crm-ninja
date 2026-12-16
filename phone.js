@@ -423,12 +423,13 @@ async function startCalling(body,count,what){
  openModal(`Call ${n} ${what}`,`${resumeBox}<p>Your phone calls them one after another, in the order shown${count>1000?" (the first 1,000)":""}. You hear each call ring. You stay on this page; the lead being called is highlighted.</p>
   <p class="mute">After each call, click how it went: it's saved to the lead and the next call starts. Skip passes on one; Pause and Stop are in the bar at the bottom.</p>
   <form id="qs" class="ce-form" style="max-width:none"><label class="cb"><input type="checkbox" name="hours" checked> Skip leads outside calling hours (${esc(h.start||"08:00")}–${esc(h.end||"21:00")} in the lead's time zone)</label>
+  ${body.calls?"":`<label class="cb"><input type="checkbox" name="every" ${localStorage.getItem("crm.callAllNumbers")!=="0"?"checked":""}> Call every number on each lead, in contact order. After No answer, Left voicemail, Busy, Wrong number or no connect, it calls the lead's next number.</label>`}
   <label class="cb"><input type="checkbox" name="auto" checked> Start the next call by itself after I pick a result</label>
   <label class="cb"><input type="checkbox" name="remember" ${remember?"checked":""}> Save my place in this list, so I can pick up where I left off</label>
   <div class="btns">${resumeBox?`<button class="pri" value="resume">▶ Resume where I left off</button><button value="restart">↺ Start from the beginning</button>`:`<button class="pri" value="start">📞 Start calling</button>`}<button type="button" class="ghost" data-phclose>Cancel</button></div></form>`);
  $q("#qs").onsubmit=async e=>{e.preventDefault();const f=e.target,how=(e.submitter&&e.submitter.value)||(resumeBox?"resume":"start"),bs=[...f.querySelectorAll("button[value]")];bs.forEach(x=>x.disabled=true);
-  const rem=f.remember.checked;setPlaceOn(rem);
-  try{const items=body.calls?await callItems(body.calls):leadItems(body.leadIds||[]);
+  const rem=f.remember.checked;setPlaceOn(rem);const every=!!(f.every&&f.every.checked);if(f.every)localStorage.setItem("crm.callAllNumbers",every?"1":"0");
+  try{const items=body.calls?await callItems(body.calls):leadItems(body.leadIds||[],every);
    if(!items.length){toast("None of these have a phone number.");bs.forEach(x=>x.disabled=false);return}
    const resume=how==="resume"&&saved;if(!resume||!rem)clearPlace(key);
    const prev=resume?{...saved.done}:{};
@@ -445,8 +446,14 @@ function clearPlace(key){const p=readPlaces();if(p[hashKey(key)]){delete p[hashK
 /* Leads skipped for calling hours aren't counted as called, so Resume tries them again. */
 function savePlace(R){if(!R||!R.remember)return;const done={};for(const [k,v] of Object.entries(R.res))if(!/^Skipped: /.test(v))done[k]=v;
  const p=readPlaces(),left=R.items.some(x=>!done[x.key]);if(!Object.keys(done).length||!left){delete p[hashKey(R.key)]}else p[hashKey(R.key)]={name:R.name,done,total:R.items.length,i:R.i,last:Date.now()};writePlaces(p)}
-function leadItems(ids){const by=new Map((C.leads||[]).map(l=>[l.id,l]));const out=[];
- for(const id of ids.slice(0,1000)){const l=by.get(id);if(!l)continue;const ct=C.contactsOf(l).find(c=>c.phone);if(ct)out.push({key:id,leadId:id,leadName:l.name||"",contact:ct.name||"",to:ct.phone})}return out}
+/* Every number on a lead in contact order (as dragged in the lead window): each contact's main phone, then its other phones. */
+function leadNums(l){const out=[],seen=new Set();
+ for(const c of C.contactsOf(l))for(const p of [c.phone,...(c.otherPhones||[])]){const d=String(p||"").replace(/\D/g,"").slice(-10);if(!d||seen.has(d))continue;seen.add(d);out.push({to:p,contact:c.name||""})}return out}
+function leadItems(ids,every){const by=new Map((C.leads||[]).map(l=>[l.id,l]));const out=[];
+ for(const id of ids.slice(0,1000)){const l=by.get(id);if(!l)continue;const nums=leadNums(l);if(!nums.length)continue;
+  out.push({key:id,leadId:id,leadName:l.name||"",contact:nums[0].contact,to:nums[0].to,nums:every?nums:null,ni:0})}return out}
+/* Results that mean nobody was reached: with "every number" on, the same lead's next number is called. */
+const NEXT_NUM=new Set(["No answer","Left voicemail","Busy","Wrong number","Didn't connect"]);
 async function callItems(q){const out=[],seen=new Set();
  for(let off=0;off<5000&&out.length<1000;off+=50){const p=new URLSearchParams({offset:off,...q});[...p.keys()].forEach(k=>{if(!p.get(k))p.delete(k)});
   const d=await api("GET","/api/phone/calls?"+p);for(const r of d.rows||[]){const n=r.direction==="in"?r.from:r.to;if(!n||seen.has(n))continue;seen.add(n);out.push({key:n,leadId:r.leadId||"",leadName:r.leadName||"",contact:r.contact||"",to:n})}
@@ -466,7 +473,10 @@ function runWatch(){const R=S.run;if(!R)return;
   if(S.wrap){if(R.skipping){R.skipping=0;S.wrap=null;runDone("Skipped");return}R.phase="wrap";paintRun();return}
   if(!busy&&Date.now()-R.placed>1500){R.fails++;runDone("Didn't connect");return}}
  if(R.phase==="wrap"&&!S.wrap)runDone(R.label||"Called")}
-function runDone(label){const R=S.run;if(!R)return;const it=runCur();if(it)R.res[it.key]=label;R.label="";if(label!=="Didn't connect")R.fails=0;savePlace(R);
+function runDone(label){const R=S.run;if(!R)return;const it=runCur();
+ const more=it&&it.nums&&NEXT_NUM.has(label)&&it.ni<it.nums.length-1;
+ if(more){it.ni++;it.to=it.nums[it.ni].to;it.contact=it.nums[it.ni].contact;R.i--}  /* runNext steps forward again, onto this same lead's next number */
+ else if(it)R.res[it.key]=label;R.label="";if(label!=="Didn't connect")R.fails=0;savePlace(R);
  if(R.fails>=3){R.phase="paused";R.why="The last 3 calls didn't connect. Check the phone, then Resume.";paintRun();return}
  if(R.stopAfter||!R.auto){R.stopAfter=0;R.phase="paused";paintRun();return}
  R.phase="gap";R.t=setTimeout(runNext,1500);paintRun()}
@@ -478,9 +488,9 @@ function paintRun(){let el=$q("#qc-bar");const R=S.run;
  if(!el){document.body.insertAdjacentHTML("beforeend",`<div id="qc-bar" role="region" aria-label="Calling a list"></div>`);el=$q("#qc-bar");el.addEventListener("click",runClick)}
  markRun();const it=runCur(),n=R.items.length,done=R.phase==="done";
  const lbl={calling:S.startT?"On a call":"Ringing…",wrap:"How did it go?",gap:"Next call…",paused:"Paused",done:`All done ✓ ${Object.keys(R.res).length} called${R.skipped?`, ${R.skipped} skipped (outside calling hours)`:""}`}[R.phase];
- const key=JSON.stringify([R.phase,R.i,!!S.startT,R.why,R.stopAfter]);if(el.dataset.k===key)return;el.dataset.k=key;
+ const key=JSON.stringify([R.phase,R.i,it&&it.ni,!!S.startT,R.why,R.stopAfter]);if(el.dataset.k===key)return;el.dataset.k=key;
  el.innerHTML=`<div class="qc-top"><span class="ph-dot ${R.phase==="calling"?"on":R.phase==="wrap"?"warn":""}"></span><b class="qc-st">${esc(lbl)}</b>
-  ${it&&!done?`<span class="qc-who">${it.leadId?`<a href="${C.leadHref(it.leadId)}" title="Open the lead">${esc(it.leadName||it.contact||"Lead")}</a>`:esc(it.contact||it.leadName||"")}<span class="mute"> ${esc(it.contact&&it.leadName?it.contact+" · ":"")}${esc(pretty(it.to))}</span></span>`:`<span class="qc-who"></span>`}
+  ${it&&!done?`<span class="qc-who">${it.leadId?`<a href="${C.leadHref(it.leadId)}" title="Open the lead">${esc(it.leadName||it.contact||"Lead")}</a>`:esc(it.contact||it.leadName||"")}<span class="mute"> ${esc(it.contact&&it.leadName?it.contact+" · ":"")}${esc(pretty(it.to))}${it.nums&&it.nums.length>1?` · number ${it.ni+1} of ${it.nums.length}`:""}</span></span>`:`<span class="qc-who"></span>`}
   ${!done?`<span class="mute qc-n">${Math.max(R.i+1,1)} of ${n}</span>`:""}
   ${R.phase==="calling"?`<button class="sm ph-end" data-rhang>Hang up</button>`:""}
   ${!done&&R.phase!=="paused"?`<button class="ghost sm" data-rskip title="Skip to the next lead">Skip ⏭</button>`:""}
@@ -596,7 +606,7 @@ async function pCampaign(P,id){
   <label>Most attempts per lead<input type="number" name="max_attempts" min="1" max="20" value="${c.max_attempts}"></label>
   <label>Minutes before calling again<input type="number" name="retry_minutes" min="0" max="10080" value="${c.retry_minutes}"></label>
   <label>Call again after<div class="chk">${[["no-answer","No answer"],["busy","Busy"],["machine","Answering machine"],["failed","Failed"],["abandoned","Abandoned"]].map(([v,n])=>`<label><input type="checkbox" data-retry value="${v}" ${(c.retry_on||[]).includes(v)?"checked":""}>${n}</label>`).join("")}</div></label>
-  <label class="cb"><input type="checkbox" name="all_numbers" ${c.all_numbers?"checked":""}> Try every contact's number on the lead</label>`,
+  <label class="cb"><input type="checkbox" name="all_numbers" ${c.all_numbers?"checked":""}> Try every number on the lead, in contact order (each contact's main phone, then its other phones; drag contacts on the lead to change the order)</label>`,
  script:`<label>What agents see while they talk<textarea name="script" rows="14" style="font-size:15px">${esc(c.script)}</textarea></label><p class="help">Fill-ins: {{contact.first_name}} {{contact.name}} {{lead.name}} {{agent.first_name}} {{lead.phone}} and any custom field as {{lead.field_key}}. Add a fallback with a bar: {{contact.first_name|there}}.</p>`,
  ai:aiTab(c),
  after:afterTab(c),
@@ -820,15 +830,27 @@ async function bulkDialer(ids){
   try{if(cid==="new"){const c=await api("POST","/api/dialer/campaigns",{name:fd.name||"New dialer campaign"});cid=c.id}
    const r=await api("POST",`/api/dialer/campaigns/${cid}/leads`,{leadIds:ids,replace:!!fd.replace});
    toast(`Added ${r.added} lead${r.added===1?"":"s"}${r.noPhone?`, ${r.noPhone} had no phone number`:""}${r.already?`, ${r.already} already there`:""}`);closeModal();S.camps=null;S.camp=null;location.hash="#dialer/campaigns/"+cid}catch(err){toast(err.message)}}}
-async function bulkText(ids){
+/* opt.allNumbers: start with "Text every number on file" ticked (the lead window's "Text all numbers"). */
+const allNumCount=ids=>{const by=new Map((C.leads||[]).map(l=>[l.id,l]));let n=0;for(const id of ids){const l=by.get(id);if(l)n+=leadNums(l).length}return n};
+async function bulkText(ids,opt){
  if(!S.me.sms){toast("No phone number can send texts yet.");return}
- openModal(`Text ${ids.length} lead${ids.length===1?"":"s"}`,`<form id="bt" class="ce-form" style="max-width:none"><p class="mute">One text per lead, to the first contact with a phone number. Leads on the Do Not Call list are skipped. Texts go out at the rate set under Admin > Phone setup.</p>
+ opt=opt||{};const every0=opt.allNumbers??localStorage.getItem("crm.textAllNumbers")==="1",nAll=allNumCount(ids);
+ openModal(`Text ${ids.length} lead${ids.length===1?"":"s"}`,`<form id="bt" class="ce-form" style="max-width:none"><p class="mute" id="btwho"></p>
+ <label class="cb"><input type="checkbox" name="allnums" ${every0?"checked":""}> Text every number on file (every contact, main and other phones${nAll?`: ${nAll.toLocaleString()} number${nAll===1?"":"s"}`:""})</label>
+ <label class="cb" id="btland"><input type="checkbox" name="land" checked> Skip numbers we already know are landlines</label>
+ <p class="mute" style="font-size:13px">Numbers on the Do Not Call list are always skipped. Texts go out at the rate set under Admin > Phone setup.</p>
  ${(S.me.numbers||[]).filter(n=>n.sms).length>1?`<label>Send from<select name="from"><option value="">My number (or the last one used)</option>${S.me.numbers.filter(n=>n.sms).map(n=>`<option value="${esc(n.number)}">${esc(pretty(n.number))} ${esc(n.label)}</option>`).join("")}</select></label>`:""}
  <label>Message<textarea name="body" rows="5" required placeholder="Hi {{first_name}}, this is Adam with BillerBolt…"></textarea></label><p class="help">Fill-ins: {{first_name}} {{name}} {{company}}. The first text to a number gets the opt-out line added.</p><p class="mute" id="btc"></p>
- <div class="btns"><button class="pri">Send ${ids.length} text${ids.length===1?"":"s"}</button></div></form>`);
+ <div class="btns"><button class="pri" id="btgo"></button></div></form>`);
  const ta=$q("#bt textarea");ta.oninput=()=>{const n=ta.value.length;$q("#btc").textContent=`${n} characters · ${Math.max(1,Math.ceil(n/153))} text segment${n>160?"s":""} each`};
- $q("#bt").onsubmit=async e=>{e.preventDefault();const fd=Object.fromEntries(new FormData(e.target));if(!confirm(`Send this text to ${ids.length} leads?`))return;
-  try{const r=await api("POST","/api/phone/sms/bulk",{leadIds:ids,body:fd.body,from:fd.from||""});toast(`${r.queued} text${r.queued===1?"":"s"} on the way${r.skipped.length?`, ${r.skipped.length} skipped`:""}`);closeModal()}catch(err){toast(err.message)}}}
+ const many=()=>$q("#bt").allnums.checked&&nAll?nAll:ids.length,L=ids.length===1?"this lead":`${ids.length} leads`;
+ const paint=()=>{const all=$q("#bt").allnums.checked;$q("#btland").style.display=all?"":"none";
+  $q("#btwho").textContent=all?`One text to each number on ${L}, so it reaches every phone.`:`One text per lead, to the first contact with a phone number.`;
+  $q("#btgo").textContent=`Send ${many().toLocaleString()} text${many()===1?"":"s"}`};
+ $q("#bt").allnums.onchange=()=>{localStorage.setItem("crm.textAllNumbers",$q("#bt").allnums.checked?"1":"0");paint()};paint();
+ $q("#bt").onsubmit=async e=>{e.preventDefault();const f=e.target,fd=Object.fromEntries(new FormData(f)),all=f.allnums.checked;
+  if(!confirm(all?`Send this text to every number on ${L} (${many().toLocaleString()} numbers)?`:`Send this text to ${L}?`))return;
+  try{const r=await api("POST","/api/phone/sms/bulk",{leadIds:ids,body:fd.body,from:fd.from||"",allNumbers:all,skipLandlines:all&&f.land.checked});toast(`${r.queued} text${r.queued===1?"":"s"} on the way${r.skipped.length?`, ${r.skipped.length} skipped`:""}`);closeModal()}catch(err){toast(err.message)}}}
 
 /* ---------- modal ---------- */
 document.body.insertAdjacentHTML("beforeend",`<div class="ov" id="ph-ov" aria-hidden="true"><div class="shade" data-phclose></div><div class="modal" role="dialog" aria-modal="true" aria-labelledby="phmTitle" style="width:min(640px,96vw)"><div class="dhead"><h2 id="phmTitle"></h2><button class="ghost" data-phclose>Close</button></div><div id="phmBody"></div></div></div>`);
@@ -920,7 +942,7 @@ function bindPage(r){if(r._b)return;r._b=1;
  });
 }
 
-window.PhoneUI={mount,ready,call,text,openCall,bulkDialer,bulkText,refresh,startCalling,get agentOn(){return S.agentOn()}};
+window.PhoneUI={mount,ready,call,text,openCall,bulkDialer,bulkText,leadNums,refresh,startCalling,get agentOn(){return S.agentOn()}};
 window.addEventListener("hashchange",()=>{if(!location.hash.startsWith("#dialer"))stopMon()});
 window.addEventListener("beforeunload",e=>{if(S.agentOn()&&S.agent.state==="on_call"){e.preventDefault();e.returnValue=""}});
 init();
