@@ -245,6 +245,13 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
 .full{grid-column:1/-1}
 .crow{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));align-items:end;gap:6px;background:var(--panel);border-radius:12px;padding:10px;margin-bottom:8px}
 .crow label{font-size:12px}.crow .acts{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#fContacts{counter-reset:ct}#fContacts .crow{counter-increment:ct}
+.chead{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mute);margin:-4px 0 -2px}.chead .cnum::before{content:"Contact " counter(ct)}
+.cdrag{min-height:26px;height:26px;padding:0 8px;background:transparent;border:1px solid var(--line);color:var(--mute);cursor:grab;font-size:15px;line-height:1;touch-action:none}.cdrag:active{cursor:grabbing}
+.crow.dragging{opacity:.5;outline:2px dashed var(--teal);outline-offset:-2px}
+#fSave.clean{background:var(--panel2);color:var(--mute)}#fSave.saving{cursor:progress;opacity:.85}#fSave.saved{background:#1f9d55;color:#fff}
+.fsspin{display:inline-block;width:14px;height:14px;border:2px solid #ffffff66;border-top-color:#fff;border-radius:50%;animation:fsspin .7s linear infinite;vertical-align:-2px;margin-right:8px}@keyframes fsspin{to{transform:rotate(360deg)}}
+#fSaveMsg{font-size:14px;color:var(--mute);align-self:center}#fSaveMsg.dirty{color:var(--yel);font-weight:600}#fSaveMsg.err{color:var(--red);font-weight:600}#fSaveMsg.ok{color:#3ecf7a;font-weight:600}
 .reach a{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:9px;background:var(--teal);color:#0b1433;font-weight:700;text-decoration:none;font-size:14px}
 .logrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .logrow select{width:auto;flex:1 1 120px}
@@ -284,8 +291,8 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
    </div>
    <h3 style="font-size:18px;margin:16px 0 8px">Contacts</h3>
    <div id="fContacts"></div>
-   <button type="button" class="ghost sm" id="addContact">+ Add contact</button>
-   <div class="btns savebar" style="margin-top:14px"><button class="pri" type="submit" id="fSave">Save lead</button><button type="button" class="danger" id="fDel">Delete lead</button></div>
+   <div class="btns"><button type="button" class="ghost sm" id="addContact">+ Add contact</button><button type="button" class="ghost sm srvonly" id="textAll" title="One text to every phone number on this lead: every contact, main and other phones">💬 Text all numbers</button></div>
+   <div class="btns savebar" style="margin-top:14px"><button class="pri" type="submit" id="fSave">Save lead</button><span id="fSaveMsg" role="status" aria-live="polite"></span><button type="button" class="danger" id="fDel" style="margin-left:auto">Delete lead</button></div>
   </form>
   <div id="dMore">
    <div class="box srvonly" style="margin-top:14px" id="dMeetBox">
@@ -1025,7 +1032,9 @@ function fixPhone(v){const s=String(v||"").trim();if(!s)return "";const d=s.repl
 function showPhone(v){const s=fixPhone(v);const m=/^\+1(\d{3})(\d{3})(\d{4})$/.exec(s);return m?`(${m[1]}) ${m[2]}-${m[3]}`:s}
 function phoneOk(v){return !v||/^\+\d{8,15}$/.test(fixPhone(v))}
 /* drawer */
-function contactRow(c,i){const cu=c.custom||{};return `<div class="crow" data-ci="${i}"><input placeholder="Name" value="${esc(c.name||"")}" data-cf="name" aria-label="Contact name"><input placeholder="Title" value="${esc(c.title||"")}" data-cf="title" aria-label="Title"><input placeholder="Phone" type="tel" value="${esc(showPhone(c.phone))}" data-cf="phone" aria-label="Phone"${phoneOk(c.phone)?"":` class="bad-phone" title="This doesn't look like a whole phone number"`}><input placeholder="Email" type="email" value="${esc(c.email||"")}" data-cf="email" aria-label="Email">
+/* Contacts can be dragged by ⠿ (or moved with the arrow keys on it). The order is saved and is the order the dialers call them in.
+   Other phones and Other emails always show; "Show empty fields" only hides empty custom fields. */
+function contactRow(c,i){const cu=c.custom||{};return `<div class="crow" data-ci="${i}"><div class="chead"><button type="button" class="cdrag" title="Drag to change the order. Calls go to contact 1 first. Arrow keys move it too." aria-label="Move contact (arrow keys)">⠿</button><span class="cnum"></span></div><input placeholder="Name" value="${esc(c.name||"")}" data-cf="name" aria-label="Contact name"><input placeholder="Title" value="${esc(c.title||"")}" data-cf="title" aria-label="Title"><input placeholder="Phone" type="tel" value="${esc(showPhone(c.phone))}" data-cf="phone" aria-label="Phone"${phoneOk(c.phone)?"":` class="bad-phone" title="This doesn't look like a whole phone number"`}><input placeholder="Email" type="email" value="${esc(c.email||"")}" data-cf="email" aria-label="Email">
  <label>Other phones<input value="${esc((c.otherPhones||[]).map(showPhone).join(", "))}" data-cl="otherPhones" placeholder="comma separated"></label><label>Other emails<input value="${esc((c.otherEmails||[]).join(", "))}" data-cl="otherEmails"></label><label>Links<input value="${esc((c.urls||[]).join(", "))}" data-cl="urls" placeholder="website, social"></label>
  ${cfields().filter(f=>visibleF(f,cu[f.k])).map(f=>{const dis=canEditF(f)?"":" disabled";return `<label>${esc(f.n)}${lockTag(f)}${f.type==="select"?`<select data-ccf="${esc(f.k)}"${dis}><option value=""></option>${(f.options||[]).map(o=>`<option ${o===cu[f.k]?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input value="${esc(cu[f.k]??"")}" data-ccf="${esc(f.k)}"${dis}>`}</label>`}).join("")}
  ${serverMode?`<label style="display:flex;gap:6px;align-items:center;font-size:13px" title="Prior consent to AI and automated calls (needed in the US for AI calls to cell phones)"><input type="checkbox" data-cb="consent" ${c.consent?"checked":""} style="width:18px;height:18px;min-height:18px">Agreed to AI calls</label>`:""}
@@ -1076,7 +1085,7 @@ async function openLead(id,opt){
  $("fStatus").innerHTML=statusOpts(statusOf(l));$("fName").value=l.name||"";$("fStage").innerHTML=stageOpts(stg(l.stage).k);$("fValue").value=l.value||"";$("fSource").value=l.source||"";$("fDesc").value=l.desc||"";$("fUrl").value=l.url||"";$("fAddr").value=l.address||"";$("fTags").value=(l.tags||[]).join(", ");
  $("fCustom").innerHTML=customInputs(l);
  const cs=contactsOf(l);$("fContacts").innerHTML=(cs.length?cs.map((c,i)=>contactRow(c,i)):[contactRow({},"new")]).join("");
- $("fDel").style.display=cur?"":"none";$("dMore").style.display=cur?"":"none";$("fSave").textContent=cur?"Save changes":"Create lead";
+ $("fDel").style.display=cur?"":"none";$("dMore").style.display=cur?"":"none";$("textAll").style.display=cur?"":"none";saveState("clean");
  $("fOwner").innerHTML=ownerOpts(l.owner||"");drawDetail();drawNav();if(cur&&window.CalUI)CalUI.leadBox(cur.id);const wasOpen=$("drawer").classList.contains("open");openOv("drawer");if(!wasOpen&&!(opt&&opt.noFocus))setTimeout(()=>$("fName").focus(),30);
  await loadPeople();$("fOwner").innerHTML=ownerOpts($("fOwner").value||l.owner||"");
 }
@@ -1147,12 +1156,14 @@ function readForm(old){
 async function saveLead(e){
  e.preventDefault();if(!db)return;
  const old=cur?leads.find(l=>l.id===cur.id)||cur:{},id=cur?cur.id:uid(),d=readForm(old);
- if(!d.name){$("fName").focus();return}
+ if(!d.name){$("fName").focus();saveState("error","Not saved: add a company or lead name first.");return}
+ saveState("saving");
  try{await putLead(id,d);
   if(cur&&old.stage!==d.stage)logAct(id,"stage","",`${stg(old.stage).n} → ${stg(d.stage).n}`);
   formDirty=false;
-  if(!cur){cur={id,...d};try{history.replaceState(null,"",leadHref(id))}catch(e){}$("dName").textContent=d.name;$("fDel").style.display="";$("dMore").style.display="";$("fSave").textContent="Save changes";drawDetail();toast("Lead created")}else{$("dName").textContent=d.name;toast("Saved")}}
- catch(err){toast(serverMode&&err&&err.message?err.message:"Couldn't save. You may only have view access.")}
+  if(!cur){cur={id,...d};try{history.replaceState(null,"",leadHref(id))}catch(e){}$("dName").textContent=d.name;$("fDel").style.display="";$("dMore").style.display="";$("textAll").style.display="";drawDetail();toast("Lead created")}else{$("dName").textContent=d.name;toast("Lead saved")}
+  drawDates({...d,id});saveState("saved","Saved at "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}))}
+ catch(err){const m=serverMode&&err&&err.message?err.message:"Couldn't save. You may only have view access.";saveState("error","Not saved: "+m);toast("Not saved: "+m)}
 }
 async function patchLead(id,patch,silent){
  const l=leads.find(x=>x.id===id);if(!l)return;const d={...strip(l),...patch,updatedAt:Date.now()};
@@ -1565,11 +1576,38 @@ $("fdForm").addEventListener("submit",async e=>{e.preventDefault();if(!fdTarget|
 $("f").addEventListener("submit",saveLead);
 $("fDel").onclick=()=>{if(cur){const id=cur.id;closeOv("drawer");deleteLeads([id])}};
 $("addLead").onclick=()=>openLead(null);$("importBtn").onclick=openImport;
+/* Save button: grey when nothing changed, blue with "Unsaved changes" after an edit, "Saving…" while it saves,
+   then green "Saved ✓" and "Saved at 6:52 PM"; a failed save says why in red and keeps the edits in the form. */
+var saveT=0;
+function saveState(s,msg){const b=$("fSave"),m=$("fSaveMsg");clearTimeout(saveT);b.classList.remove("clean","saving","saved");m.className="";m.textContent="";b.disabled=s==="saving";
+ if(s==="saving"){b.classList.add("saving");b.innerHTML=`<span class="fsspin"></span>Saving…`;return}
+ if(s==="saved"){b.classList.add("saved");b.textContent="Saved ✓";m.className="ok";m.textContent=msg||"";saveT=setTimeout(()=>{if(!formDirty)saveState("clean",msg)},2500);return}
+ b.textContent=cur?"Save changes":"Create lead";
+ if(s==="error"){m.className="err";m.textContent=msg||"Not saved";return}
+ if(s==="dirty"){if(cur){m.className="dirty";m.textContent="Unsaved changes"}return}
+ if(cur){b.classList.add("clean");m.textContent=msg||""}}
+function markDirty(){formDirty=true;if(!$("fSave").classList.contains("saving"))saveState("dirty")}
+/* drag contacts into order */
+var dragRow=null;
+$("fContacts").addEventListener("pointerdown",e=>{const h=e.target.closest(".cdrag");if(h)h.closest(".crow").draggable=true});
+$("fContacts").addEventListener("pointerup",e=>{const r=e.target.closest(".crow");if(r&&r!==dragRow)r.draggable=false});
+$("fContacts").addEventListener("dragstart",e=>{const r=e.target.closest&&e.target.closest(".crow");if(!r||!r.draggable){e.preventDefault();return}
+ dragRow=r;r.classList.add("dragging");e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain","")}catch(x){}});
+$("fContacts").addEventListener("dragover",e=>{if(!dragRow)return;e.preventDefault();e.dataTransfer.dropEffect="move";
+ const o=e.target.closest(".crow");if(!o||o===dragRow)return;const b=o.getBoundingClientRect(),after=e.clientY>b.top+b.height/2;
+ if(after?o.nextElementSibling!==dragRow:o.previousElementSibling!==dragRow)o.parentNode.insertBefore(dragRow,after?o.nextElementSibling:o)});
+$("fContacts").addEventListener("drop",e=>{if(dragRow)e.preventDefault()});
+$("fContacts").addEventListener("dragend",()=>{if(!dragRow)return;const r=dragRow;dragRow=null;r.classList.remove("dragging");r.draggable=false;markDirty()});
+$("fContacts").addEventListener("keydown",e=>{const h=e.target.closest(".cdrag");if(!h||!["ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();
+ const r=h.closest(".crow"),o=e.key==="ArrowUp"?r.previousElementSibling:r.nextElementSibling;if(!o)return;
+ if(e.key==="ArrowUp")o.before(r);else o.after(r);h.focus();markDirty()});
+$("textAll").onclick=()=>{if(!cur||!window.PhoneUI)return;if(formDirty){toast("Save your changes first, so new numbers get the text too.");return}
+ const l=leads.find(x=>x.id===cur.id)||cur;if(!PhoneUI.leadNums(l).length){toast("This lead has no phone numbers.");return}PhoneUI.bulkText([cur.id],{allNumbers:true})};
 $("addContact").onclick=()=>{$("fContacts").insertAdjacentHTML("beforeend",contactRow({},"new"));$("fContacts").lastElementChild.querySelector("input").focus()};
 $("q").value=F.q||"";
 let qt=0;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{setF({q:e.target.value.trim()});if(view==="tasks"||view==="settings")location.hash="#leads"},150)});
 $("dPrev").onclick=()=>stepLead(-1);$("dNext").onclick=()=>stepLead(1);
-$("f").addEventListener("input",()=>{formDirty=true});$("f").addEventListener("change",()=>{formDirty=true});
+$("f").addEventListener("input",markDirty);$("f").addEventListener("change",markDirty);
 document.addEventListener("keydown",e=>{if(!$("drawer").classList.contains("open")||!cur||e.ctrlKey||e.metaKey||e.altKey)return;const t=e.target;
  if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
  if(["dupOv","fdelOv","saveList","imp","bulkOv"].some(id=>$(id).classList.contains("open")))return;
@@ -1606,7 +1644,7 @@ document.addEventListener("click",async e=>{
  if(serverMode&&window.EmailUI){const ml=t.closest('#drawer a[href^="mailto:"]');if(ml){e.preventDefault();EmailUI.compose({to:[ml.getAttribute("href").slice(7)],leadId:cur?cur.id:""});return}}
  if(t.closest("[data-bemail]")&&window.EmailUI){EmailUI.bulk(filtered().filter(l=>sel.has(l.id)).map(l=>l.id));return}
  const lg=t.closest("[data-log]");if(lg){$("aType").value=lg.dataset.log;setTimeout(()=>$("aText").focus(),300);return}
- const crm=t.closest("[data-crm]");if(crm){crm.closest(".crow").remove();return}
+ const crm=t.closest("[data-crm]");if(crm){crm.closest(".crow").remove();markDirty();return}
  if(t.closest("input,select,textarea,label")&&!t.closest("[data-open]"))return;
  if(t.closest("a[href^='#lead-']"))return;
  const o=t.closest("[data-open]");if(o){e.preventDefault();location.hash=leadHref(o.dataset.open);return}

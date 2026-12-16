@@ -596,27 +596,40 @@ def sms_template(request, tid):
 
 @api_view(["POST"])
 def sms_bulk(request):
-    """Text many leads: one message per lead (first contact with a number), queued and sent by the phone worker."""
+    """Text many leads, queued and sent by the phone worker.
+    allNumbers off: one text per lead, to the first contact with a number.
+    allNumbers on: one text to every number on the lead (every contact, main and other phones), each number once.
+    skipLandlines: leave out numbers already looked up as landlines (no new lookups)."""
+    from .models import LineType
     d = request.data
     body = (d.get("body") or "").strip()
     ids = [str(x) for x in d.get("leadIds") or []]
+    every = bool(d.get("allNumbers"))
+    no_land = every and bool(d.get("skipLandlines", True))
     if not body or not ids:
         return err("Pick leads and write a message.")
     allowed = visible_lead_ids(request.user)
     batch = "b" + secrets.token_hex(6)
     queued, skipped = 0, []
     for rec in Record.objects.filter(collection="leads", rid__in=[i for i in ids if i in allowed]):
-        phones = S.lead_phones(rec.data, all_numbers=False)
+        name = (rec.data or {}).get("name", rec.rid)
+        phones = S.lead_phones(rec.data, all_numbers=every)
+        if no_land and phones:
+            land = set(LineType.objects.filter(number__in=[c["phone"] for c in phones], type__in=S.LANDLINE_TYPES).values_list("number", flat=True))
+            for c in phones:
+                if c["phone"] in land:
+                    skipped.append(f"{name} {S.pretty(c['phone'])} (landline)")
+            phones = [c for c in phones if c["phone"] not in land]
         if not phones:
-            skipped.append((rec.data or {}).get("name", rec.rid))
+            skipped.append(name)
             continue
-        c = phones[0]
-        text = fill_sms(body, request.user, rec.data or {}, {"name": c["name"] or "", "phone": c["phone"]})
-        try:
-            S.send_sms(request.user, c["phone"], text, rec.rid, d.get("from") or "", batch=batch, queue=True)
-            queued += 1
-        except P.ProviderError as e:
-            skipped.append(f"{(rec.data or {}).get('name', rec.rid)} ({e})")
+        for c in phones:
+            text = fill_sms(body, request.user, rec.data or {}, {"name": c["name"] or "", "phone": c["phone"]})
+            try:
+                S.send_sms(request.user, c["phone"], text, rec.rid, d.get("from") or "", batch=batch, queue=True)
+                queued += 1
+            except P.ProviderError as e:
+                skipped.append(f"{name} ({e})")
     audit(request, "create", "phone:sms_bulk", batch, None, {"queued": queued, "skipped": len(skipped)})
     return Response({"queued": queued, "skipped": skipped[:50], "batch": batch})
 
