@@ -646,9 +646,9 @@ function aiTab(c){
 function consentBox(c){const owner=C.meInfo&&C.meInfo.role==="owner",others=((S.camps&&S.camps.campaigns)||[]).filter(x=>x.id!==c.id&&!["ai","broadcast"].includes(x.mode));
  return `<div class="pcard" style="margin-top:14px"><h4 style="margin:0 0 4px">Who these calls may go to</h4>
   <label class="cb"><input type="checkbox" name="ai_consent_only" ${c.ai_consent_only?"checked":""}> Only call contacts with consent (suggested)</label>
-  <label class="cb"><input type="checkbox" name="consent_landlines" ${c.consent_landlines!==false?"checked":""} ${c.ai_consent_only?"":"disabled"}> …but landlines are fine without it (business landlines)</label>
-  <p class="help">Each number is looked up once with Twilio (landline, cell or internet phone; about $0.008 each). Cell phones and internet (VoIP) numbers still need consent: tick “Agreed to AI calls” on the contact. In the US, AI-voice and recorded calls to cell phones need prior express consent (written consent for sales calls). ${owner?"":"Only the Owner can turn consent off."}</p>
-  <label>Leads these calls can't go to<select name="nonconsent_campaign_id"><option value="">Skip them</option>${others.map(x=>`<option value="${x.id}" ${+c.nonconsent_campaign_id===x.id?"selected":""}>Move to “${esc(x.name)}” for people to call</option>`).join("")}</select></label></div>`}
+  <label class="cb"><input type="checkbox" name="consent_landlines" ${c.consent_landlines!==false?"checked":""} ${c.ai_consent_only?"":"disabled"}> Call Twilio checked landlines</label>
+  <label>Leads these calls can't go to<select name="nonconsent_campaign_id"><option value="">Skip them</option>${others.map(x=>`<option value="${x.id}" ${+c.nonconsent_campaign_id===x.id?"selected":""}>Move to “${esc(x.name)}” for people to call</option>`).join("")}</select></label>
+  <p class="help" style="margin-top:12px">Each number is looked up once with Twilio (landline, cell or internet phone; about $0.008 each). Cell phones and internet (VoIP) numbers still need consent: tick “Agreed to AI calls” on the contact. In the US, AI-voice and recorded calls to cell phones need prior express consent (written consent for sales calls). ${owner?"":"Only the Owner can turn consent off."}</p></div>`}
 /* Voice broadcast: a recorded message, press 1 for an agent, press 9 to opt out, voicemail drop on machines. */
 function bcTab(c){const on=c.mode==="broadcast";
  return `${on?"":`<p class="warn">This campaign isn't a voice broadcast. Set Dialing mode to “Voice broadcast” in the General tab to use these settings.</p>`}
