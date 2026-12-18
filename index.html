@@ -170,11 +170,13 @@ a.tel{color:var(--teal);text-decoration:none;font-weight:600;white-space:nowrap;
 .colbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 @media(max-width:700px){.ltab{width:100%!important;table-layout:auto}.ltab colgroup{display:none}.ltab th,.ltab td{white-space:normal}}
 tr.row{cursor:pointer}tr.row:hover{background:var(--panel)}
-/* every table: header row stays put, first column (plus the Name column on Leads) stays put,
-   and the box stops at the bottom of the window so its sideways scrollbar is always in view */
+/* every table: header row stays put while the page scrolls, first column (plus the Name column on Leads) stays put
+   while the table scrolls sideways, and a sideways scrollbar (#hbar) is pinned to the bottom of the window */
 @media(min-width:701px){
- .scroll{overflow:auto;max-height:var(--fit,calc(100dvh - 140px));scrollbar-color:var(--line) transparent;--tbg:var(--bg)}
- .board{overflow:auto;max-height:var(--fit,calc(100dvh - 140px));scrollbar-color:var(--line) transparent}
+ .scroll{scrollbar-color:var(--line) transparent;--tbg:var(--bg)}
+ .board{scrollbar-color:var(--line) transparent}
+ #hbar{position:fixed;bottom:0;height:18px;overflow-x:auto;overflow-y:hidden;z-index:6;background:var(--bg);border-top:1px solid var(--line);scrollbar-color:var(--mute) var(--panel)}
+ #hbar>div{height:1px}
  .scroll>table{border-collapse:separate;border-spacing:0}
  .scroll>table>thead th{position:sticky;top:0;z-index:3;background:var(--tbg)}
  .scroll>table>tbody>tr>td:first-child,.scroll>table>thead>tr>th:first-child{position:sticky;left:0;z-index:2;background:var(--tbg);box-shadow:inset -2px 0 var(--line)}
@@ -1139,15 +1141,27 @@ document.querySelectorAll("#drawer .rz").forEach(hd=>hd.addEventListener("pointe
  hd.addEventListener("pointermove",mv);hd.addEventListener("pointerup",up);hd.addEventListener("pointercancel",up)}));
 const winRO=new ResizeObserver(()=>{if(WIN.mode==="win"&&$("drawer").classList.contains("open")&&innerWidth>=700){const r=winSheet().getBoundingClientRect();if(Math.abs(r.width-WIN.w)>2||Math.abs(r.height-(WIN.h||0))>2){WIN.w=r.width;WIN.h=r.height;LS.set("win",WIN)}}});winRO.observe(winSheet());
 window.addEventListener("resize",()=>{if($("drawer").classList.contains("open"))applyWin()});
-/* size every table box (and the pipeline board) to end at the bottom of the window, leaving room for
-   whatever follows it (the pager), so the sideways scrollbar never sits below the fold */
+/* tables scroll up and down with the page (the browser's own scrollbar). While a table is taller than the window:
+   its header row follows the page down (moved with a transform, since a sideways-scrolling box can't use the page for
+   position:sticky), and #hbar, a copy of its sideways scrollbar, sits at the bottom of the window in step with it.
+   Boxes that scroll up and down on their own (a max-height list) keep plain position:sticky instead. */
 function opaqueBg(el){for(let e=el.parentElement;e;e=e.parentElement){const b=getComputedStyle(e).backgroundColor;if(b&&b!=="transparent"&&!/rgba\(.*,\s*0\)$/.test(b))return b}return ""}
-function fitTables(){if(innerWidth<=700)return;const hdr=document.querySelector("header"),hh=hdr?hdr.getBoundingClientRect().height:0;
- document.querySelectorAll(".scroll,.board").forEach(s=>{if(!s.offsetParent)return;const top=s.getBoundingClientRect().top+scrollY;let after=0;for(let n=s.nextElementSibling;n;n=n.nextElementSibling)after+=n.getBoundingClientRect().height;after=Math.min(after,140);
-  let h=innerHeight-top-after-24;if(h<320)h=innerHeight-hh-after-24;s.style.setProperty("--fit",Math.max(260,Math.round(h))+"px");
-  if(s.classList.contains("scroll")){const bg=opaqueBg(s);if(bg)s.style.setProperty("--tbg",bg)}})}
-let fitQ=0;const qFit=()=>{if(!fitQ)fitQ=requestAnimationFrame(()=>{fitQ=0;fitTables()})};
-new MutationObserver(qFit).observe(document.body,{childList:true,subtree:true});window.addEventListener("resize",qFit);
+function tableBgs(){document.querySelectorAll(".scroll").forEach(s=>{if(!s.offsetParent)return;const bg=opaqueBg(s);if(bg&&s.style.getPropertyValue("--tbg")!==bg)s.style.setProperty("--tbg",bg)})}
+const hbar=document.createElement("div");hbar.id="hbar";hbar.hidden=true;hbar.setAttribute("aria-hidden","true");hbar.innerHTML="<div></div>";document.body.append(hbar);
+let hTarget=null;
+function floatUI(){const wide=innerWidth>700,hdr=document.querySelector("header"),top=hdr?hdr.getBoundingClientRect().bottom:0,vb=innerHeight;let tgt=null;
+ document.querySelectorAll(".scroll,.board").forEach(s=>{if(!s.offsetParent)return;const r=s.getBoundingClientRect();
+  if(s.classList.contains("scroll")){const tb=s.querySelector(":scope>table");const th=tb&&tb.tHead?tb.tHead.querySelectorAll("th"):[];
+   if(th.length){let off=0;if(wide&&s.scrollHeight<=s.clientHeight+1){const tr=tb.getBoundingClientRect();off=Math.max(0,Math.min(top-tr.top,tr.height-tb.tHead.offsetHeight))}
+    const v=off?`translateY(${Math.round(off)}px)`:"";th.forEach(t=>{if(t.style.transform!==v)t.style.transform=v})}}
+  if(wide&&!tgt&&s.scrollWidth>s.clientWidth+1&&r.top<vb-60&&r.bottom>vb)tgt=s});
+ hTarget=tgt;if(!tgt){hbar.hidden=true;return}
+ const r=tgt.getBoundingClientRect();hbar.hidden=false;hbar.style.left=r.left+"px";hbar.style.width=r.width+"px";hbar.firstChild.style.width=tgt.scrollWidth+"px";
+ if(Math.abs(hbar.scrollLeft-tgt.scrollLeft)>1)hbar.scrollLeft=tgt.scrollLeft}
+hbar.addEventListener("scroll",()=>{if(hTarget&&Math.abs(hTarget.scrollLeft-hbar.scrollLeft)>1)hTarget.scrollLeft=hbar.scrollLeft});
+let uiQ=0;const qUI=()=>{if(!uiQ)uiQ=requestAnimationFrame(()=>{uiQ=0;floatUI()})};
+let bgQ=0;new MutationObserver(()=>{if(!bgQ)bgQ=requestAnimationFrame(()=>{bgQ=0;tableBgs();floatUI()})}).observe($("main"),{childList:true,subtree:true});
+document.addEventListener("scroll",e=>{if(e.target!==hbar)qUI()},{capture:true,passive:true});window.addEventListener("resize",qUI);
 function openOv(id){if(id==="drawer")applyWin();$(id).classList.add("open");$(id).setAttribute("aria-hidden","false")}
 function closeOv(id,fromRoute){$(id).classList.remove("open");$(id).setAttribute("aria-hidden","true");if(id==="imp")impShowPill();if(id==="drawer"){cur=null;if(!fromRoute&&location.hash.startsWith("#lead-"))location.hash="#"+view}}
 function drawDates(l){const el=$("dDates");if(!el)return;if(!l||!l.id){el.innerHTML="";return}
