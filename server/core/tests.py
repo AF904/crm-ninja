@@ -75,6 +75,56 @@ class ClosePhoneTests(TestCase):
         self.assertFalse(CI.merge_contacts(d, self.CLOSE))         # nothing more to do the second time
 
 
+class CloseCustomFieldTests(TestCase):
+    """Close's lead custom fields become Settings fields, and their values reach leads imported before."""
+    DEFS = {"cf_g": {"id": "cf_g", "name": "Group", "type": "text"},
+            "cf_i": {"id": "cf_i", "name": "Industry", "type": "choices", "choices": ["Finance", "Media"]},
+            "cf_d": {"id": "cf_d", "name": "Signed", "type": "date"}}
+
+    def test_values_from_both_key_styles(self):
+        L = {"id": "lead_1", "custom": {"Group": "Gas Stations"}, "custom.cf_i": "Media", "custom.cf_d": "2025-03-04T00:00:00",
+             "custom.cf_unknown": "x"}
+        self.assertEqual(CI.custom_values(L, self.DEFS),
+                         {"close_group": "Gas Stations", "close_industry": "Media", "close_signed": "2025-03-04"})
+
+    def test_fill_never_overwrites(self):
+        d = {"custom": {"close_group": "Typed here", "close_status": "Interested"}}
+        self.assertTrue(CI.fill_custom(d, {"custom.cf_g": "From Close", "custom.cf_i": "Finance"}, self.DEFS))
+        self.assertEqual(d["custom"], {"close_group": "Typed here", "close_status": "Interested", "close_industry": "Finance"})
+        self.assertFalse(CI.fill_custom(d, {"custom.cf_i": "Finance"}, self.DEFS))
+
+    def test_field_defs_added_once_and_settings_kept(self):
+        from core.models import Config
+        Config.objects.create(key="main", data={"statuses": ["A"], "fields": [
+            {"k": "close_industry", "n": "Industry (ours)", "type": "select", "options": ["Finance"], "hidden": True}]})
+        self.assertEqual(CI.sync_field_defs(self.DEFS), (2, 3))
+        f = {x["k"]: x for x in Config.objects.get(key="main").data["fields"]}
+        self.assertEqual(f["close_industry"]["n"], "Industry (ours)")
+        self.assertTrue(f["close_industry"]["hidden"])
+        self.assertEqual(f["close_industry"]["options"], ["Finance", "Media"])
+        self.assertEqual((f["close_group"]["n"], f["close_group"]["type"]), ("Group", "text"))
+        self.assertEqual(f["close_signed"]["type"], "date")
+        self.assertEqual(Config.objects.get(key="main").data["statuses"], ["A"])
+        self.assertEqual(CI.sync_field_defs(self.DEFS), (0, 3))
+
+    def test_run_fills_in_leads_imported_before(self):
+        Record.objects.create(collection="leads", rid="r1", data={"name": "Old", "closeId": "lead_1", "custom": {"close_status": "X"}})
+        Record.objects.create(collection="leads", rid="r2", data={"name": "Not from Close"})
+        defs = list(self.DEFS.values())
+
+        def get_all(key, path, limit=100):
+            return defs if path.startswith("/custom_field/lead") else []
+
+        def req(key, method, path, body=None, raw=False):
+            assert path.startswith("/lead/?") and "custom.cf_g" in path
+            return {"data": [{"id": "lead_1", "custom.cf_g": "Gas Stations Lead Finder"}]}
+        with mock.patch.object(CI, "get_all", side_effect=get_all), mock.patch.object(CI, "_req", side_effect=req):
+            CI.run("k", None, ["fields"], [], False)
+        self.assertTrue(CI.job_row().data.get("ok"), CI.job_row().data)
+        self.assertEqual(Record.objects.get(rid="r1").data["custom"], {"close_status": "X", "close_group": "Gas Stations Lead Finder"})
+        self.assertNotIn("custom", Record.objects.get(rid="r2").data)
+
+
 class CloseImportApiTests(TestCase):
     def setUp(self):
         self.admin = User.objects.create_user("boss", password="x", role="admin")

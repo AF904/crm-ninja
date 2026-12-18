@@ -171,6 +171,26 @@ def pick_account(campaign, lead):
     return None
 
 
+def sender_breakdown(campaign):
+    """For "each lead owner's own mailbox": how many of the campaign's recipients go out from each address.
+    Mirrors pick_account. Returns [{email, count}], with email None for leads whose owner has no mailbox."""
+    from collections import Counter
+    lead_ids = list(Enrollment.objects.filter(campaign=campaign).exclude(lead_id="").values_list("lead_id", flat=True))
+    owners = {rid: str((d or {}).get("owner") or "") for rid, d in
+              Record.objects.filter(collection="leads", rid__in=lead_ids).values_list("rid", "data")}
+    per_owner = Counter(owners.get(lid) or None for lid in lead_ids)
+    per_owner[None] += Enrollment.objects.filter(campaign=campaign, lead_id="").count()
+    cache, out = {}, Counter()
+    for owner_id, n in per_owner.items():
+        if not n:
+            continue
+        if owner_id not in cache:
+            cache[owner_id] = pick_account(campaign, {"owner": owner_id or ""})
+        a = cache[owner_id]
+        out[a.email if a else None] += n
+    return [{"email": e, "count": n} for e, n in out.most_common()]
+
+
 def in_window(campaign, when):
     local = timezone.localtime(when)
     days = campaign.send_days or []

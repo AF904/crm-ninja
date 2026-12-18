@@ -338,17 +338,18 @@ async function openAudit(id){
 /* ---------- data browser ---------- */
 /* ---------- import from Close ---------- */
 // The Close API key stays in this page only (not saved). Close: Settings > Developer > API keys.
-const CL=S.close={key:"",info:null,views:null,sel:new Set(),parts:new Set(["statuses","templates","views"]),bring:false,job:null,timer:0,busy:false};
+const CL=S.close={key:"",info:null,views:null,sel:new Set(),parts:new Set(["statuses","fields","templates","views"]),bring:false,job:null,timer:0,busy:false};
 function rClose(P){
  const j=CL.job,running=j&&j.step&&!j.done;
  const vs=CL.views||[],live=vs.filter(v=>v.live).length;
  P.innerHTML=`<div class="set" style="max-width:900px">
- <section class="box"><h3>Bring things over from Close</h3><p class="mute">Lead statuses, email templates (with their attachments), text templates, and lead Smart Views as Lead Groups. A Smart View that only picks one lead status becomes a live Lead Group (it keeps updating); any other becomes a fixed list of its leads. Running it again updates what it brought before instead of making copies.</p>
+ <section class="box"><h3>Bring things over from Close</h3><p class="mute">Lead statuses, lead custom fields, email templates (with their attachments), text templates, and lead Smart Views as Lead Groups. A Smart View that only picks one lead status becomes a live Lead Group (it keeps updating); any other becomes a fixed list of its leads. Running it again updates what it brought before instead of making copies.</p>
   <form id="clKey" class="btns" style="align-items:end"><label style="flex:1 1 320px">Close API key <span class="mute" style="font-size:12px">(Close: Settings › Developer › API keys. Used for this import only, not saved.)</span><input type="password" autocomplete="off" value="${esc(CL.key)}" placeholder="api_…" required></label><button class="pri" ${CL.busy?"disabled":""}>${CL.busy?"Checking…":CL.info?"Check again":"Connect"}</button></form>
   ${CL.info?`<p style="margin-top:8px">✓ Connected to <b>${esc(CL.info.org||"Close")}</b>${CL.info.name?` as ${esc(CL.info.name)}`:""}.</p>`:""}
  </section>
  ${CL.info?`<section class="box"><h3>What to bring</h3>
   <label class="cb"><input type="checkbox" data-clpart="statuses" ${CL.parts.has("statuses")?"checked":""}> Lead statuses (added to the Status list; nothing is removed)</label>
+  <label class="cb"><input type="checkbox" data-clpart="fields" ${CL.parts.has("fields")?"checked":""}> Lead custom fields (Group, Industry and the rest), added to Settings, with their values filled in on leads brought over before (only empty values; nothing is overwritten)</label>
   <label class="cb"><input type="checkbox" data-clpart="templates" ${CL.parts.has("templates")?"checked":""}> Email and text templates, with attachments</label>
   <label class="cb"><input type="checkbox" data-clpart="views" ${CL.parts.has("views")?"checked":""}> Smart Views as Lead Groups</label>
   ${CL.parts.has("views")?`<div style="margin:10px 0 0 26px"><p class="mute" style="font-size:13px">${vs.length} lead Smart Views · ${live} can stay live (one status) · ${vs.length-live} become fixed lists. Pick the ones you want.</p>
