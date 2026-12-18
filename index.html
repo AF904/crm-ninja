@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CRM Ninja</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1433'/%3E%3Crect x='6' y='24' width='52' height='14' rx='7' fill='%233b4fd8'/%3E%3Ccircle cx='23' cy='31' r='4.5' fill='%23f7e463'/%3E%3Ccircle cx='41' cy='31' r='4.5' fill='%23f7e463'/%3E%3Cpath d='M56 28l6-6M56 34l7 3' stroke='%233b4fd8' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
 <meta name="claude:search" content="CRM Ninja is a shared sales CRM for a small team: leads with several contacts, a drag-and-drop pipeline board, saved lead lists, filters and search, bulk editing, CSV import and export, follow-up tasks, and call, email and note logs. Pipeline stages and custom fields are editable in settings. A lightweight Close or Pipedrive alternative on a deep navy ground.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
@@ -33,6 +34,7 @@ header{background:var(--bg);border-bottom:1px solid var(--line);position:sticky;
 .top{max-width:none;margin:auto;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .top h1{font-size:26px;font-weight:800;margin-right:auto}
 .top h1 span{color:var(--yel)}
+.top h1 a.brand{color:inherit;text-decoration:none}
 nav{display:flex;gap:4px;background:var(--panel);border-radius:12px;padding:4px;flex-wrap:wrap}
 nav a{color:var(--mute);text-decoration:none;padding:8px 14px;border-radius:9px;font-weight:600;min-height:40px;display:flex;align-items:center}
 nav a[aria-current=page]{background:var(--blue);color:#fff}
@@ -57,11 +59,11 @@ body.noadmin nav a[data-v=settings],body.noadmin nav a[data-v=users],body:not(.s
 </style>
 <header>
  <div class="top">
-  <h1>CRM <span>Ninja</span></h1>
+  <h1><a href="#leads" class="brand" title="Go to Leads">CRM <span>Ninja</span></a></h1>
   <input id="q" type="search" placeholder="Search leads, contacts, notes…" aria-label="Search">
   <nav>
-   <a href="#pipeline" data-v="pipeline">Pipeline</a>
    <a href="#leads" data-v="leads">Leads</a>
+   <a href="#pipeline" data-v="pipeline">Pipeline</a>
    <a href="#tasks" data-v="tasks">Tasks</a>
    <a href="#email" data-v="email" class="srvonly">Email</a>
    <a href="#calendar" data-v="calendar" class="srvonly">Calendar</a>
