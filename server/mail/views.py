@@ -657,7 +657,7 @@ def campaign(request, cid):
         rows = [{"id": e.id, "lead_id": e.lead_id, "email": e.email, "name": e.name, "status": e.status, "step": e.step,
                  "next_at": ts(e.next_at), "note": e.note, "opens": getattr(last.get(e.id), "opens", 0),
                  "clicks": getattr(last.get(e.id), "clicks", 0)} for e in recips]
-        return Response({**camp_json(c, u), "recipients": rows})
+        return Response({**camp_json(c, u), "recipients": rows, "senders": engine.sender_breakdown(c)})
     if not (c.owner_id == u.id or u.is_admin_role):
         return deny("Only the person who made this campaign, or an admin, can change it.")
     if request.method == "DELETE":

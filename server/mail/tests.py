@@ -563,3 +563,27 @@ class TemplateListTests(TestCase):
         self.c.put(f"/api/mail/templates/{t['id']}", {"shared": True}, format="json")
         self.c.force_authenticate(self.other)
         self.assertIn("T", [x["name"] for x in self.c.get("/api/mail/templates").json()])
+
+
+class SenderBreakdownTests(TestCase):
+    """"Each lead owner's own mailbox": the campaign page says which addresses the blast goes out from."""
+
+    def test_counts_per_owner_mailbox(self):
+        from mail import engine
+        from mail.models import Campaign, Enrollment
+        boss = User.objects.create_user("boss2", password="x", role="owner")
+        rep = User.objects.create_user("rep2", password="x", role="rep")
+        loner = User.objects.create_user("loner2", password="x", role="rep")
+        MailAccount.objects.create(user=boss, provider="other", email="boss@example.com")
+        MailAccount.objects.create(user=rep, provider="other", email="rep@example.com")
+        camp = Campaign.objects.create(owner=boss, name="B")
+        owners = {"A1": rep, "A2": rep, "A3": boss, "A4": loner, "A5": None}
+        for rid, o in owners.items():
+            Record.objects.create(collection="leads", rid=rid, data={"name": rid, "owner": str(o.pk) if o else ""})
+            Enrollment.objects.create(campaign=camp, lead_id=rid, email=f"{rid}@x.example")
+        got = {x["email"]: x["count"] for x in engine.sender_breakdown(camp)}
+        # loner has no mailbox and A5 has no owner: both fall back to the campaign owner's mailbox, like pick_account
+        self.assertEqual(got, {"rep@example.com": 2, "boss@example.com": 3})
+        c = APIClient()
+        c.force_authenticate(boss)
+        self.assertEqual(len(c.get(f"/api/mail/campaigns/{camp.pk}").json()["senders"]), 2)
