@@ -35,7 +35,8 @@ def _req(key, method, path, body=None, raw=False):
     data = json.dumps(body).encode() if body is not None else None
     for attempt in range(5):
         req = urllib.request.Request(url, data=data, method=method)
-        req.add_header("Authorization", "Basic " + base64.b64encode(f"{key}:".encode()).decode())
+        # Unredirected: file downloads redirect to Close's storage, which refuses a request that still carries our key.
+        req.add_unredirected_header("Authorization", "Basic " + base64.b64encode(f"{key}:".encode()).decode())
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:
@@ -363,9 +364,19 @@ def log(msg):
     row.save(update_fields=["data", "updated_at"])
 
 
+def file_url(url):
+    """Close lists files on app.close.com, which refuses API keys; the same path on api.close.com accepts them."""
+    if not url:
+        return url
+    u = urllib.parse.urlsplit(url)
+    if u.netloc.lower() == "app.close.com":
+        u = u._replace(netloc="api.close.com")
+    return urllib.parse.urlunsplit(u)
+
+
 def save_attachment(key, a):
     """Download one template attachment from Close into the email attachments folder."""
-    url = a.get("url")
+    url = file_url(a.get("url"))
     if not url:
         return None
     body = _req(key, "GET", url, raw=True)
