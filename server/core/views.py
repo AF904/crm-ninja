@@ -378,7 +378,7 @@ def close_import(request):
         return Response(CI.job_row().data or {})
     d = request.data
     key = (d.get("key") or "").strip()
-    parts = [p for p in d.get("parts") or [] if p in ("statuses", "templates", "views")]
+    parts = [p for p in d.get("parts") or [] if p in ("statuses", "fields", "templates", "views")]
     if not key or not parts:
         return Response({"detail": "Paste your Close API key and pick what to bring over."}, status=400)
     try:

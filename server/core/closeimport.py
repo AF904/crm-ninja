@@ -1,4 +1,5 @@
-"""Import from Close (close.com) with a Close API key: lead statuses, email and text templates (with
+"""Import from Close (close.com) with a Close API key: lead statuses, lead custom fields (added to Settings, with
+their values filled in on leads brought over before), email and text templates (with
 attachments), and lead Smart Views as Lead Groups. A Smart View that only picks one lead status becomes a
 live Lead Group (a Status filter); any other becomes a fixed list of its leads. Leads in a Smart View that
 aren't in CRM Ninja yet can be brought over at the same time.
@@ -197,16 +198,129 @@ def merge_contacts(data, L):
     return changed
 
 
-def lead_from_close(L):
+def close_fields(key):
+    """Close's lead custom fields: {cf_id: definition}."""
+    return {f["id"]: f for f in get_all(key, "/custom_field/lead/")}
+
+
+def _ftype(f):
+    t = f.get("type")
+    if t == "number":
+        return "number"
+    if t in ("date", "datetime"):
+        return "date"
+    if t == "choices" and not f.get("accepts_multiple_values"):
+        return "select"
+    return "text"
+
+
+def _cval(v, f=None):
+    if isinstance(v, list):
+        v = ", ".join(map(str, v))
+    if f and f.get("type") in ("date", "datetime") and isinstance(v, str):
+        v = v[:10]  # the date box takes YYYY-MM-DD
+    return v
+
+
+def custom_values(L, defs=None):
+    """A Close lead's custom field values, keyed the way CRM Ninja stores them (close_<name>). Reads both the
+    "custom.cf_..." keys and the older "custom" dict keyed by field name."""
+    defs = defs or {}
+    out = {}
+    for k, v in (L.get("custom") or {}).items():
+        if v not in (None, "", []):
+            out[field_key(k)] = _cval(v)
+    for k, v in L.items():
+        if k.startswith("custom.cf_") and v not in (None, "", []):
+            f = defs.get(k[len("custom."):])
+            if f:
+                out[field_key(f.get("name"))] = _cval(v, f)
+    return out
+
+
+def fill_custom(data, L, defs=None):
+    """Fill in custom values the lead doesn't have yet. Never overwrites what's there. Returns True if it changed."""
+    cur = dict(data.get("custom") or {})
+    changed = False
+    for k, v in custom_values(L, defs).items():
+        if cur.get(k) in (None, "", []):
+            cur[k] = v
+            changed = True
+    if changed:
+        data["custom"] = cur
+    return changed
+
+
+def sync_field_defs(defs):
+    """Add Close's lead custom fields to Settings > Custom fields. Fields already there keep their name, type,
+    visibility and options (new dropdown choices are added). Returns (added, total)."""
+    from .models import Config
+    cfg, _ = Config.objects.get_or_create(key="main", defaults={"data": {}})
+    d = dict(cfg.data or {})
+    have = [dict(f) for f in d.get("fields") or [] if isinstance(f, dict)]
+    by_k = {f.get("k"): f for f in have}
+    added = 0
+    for f in defs.values():
+        k = field_key(f.get("name"))
+        typ = _ftype(f)
+        cur = by_k.get(k)
+        if cur is None:
+            nf = {"k": k, "n": f.get("name") or k, "type": typ}
+            if typ == "select":
+                nf["options"] = list(f.get("choices") or [])
+            have.append(nf)
+            by_k[k] = nf
+            added += 1
+        elif cur.get("type") == "select" and typ == "select":
+            opts = list(cur.get("options") or [])
+            opts += [c for c in f.get("choices") or [] if c not in opts]
+            cur["options"] = opts
+    d["fields"] = have
+    cfg.data = d
+    cfg.save(update_fields=["data"])
+    return added, len(defs)
+
+
+def backfill_custom(key, defs, by_close):
+    """Fill in Close custom field values on every lead brought over from Close before. Returns leads changed."""
+    from .models import Record
+    ids = list(by_close)
+    flds = ",".join(["id", "custom"] + ["custom." + i for i in defs])
+    changed = 0
+    for j in range(0, len(ids), 100):
+        chunk = ids[j:j + 100]
+        progress(step=f"Custom field values: leads {j + len(chunk)} of {len(ids)} ({changed} filled in)")
+        try:
+            got = _req(key, "GET", "/lead/?" + urllib.parse.urlencode({"id__in": ",".join(chunk), "_limit": 100, "_fields": flds}))
+        except CloseError as e:
+            log(f"Custom field values: skipped {len(chunk)} leads ({e}).")
+            continue
+        close_by_id = {L["id"]: L for L in got.get("data") or []}
+        recs = list(Record.objects.filter(collection="leads", rid__in=[by_close[c] for c in chunk]))
+        now_ms = int(time.time() * 1000)
+        upd = []
+        for rec in recs:
+            L = close_by_id.get((rec.data or {}).get("closeId"))
+            if not L:
+                continue
+            d = dict(rec.data or {})
+            if fill_custom(d, L, defs):
+                d["updatedAt"] = now_ms
+                rec.data = d
+                rec.updated_at = timezone.now()
+                upd.append(rec)
+        if upd:
+            Record.objects.bulk_update(upd, ["data", "updated_at"])
+            changed += len(upd)
+    return changed
+
+
+def lead_from_close(L, defs=None):
     contacts = [contact_from_close(c) for c in L.get("contacts") or []]
     addr = (L.get("addresses") or [{}])[0] if L.get("addresses") else {}
     address = ", ".join(x for x in [addr.get("address_1"), addr.get("address_2"), addr.get("city"),
                                     " ".join(y for y in [addr.get("state"), addr.get("zipcode")] if y)] if x)
-    custom = {}
-    for k, v in (L.get("custom") or {}).items():
-        if v in (None, "", []):
-            continue
-        custom[field_key(k)] = ", ".join(map(str, v)) if isinstance(v, list) else v
+    custom = custom_values(L, defs)
     now = int(time.time() * 1000)
     created = L.get("date_created")
     try:
@@ -273,6 +387,12 @@ def run(key, user_id, parts, view_ids, bring_leads):
     try:
         statuses = get_all(key, "/status/lead/")
         status_names = {s["id"]: s["label"] for s in statuses}
+        defs = close_fields(key) if ("fields" in parts or ("views" in parts and bring_leads)) else {}
+        if defs:
+            progress(step="Custom fields")
+            added, total = sync_field_defs(defs)
+            summary["custom_fields"] = total
+            log(f"Custom fields: {total} in Close, {added} added to Settings.")
         if "statuses" in parts:
             progress(step="Lead statuses")
             cfg, _ = Config.objects.get_or_create(key="main", defaults={"data": {}})
@@ -332,15 +452,22 @@ def run(key, user_id, parts, view_ids, bring_leads):
             summary["sms_templates"] = len(st)
             log(f"Text templates: {len(st)}.")
 
-        if "views" in parts:
-            views = [v for v in get_all(key, "/saved_search/") if (v.get("type") or "lead") == "lead"]
-            if view_ids:
-                views = [v for v in views if v["id"] in view_ids]
-            by_close = {}
+        by_close = {}
+        if "fields" in parts or "views" in parts:
             for r in Record.objects.filter(collection="leads").only("rid", "data"):
                 cid = (r.data or {}).get("closeId")
                 if cid:
                     by_close[cid] = r.rid
+
+        if "fields" in parts and defs:
+            n = backfill_custom(key, defs, by_close)
+            summary["custom_filled"] = n
+            log(f"Custom field values: filled in on {n} of {len(by_close)} leads brought over from Close before.")
+
+        if "views" in parts:
+            views = [v for v in get_all(key, "/saved_search/") if (v.get("type") or "lead") == "lead"]
+            if view_ids:
+                views = [v for v in views if v["id"] in view_ids]
             existing_views = {}
             for r in Record.objects.filter(collection="views"):
                 cid = (r.data or {}).get("closeId")
@@ -376,14 +503,14 @@ def run(key, user_id, parts, view_ids, bring_leads):
                                     rec = Record.objects.filter(collection="leads", rid=by_close[L["id"]]).first()
                                     if rec:
                                         d = dict(rec.data or {})
-                                        if merge_contacts(d, L):
+                                        if merge_contacts(d, L) | fill_custom(d, L, defs):
                                             d["updatedAt"] = int(time.time() * 1000)
                                             rec.data = d
                                             rec.save(update_fields=["data", "updated_at"])
                                             updated_leads += 1
                                     continue
                                 rid = uuid.uuid4().hex
-                                Record.objects.create(collection="leads", rid=rid, data=lead_from_close(L), created_by=user)
+                                Record.objects.create(collection="leads", rid=rid, data=lead_from_close(L, defs), created_by=user)
                                 by_close[L["id"]] = rid
                                 added_leads += 1
                     rids = [by_close[c] for c in cids if c in by_close]
