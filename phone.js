@@ -126,18 +126,18 @@ function paintDock(){
  navBadge();
  if(!P.classList.contains("open"))return;
  const nums=S.me.numbers||[];
- if(S.wrap){const w=S.wrap;P.innerHTML=`<div class="ph-who"><b>${esc(w.contact||w.leadName||pretty(w.to||w.from))}</b><span class="mute">${esc(w.leadName&&w.contact?w.leadName:pretty(w.direction==="in"?w.from:w.to))} · ${dur(w.duration)}</span></div>
+ if(S.wrap){const w=S.wrap;P.innerHTML=`${heldLine()}<div class="ph-who"><b>${esc(w.contact||w.leadName||pretty(w.to||w.from))}</b><span class="mute">${esc(w.leadName&&w.contact?w.leadName:pretty(w.direction==="in"?w.from:w.to))} · ${dur(w.duration)}</span></div>
   <form id="ph-wrap" class="ce-form" style="gap:8px"><label>How did it go?<select name="disposition">${DISP.map(([v,n])=>`<option ${w.disposition===v?"selected":""}>${n}</option>`).join("")}</select></label>
   <label>Notes<textarea name="notes" rows="3">${esc(w.notes||"")}</textarea></label>${w.leadId?"":`<p class="mute" style="font-size:13px;margin:0">This number isn't on a lead, so the call is only kept in call history.</p>`}
   <div class="ph-row"><button class="pri">${w.leadId?"Save to timeline":"Save"}</button><button type="button" class="ghost" data-phskip>Skip</button></div></form>`;return}
  if(S.call||S.callRow&&S.callRow.status!=="logged"&&!S.callRow.endedAt){const r=S.callRow||{};const o=S.pending||{};
   const t=S.startT?dur((Date.now()-S.startT)/1000):(r.status==="ringing"||!r.status?"Ringing…":"");
-  P.innerHTML=`<div class="ph-st">${stLine()}</div><div class="ph-who"><b>${esc(o.contact||r.contact||o.leadName||r.leadName||pretty(o.to||r.to))}</b><span class="mute">${esc(pretty(o.to||r.to||r.from))}${(o.leadName||r.leadName)&&(o.contact||r.contact)?" · "+esc(o.leadName||r.leadName):""}</span><div class="t" id="ph-t">${t}</div></div>
+  P.innerHTML=`<div class="ph-st">${stLine()}</div>${heldLine(1)}<div class="ph-who"><b>${esc(o.contact||r.contact||o.leadName||r.leadName||pretty(o.to||r.to))}</b><span class="mute">${esc(pretty(o.to||r.to||r.from))}${(o.leadName||r.leadName)&&(o.contact||r.contact)?" · "+esc(o.leadName||r.leadName):""}</span><div class="t" id="ph-t">${t}</div></div>
   <div class="ph-row" style="margin-bottom:8px">${S.call?`<button class="ghost" data-phmute aria-pressed="${S.muted}">${S.muted?"🔇 Unmute":"🎙 Mute"}</button><button class="ghost" data-phkeys>⌨ Keypad</button><button class="ghost" data-xfer>⇄ Transfer / add</button>`:""}${(o.leadId||r.leadId)?`<a class="ebtn" href="${C.leadHref(o.leadId||r.leadId)}" style="justify-content:center">Open lead</a>`:""}</div>
   <div id="ph-dtmf" style="display:none" class="ph-pad">${"123456789*0#".split("").map(k=>`<button data-dtmf="${k}">${k}</button>`).join("")}</div>
   <textarea id="ph-notes" placeholder="Notes while you talk…" rows="2" style="margin-bottom:8px">${esc(S.notes||"")}</textarea>
   <button class="ph-big ph-end" data-phhang>Hang up</button>`;return}
- P.innerHTML=`<div class="ph-st">${stLine()}</div>
+ P.innerHTML=`<div class="ph-st">${stLine()}</div>${heldLine()}
  <input id="ph-to" class="ph-num" placeholder="Number" value="${esc(S.typed||"")}" autocomplete="off" inputmode="tel">
  <div class="ph-pad">${[["1",""],["2","ABC"],["3","DEF"],["4","GHI"],["5","JKL"],["6","MNO"],["7","PQRS"],["8","TUV"],["9","WXYZ"],["*",""],["0","+"],["#",""]].map(([k,l])=>`<button data-key="${k}">${k}<small>${l}</small></button>`).join("")}</div>
  ${nums.length>1?`<label class="mute" style="font-size:13px">Call from<select id="ph-from" style="min-height:38px;font-size:14px">${nums.map(n=>`<option value="${esc(n.number)}" ${n.number===S.from?"selected":""}>${esc(pretty(n.number))}${n.label?" · "+esc(n.label):""}${n.mine?" (mine)":""}</option>`).join("")}</select></label>`:""}
@@ -154,19 +154,20 @@ async function dockClick(e){const t=e.target;
  if(t.closest("[data-phmute]")){S.muted=!S.muted;if(S.call)S.call.mute(S.muted);paintDock();return}
  if(t.closest("[data-phkeys]")){const p=$q("#ph-dtmf");p.style.display=p.style.display==="none"?"grid":"none";return}
  const d=t.closest("[data-dtmf]");if(d&&S.call){S.call.sendDigits(d.dataset.dtmf);return}
- if(t.closest("[data-phskip]")){if(S.run)S.run.label="Called";S.wrap=null;paintDock();return}
+ if(t.closest("[data-phskip]")){if(S.run)S.run.label="Called";S.wrap=null;paintDock();heldDone();return}
+ if(t.closest("[data-phback]")){resumeHeld();return}
  if(t.closest("[data-phmin]")){$q("#ph-panel").classList.remove("open");return}
 }
 document.addEventListener("submit",async e=>{if(e.target.id!=="ph-wrap")return;e.preventDefault();const fd=Object.fromEntries(new FormData(e.target));
  const w=S.wrap;if(S.run)S.run.label=fd.disposition||"Called";if(w&&w.id){try{await api("PATCH","/api/phone/calls/"+w.id,{...fd,log:true,seen:true});toast(w.leadId?"Call saved to the lead's timeline":"Call saved")}catch(err){toast(err.message)}}
- S.wrap=null;S.notes="";$q("#ph-panel").classList.remove("open");paintDock();if(C.view==="phone"){S.calls=null;C.render()}});
+ S.wrap=null;S.notes="";$q("#ph-panel").classList.remove("open");paintDock();if(C.view==="phone"){S.calls=null;C.render()}heldDone()});
 document.addEventListener("input",e=>{if(e.target.id==="ph-notes")S.notes=e.target.value;if(e.target.id==="ph-to")S.typed=e.target.value});
 
 async function call(o){
  if(!ready()){toast("No phone provider is set up yet. An admin can add Twilio under Admin > Phone setup.");return}
  if(!o.to){toast("Type a number first");return}
  if(S.call||(S.callRow&&!S.callRow.endedAt&&S.callRow.status!=="logged")){toast("You're already on a call");return}
- if(S.agentOn()){toast("You're signed in to the dialer. Sign out of the dialer to make other calls.");return}
+ if(S.agentOn()&&!S.held){holdPrompt(o);return}
  $q("#ph-panel").classList.add("open");S.pending=o;S.notes="";S.wrap=null;S.startT=0;S.callRow=null;
  if(S.me.browserKind==="twilio"){
   if(!S.dev||S.devState!=="on"){await startDevice();if(S.devState!=="on"){toast("The phone isn't connected: "+(S.devErr||"try again"));paintDock();return}}
@@ -199,7 +200,7 @@ async function hangup(){
 function tick(){stopTick();S.timer=setInterval(()=>{const el=$q("#ph-t");if(el&&S.startT)el.textContent=dur((Date.now()-S.startT)/1000)},1000)}
 function stopTick(){clearInterval(S.timer)}
 function incoming(c){
- if(S.call||S.agentOn()){c.reject();return}
+ if(S.call||S.agentOn()&&!S.held){c.reject();return}
  S.incoming=c;const p={};(c.customParameters||new Map()).forEach((v,k)=>p[k]=v);
  S.incomingInfo={from:c.parameters.From,leadId:p.leadId||"",leadName:p.leadName||""};ringUI();
  c.on("cancel",()=>{S.incoming=null;ringUI();refreshMe()});c.on("disconnect",()=>{if(S.incoming===c){S.incoming=null;ringUI()}});
@@ -344,8 +345,9 @@ function pageDialer(M){
 /* ---------- agent console ---------- */
 async function agentPoll(){try{const a=await api("GET","/api/dialer/agent");const was=S.agent&&S.agent.state;S.agent=a;
  if(a.state!=="offline"&&!S.agentT)startAgentLoop();
- if(a.state!=="offline"&&a.provider==="twilio"&&!S.agentCall&&S.devState==="on"&&!S.reconnecting){S.reconnecting=1;reconnectAgent().finally(()=>S.reconnecting=0)}
- if(a.state==="offline"){stopAgentLoop();if(S.agentCall){try{S.agentCall.disconnect()}catch(e){}S.agentCall=null}}
+ if(a.state!=="offline"&&a.provider==="twilio"&&!S.agentCall&&!S.held&&S.devState==="on"&&!S.reconnecting){S.reconnecting=1;reconnectAgent().finally(()=>S.reconnecting=0)}
+ if(a.state==="offline"){stopAgentLoop();S.held=null;if(S.agentCall){try{S.agentCall.disconnect()}catch(e){}S.agentCall=null}}
+ if(S.held&&a.state!=="paused")S.held=null;
  if(was!==a.state&&a.state==="on_call")ding();
  if(C.view==="dialer"&&sub()!=="campaigns"&&sub()!=="monitor"){if(was!==a.state||a.state!=="on_call"&&a.state!=="wrap")paintDial(true);else paintTimers()}
  }catch(e){}}
@@ -523,11 +525,47 @@ async function connectAgent(){
   if(!S.dev||S.devState!=="on")await startDevice();
   if(S.devState!=="on"){toast("Couldn't connect the headset: "+(S.devErr||""));return}
   try{const c=await S.dev.connect({params:{mode:"agent",session:String(S.agent.session)}});S.agentCall=c;S.agentMuted=false;
-   c.on("disconnect",()=>{if(S.agentCall===c)S.agentCall=null;if(S.agentOn()){toast("Your headset line dropped. Reconnecting…");setTimeout(reconnectAgent,1500)}})}catch(e){toast(e.message)}}
+   c.on("disconnect",()=>{if(S.agentCall===c)S.agentCall=null;if(S.agentOn()&&!S.held){toast("Your headset line dropped. Reconnecting…");setTimeout(reconnectAgent,1500)}})}catch(e){toast(e.message)}}
  startAgentLoop();paintDial();
 }
-async function reconnectAgent(){if(!S.agentOn()||S.agentCall||!S.dev)return;try{const c=await S.dev.connect({params:{mode:"agent",session:String(S.agent.session)}});S.agentCall=c;c.on("disconnect",()=>{if(S.agentCall===c)S.agentCall=null})}catch(e){}}
-async function astate(body){try{S.agent=await api("POST","/api/dialer/agent/state",body)}catch(e){toast(e.message)}if(S.agent.state==="offline"){stopAgentLoop();if(S.agentCall){try{S.agentCall.disconnect()}catch(e){}S.agentCall=null};S.camps=null;if(C.view==="dialer")C.render();return}paintDial()}
+/* ---------- Pause the dialer for an outside call ----------
+   Signed in to the dialer and you call some other number: the dialer pauses ("Other call") and your headset line is
+   released, so the phone is free. While S.held is set you can make (and take) as many other calls as you like.
+   S.held.back: put you back in the dialer by itself once the call is done (after you save or skip its notes). */
+const HOLD_REASON="Other call";
+function heldLine(live){if(!S.held)return "";return `<div class="ph-held" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;padding:6px 8px;margin:0 0 8px;border:1px solid var(--yel);border-radius:8px">⏸ Dialer paused for your call${S.held.back?". You'll go back to it when this call is done.":"."}${live?"":` <button type="button" class="ghost sm" data-phback>Back to dialer</button>`}</div>`}
+function holdPrompt(o){const a=S.agent||{};
+ if(["reserved","on_call"].includes(a.state)){toast("You're on a dialer call. Hang it up first, then call this number.");return}
+ if(a.state==="wrap"){toast("Save the result of your dialer call first, then call this number.");return}
+ const back=localStorage.getItem("crm.dialerBack")!=="0";
+ openModal("You're signed in to the dialer",`<p>Pause the dialer to call <b>${esc(pretty(o.to)||o.to)}</b>${o.contact||o.leadName?` (${esc(o.contact||o.leadName)})`:""}. Your headset line is released while you're on other calls, and no dialer calls come to you.</p>
+  <form id="ph-holdf" class="ce-form" style="max-width:none"><label class="cb"><input type="checkbox" name="back" ${back?"checked":""}> Put me back in the dialer when I hang up</label>
+  <p class="mute" style="font-size:13px;margin:0">Untick it to make several calls; then click Back to dialer (or Resume on the Dialer page) when you're done.</p>
+  <div class="btns"><button class="pri" value="hold">⏸ Pause dialer and call</button><button value="leave">Sign out of the dialer and call</button><button type="button" class="ghost" data-phclose>Cancel</button></div></form>`);
+ $q("#ph-holdf").onsubmit=async e=>{e.preventDefault();const f=e.target,how=(e.submitter&&e.submitter.value)||"hold",bk=f.back.checked;
+  f.querySelectorAll("button").forEach(x=>x.disabled=true);localStorage.setItem("crm.dialerBack",bk?"1":"0");closeModal();
+  if(how==="leave"){await astate({action:"leave"});if(S.agentOn()){toast("Couldn't sign you out of the dialer.");return}return call(o)}
+  if(await holdDialer(bk))call(o)}}
+async function holdDialer(back){
+ try{S.agent=await api("POST","/api/dialer/agent/state",{action:"pause",reason:HOLD_REASON})}catch(e){toast(e.message);return false}
+ if(S.agent.state!=="paused"){toast("The dialer couldn't pause right now. Try again in a moment.");if(C.view==="dialer")paintDial();return false}
+ S.held={back};const c=S.agentCall;S.agentCall=null;
+ if(c){await new Promise(r=>{let ok=0;const go=()=>{if(!ok){ok=1;r()}};try{c.on("disconnect",go);c.disconnect()}catch(e){go()}setTimeout(go,1500)})}
+ if(C.view==="dialer")paintDial();return true}
+/* After an outside call (its notes saved or skipped): back to the dialer if they asked for that. */
+function heldDone(){if(!S.held||!S.held.back||S.wrap||S.call||S.callRow)return;resumeHeld()}
+async function resumeHeld(){
+ if(S.call||S.callRow&&!S.callRow.endedAt&&S.callRow.status!=="logged"){toast("Hang up your other call first.");return}
+ if(S.wrap){toast("Save or skip the notes for your last call first.");return}
+ S.held=null;
+ /* headset line first, then ready: so a dialer call never comes in before you can hear it */
+ if(S.agent&&S.agent.provider==="twilio"&&!S.agentCall){if(!S.dev||S.devState!=="on")await startDevice();await reconnectAgent();
+  if(!S.agentCall){toast("Couldn't reconnect your headset, so the dialer stays paused. Try again from the Dialer page.");paintDock();if(C.view==="dialer")paintDial();return}}
+ try{S.agent=await api("POST","/api/dialer/agent/state",{action:"ready"})}catch(e){toast(e.message);paintDock();return}
+ if(S.agent.state==="offline"){stopAgentLoop();S.camps=null;toast("Your dialer session ended. Start dialing again from the Dialer page.");paintDock();if(C.view==="dialer")C.render();return}
+ startAgentLoop();toast(S.agent.state==="ready"?"You're back in the dialer":"Dialer: "+(S.agent.stateLabel||S.agent.state));paintDock();if(C.view==="dialer")paintDial()}
+async function reconnectAgent(){if(!S.agentOn()||S.agentCall||S.held||!S.dev)return;try{const c=await S.dev.connect({params:{mode:"agent",session:String(S.agent.session)}});S.agentCall=c;c.on("disconnect",()=>{if(S.agentCall===c)S.agentCall=null})}catch(e){}}
+async function astate(body){if(body.action==="ready"&&S.held)return resumeHeld();if(body.action==="leave")S.held=null;try{S.agent=await api("POST","/api/dialer/agent/state",body)}catch(e){toast(e.message)}if(S.agent.state==="offline"){stopAgentLoop();if(S.agentCall){try{S.agentCall.disconnect()}catch(e){}S.agentCall=null};S.camps=null;if(C.view==="dialer")C.render();return}paintDial()}
 async function dispose(){const f=$q("#dl-dispf");const fd=f?Object.fromEntries(new FormData(f)):{};
  const body={disposition:S.pick,notes:fd.notes||"",pauseAfter:!!fd.pauseAfter};if(fd.callbackAt)body.callbackAt=fd.callbackAt;
  try{S.agent=await api("POST","/api/dialer/agent/dispose",body);S.pick="";S.dnotes="";S.cbAt="";toast("Saved")}catch(e){toast(e.message)}paintDial()}
