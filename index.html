@@ -170,6 +170,19 @@ a.tel{color:var(--teal);text-decoration:none;font-weight:600;white-space:nowrap;
 .colbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 @media(max-width:700px){.ltab{width:100%!important;table-layout:auto}.ltab colgroup{display:none}.ltab th,.ltab td{white-space:normal}}
 tr.row{cursor:pointer}tr.row:hover{background:var(--panel)}
+/* every table: header row stays put, first column (plus the Name column on Leads) stays put,
+   and the box stops at the bottom of the window so its sideways scrollbar is always in view */
+@media(min-width:701px){
+ .scroll{overflow:auto;max-height:var(--fit,calc(100dvh - 140px));scrollbar-color:var(--line) transparent;--tbg:var(--bg)}
+ .board{overflow:auto;max-height:var(--fit,calc(100dvh - 140px));scrollbar-color:var(--line) transparent}
+ .scroll>table{border-collapse:separate;border-spacing:0}
+ .scroll>table>thead th{position:sticky;top:0;z-index:3;background:var(--tbg)}
+ .scroll>table>tbody>tr>td:first-child,.scroll>table>thead>tr>th:first-child{position:sticky;left:0;z-index:2;background:var(--tbg);box-shadow:inset -2px 0 var(--line)}
+ .scroll>table.ltab>tbody>tr>td:nth-child(2),.scroll>table.ltab>thead>tr>th:nth-child(2){position:sticky;left:44px;z-index:2;background:var(--tbg);box-shadow:inset -2px 0 var(--line)}
+ .scroll>table.ltab>tbody>tr>td:first-child,.scroll>table.ltab>thead>tr>th:first-child{box-shadow:none}
+ .scroll>table>thead>tr>th:first-child,.scroll>table.ltab>thead>tr>th:nth-child(2){z-index:4}
+ .scroll>table>tbody>tr.row:hover>td{background:var(--panel)}
+}
 .lnk{color:var(--ink);font-weight:700;text-decoration:none;border-bottom:1px dashed var(--mute)}.lnk:hover,.lnk:focus-visible{color:var(--teal);border-bottom-color:var(--teal)}
 a.ebtn{display:inline-flex;align-items:center;min-height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-weight:600;font-size:14px}a.ebtn:hover{border-color:var(--teal);color:var(--teal)}
 .savebar{position:sticky;bottom:-18px;background:var(--bg);padding:12px 0;border-top:1px solid var(--line);z-index:2}
@@ -1126,6 +1139,15 @@ document.querySelectorAll("#drawer .rz").forEach(hd=>hd.addEventListener("pointe
  hd.addEventListener("pointermove",mv);hd.addEventListener("pointerup",up);hd.addEventListener("pointercancel",up)}));
 const winRO=new ResizeObserver(()=>{if(WIN.mode==="win"&&$("drawer").classList.contains("open")&&innerWidth>=700){const r=winSheet().getBoundingClientRect();if(Math.abs(r.width-WIN.w)>2||Math.abs(r.height-(WIN.h||0))>2){WIN.w=r.width;WIN.h=r.height;LS.set("win",WIN)}}});winRO.observe(winSheet());
 window.addEventListener("resize",()=>{if($("drawer").classList.contains("open"))applyWin()});
+/* size every table box (and the pipeline board) to end at the bottom of the window, leaving room for
+   whatever follows it (the pager), so the sideways scrollbar never sits below the fold */
+function opaqueBg(el){for(let e=el.parentElement;e;e=e.parentElement){const b=getComputedStyle(e).backgroundColor;if(b&&b!=="transparent"&&!/rgba\(.*,\s*0\)$/.test(b))return b}return ""}
+function fitTables(){if(innerWidth<=700)return;const hdr=document.querySelector("header"),hh=hdr?hdr.getBoundingClientRect().height:0;
+ document.querySelectorAll(".scroll,.board").forEach(s=>{if(!s.offsetParent)return;const top=s.getBoundingClientRect().top+scrollY;let after=0;for(let n=s.nextElementSibling;n;n=n.nextElementSibling)after+=n.getBoundingClientRect().height;after=Math.min(after,140);
+  let h=innerHeight-top-after-24;if(h<320)h=innerHeight-hh-after-24;s.style.setProperty("--fit",Math.max(260,Math.round(h))+"px");
+  if(s.classList.contains("scroll")){const bg=opaqueBg(s);if(bg)s.style.setProperty("--tbg",bg)}})}
+let fitQ=0;const qFit=()=>{if(!fitQ)fitQ=requestAnimationFrame(()=>{fitQ=0;fitTables()})};
+new MutationObserver(qFit).observe(document.body,{childList:true,subtree:true});window.addEventListener("resize",qFit);
 function openOv(id){if(id==="drawer")applyWin();$(id).classList.add("open");$(id).setAttribute("aria-hidden","false")}
 function closeOv(id,fromRoute){$(id).classList.remove("open");$(id).setAttribute("aria-hidden","true");if(id==="imp")impShowPill();if(id==="drawer"){cur=null;if(!fromRoute&&location.hash.startsWith("#lead-"))location.hash="#"+view}}
 function drawDates(l){const el=$("dDates");if(!el)return;if(!l||!l.id){el.innerHTML="";return}

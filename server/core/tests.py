@@ -268,3 +268,40 @@ class SyncTests(TestCase):
 
     def test_bad_since(self):
         self.assertEqual(self.c.get("/api/leads/?since=nope").status_code, 400)
+
+
+class CloseAttachmentTests(TestCase):
+    """Template attachments: Close lists them on app.close.com, which refuses API keys."""
+
+    def test_file_url_moves_to_api_host(self):
+        self.assertEqual(CI.file_url("https://app.close.com/go/file/abc/x.pdf?y=1"), "https://api.close.com/go/file/abc/x.pdf?y=1")
+        self.assertEqual(CI.file_url("https://files.example.com/x.pdf"), "https://files.example.com/x.pdf")
+        self.assertIsNone(CI.file_url(None))
+
+    def test_key_is_not_sent_on_to_a_redirect(self):
+        seen = {}
+
+        class R:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b"%PDF"
+
+        def fake_open(req, timeout=None):
+            seen["auth"] = req.get_header("Authorization")
+            seen["redirected"] = req.headers.get("Authorization")
+            seen["url"] = req.full_url
+            return R()
+
+        with tempfile.TemporaryDirectory() as d, override_settings(MAIL_FILES_DIR=d), \
+                mock.patch.object(CI.urllib.request, "urlopen", side_effect=fake_open):
+            out = CI.save_attachment("k", {"url": "https://app.close.com/go/file/abc/", "filename": "slick.pdf"})
+        self.assertEqual(seen["url"], "https://api.close.com/go/file/abc/")
+        self.assertTrue(seen["auth"].startswith("Basic "))
+        self.assertIsNone(seen["redirected"])  # urllib copies req.headers to the redirect; the key isn't there
+        self.assertEqual(out["name"], "slick.pdf")
+        self.assertEqual(out["size"], 4)
