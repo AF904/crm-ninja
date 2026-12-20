@@ -26,8 +26,8 @@ input[type=color]{padding:2px;width:52px}
 .mute{color:var(--mute)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .ssel-pop{position:fixed;z-index:10000;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px #0008;padding:8px;display:grid;gap:6px;box-sizing:border-box}
-.ssel-pop input{min-height:38px}.ssel-list{overflow:auto;position:relative;display:grid;gap:1px;align-content:start}
-.ssel-it{display:block;text-align:left;padding:7px 10px;border-radius:8px;cursor:pointer;border:0;background:none;color:var(--ink);min-height:0;font-weight:400;font-size:14px;width:100%}
+.ssel-pop input{min-height:40px}.ssel-list{overflow-y:auto;position:relative;display:block;padding:2px}
+.ssel-it{display:flex;align-items:center;text-align:left;padding:9px 12px;margin:2px 0;border-radius:8px;cursor:pointer;border:0;background:none;color:var(--ink);min-height:42px;line-height:1.35;font-weight:400;font-size:15px;width:100%;box-sizing:border-box;flex:none}
 .ssel-it:hover,.ssel-it.act{background:var(--panel2)}.ssel-it.act{outline:2px solid var(--blue)}.ssel-it.cur{font-weight:700}.ssel-it[aria-disabled=true]{opacity:.5;cursor:default}
 .ssel-g{font-size:12px;font-weight:700;color:var(--mute);padding:8px 10px 2px;text-transform:uppercase;letter-spacing:.04em}.ssel-none{padding:8px 10px;font-size:14px;color:var(--mute)}
 </style>
@@ -1948,8 +1948,8 @@ async function start(){
   s.dispatchEvent(new Event("input",{bubbles:true}));s.dispatchEvent(new Event("change",{bubbles:true}))}
  function place(){if(!pop||!sel)return;const r=sel.getBoundingClientRect(),list=pop.querySelector(".ssel-list"),W=Math.min(Math.max(r.width,260),innerWidth-16);
   pop.style.width=W+"px";pop.style.left=Math.max(8,Math.min(r.left,innerWidth-W-8))+"px";
-  const below=innerHeight-r.bottom-12,above=r.top-12,want=Math.min(360,list.scrollHeight+60),up=below<want&&above>below;
-  const room=Math.max(120,(up?above:below));list.style.maxHeight=Math.max(60,Math.min(320,room-60))+"px";
+  const below=innerHeight-r.bottom-12,above=r.top-12,want=Math.min(480,list.scrollHeight+60),up=below<want&&above>below;
+  const room=Math.max(120,(up?above:below));list.style.maxHeight=Math.max(60,Math.min(420,room-60))+"px";
   if(up){pop.style.top="";pop.style.bottom=(innerHeight-r.top+4)+"px"}else{pop.style.bottom="";pop.style.top=(r.bottom+4)+"px"}}
  function open(s,q){if(s.disabled)return;close();sel=s;pop=document.createElement("div");pop.className="ssel-pop";pop.setAttribute("role","dialog");
   const lab=s.getAttribute("aria-label")||(s.closest("label")?s.closest("label").textContent.trim().split("\n")[0].slice(0,40):"")||"options";
