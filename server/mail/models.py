@@ -99,6 +99,21 @@ class Template(models.Model):
         return self.name
 
 
+class Snippet(models.Model):
+    """A saved signature or footer people pick per email, so one template can go out for different users, DBAs or brands."""
+    KINDS = [("signature", "Signature"), ("footer", "Footer")]
+    kind = models.CharField(max_length=10, choices=KINDS, default="signature")
+    name = models.CharField(max_length=150)
+    html = models.TextField(blank=True)
+    shared = models.BooleanField(default=True)
+    owner = models.ForeignKey(USER, null=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.name} ({self.kind})"
+
+
 class Campaign(models.Model):
     KINDS = [("blast", "Blast"), ("drip", "Drip campaign")]
     STATUSES = [("draft", "Draft"), ("scheduled", "Scheduled"), ("running", "Running"), ("paused", "Paused"), ("done", "Finished"), ("cancelled", "Cancelled"),
@@ -120,7 +135,7 @@ class Campaign(models.Model):
     send_days = models.JSONField(default=list, blank=True, help_text="0=Mon..6=Sun; empty = any day")
     send_from_hour = models.PositiveSmallIntegerField(default=0)
     send_to_hour = models.PositiveSmallIntegerField(default=24)
-    stop_on_reply = models.BooleanField(default=True)
+    stop_on_reply = models.BooleanField(default=False)
     track_opens = models.BooleanField(default=True)
     track_clicks = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
