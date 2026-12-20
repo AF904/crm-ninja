@@ -707,3 +707,25 @@ class StepSnippetTests(TestCase):
         cid = self.c.post("/api/mail/campaigns", {"name": "D", "kind": "drip", "steps": [{"subject": "Hi"}]}, format="json").json()["id"]
         self.assertFalse(self.Campaign.objects.get(pk=cid).stop_on_reply)
         self.assertFalse(self.c.get(f"/api/mail/campaigns/{cid}").json()["stop_on_reply"])
+
+
+class CampaignSourceTests(TestCase):
+    """The campaign remembers which Lead Group its recipients were added from."""
+    make = CampaignScheduleTests.make
+
+    def setUp(self):
+        CampaignScheduleTests.setUp(self)
+
+    def test_lead_group_is_recorded_and_counts_add_up(self):
+        cid = self.c.post("/api/mail/campaigns", {"name": "G", "kind": "blast", "account": self.box.pk}, format="json").json()["id"]
+        url = f"/api/mail/campaigns/{cid}/enroll"
+        self.c.post(url, {"lead_ids": ["L0", "L1"], "source": {"id": "g1", "name": "Interested Leads"}}, format="json")
+        self.c.post(url, {"lead_ids": ["L2"], "source": {"id": "g1", "name": "Interested Leads"}}, format="json")
+        self.c.post(url, {"lead_ids": ["L3"], "source": {"id": "g2", "name": "Texas Tow Leads"}}, format="json")
+        self.c.post(url, {"lead_ids": ["L3"], "source": {"id": "g2", "name": "Texas Tow Leads"}}, format="json")  # already in: not counted
+        groups = self.c.get(f"/api/mail/campaigns/{cid}").json()["audience"]["groups"]
+        self.assertEqual([(g["name"], g["added"]) for g in groups], [("Interested Leads", 3), ("Texas Tow Leads", 1)])
+
+    def test_no_source_records_nothing(self):
+        c = self.make()
+        self.assertEqual((c.audience or {}).get("groups"), None)

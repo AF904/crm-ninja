@@ -722,9 +722,26 @@ def campaign(request, cid):
     return Response(camp_json(c, u))
 
 
+def note_source(c, src, added, allc):
+    """Remember which Lead Group recipients were added from: one entry per group, counts added up."""
+    aud = c.audience if isinstance(c.audience, dict) else {}
+    groups = [g for g in aud.get("groups") or [] if isinstance(g, dict)]
+    gid, name = str(src.get("id") or "")[:80], str(src.get("name") or "Leads")[:150]
+    g = next((g for g in groups if gid and g.get("id") == gid or not gid and g.get("name") == name), None)
+    if not g:
+        g = {"id": gid, "name": name, "added": 0}
+        groups.append(g)
+    g["name"], g["added"], g["at"] = name, int(g.get("added") or 0) + added, ts(timezone.now())
+    g["all_contacts"] = bool(allc)
+    aud["groups"] = groups[-50:]
+    c.audience = aud
+    c.save(update_fields=["audience"])
+
+
 @api_view(["POST"])
 def campaign_enroll(request, cid):
-    """Add leads: {lead_ids: [...], all_contacts: bool}."""
+    """Add leads: {lead_ids: [...], all_contacts: bool, source: {id, name}}. source is the Lead Group they came from;
+    it's kept on the campaign (audience.groups) so people can see who the campaign goes to."""
     u = request.user
     c = Campaign.objects.filter(pk=cid).first()
     if not c or not (c.owner_id == u.id or u.is_admin_role):
@@ -742,6 +759,9 @@ def campaign_enroll(request, cid):
             items.append({"lead_id": r.rid, "email": ct["email"], "name": ct.get("name") or "", "contact": ct})
     later = c.send_mode == "schedule" and c.start_at and c.start_at > timezone.now()
     added, skipped = engine.enroll(c, items, start=c.start_at if later else timezone.now())
+    src = request.data.get("source") if isinstance(request.data.get("source"), dict) else None
+    if src and added:
+        note_source(c, src, added, allc)
     return Response({"added": added, "skipped": skipped, "no_email": nomail, "stats": camp_stats(c)})
 
 
