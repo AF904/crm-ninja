@@ -77,32 +77,38 @@ def merge(text, ctx, html=True):
     return MERGE.sub(rep, text or "")
 
 
-def add_signature(merged, raw, account):
-    """Add the signature of the address the email sends from, unless the email already places one with
-    {{user.signature}}. Built templates mark where their content box ends: the signature goes inside it, above the footer."""
-    sig = (account.signature or "").strip() if account else ""
-    if not sig or "user.signature" in (raw or ""):
+def add_signature(merged, raw, account, sig_html=None):
+    """Add the signature: a saved one picked for this email (sig_html, merge fields already filled in), or else the
+    signature of the address it sends from. Not added when the email already places one: {{user.signature}}, or a saved
+    signature inserted while editing (data-crm-sig). Built templates mark where their content box ends: the signature
+    goes inside it, above the footer."""
+    sig = (sig_html if sig_html is not None else (account.signature if account else "") or "").strip()
+    if not sig or "user.signature" in (raw or "") or "data-crm-sig" in (raw or ""):
         return merged
-    block = f'<br><br><div data-sig>{account.signature}</div>'
+    block = f'<br><br><div data-sig>{sig}</div>'
     if "<!--crm-footer-->" in merged:
         return merged.replace("<!--crm-footer-->", block + "<!--crm-footer-->", 1)
     return merged + block
 
 
-def with_footer(merged, token, raw):
+def with_footer(merged, token, raw, extra=None):
     """Put the bulk-email footer inside the email's content box when the template marks the spot."""
-    f = footer(token, raw)
+    f = footer(token, raw, extra)
     if "<!--crm-footer-->" in merged:
         return merged.replace("<!--crm-footer-->", f, 1)
     return merged + f
 
 
-def footer(token, html):
+def footer(token, html, extra=None):
+    """The bulk-email footer. extra: a saved footer picked for this email, in place of the team footer ("" = none).
+    The top part is left out when the email already has a saved footer inserted while editing (data-crm-footer).
+    The company name, mailing address and unsubscribe link are always added (CAN-SPAM and CASL)."""
     from .models import MailSettings
     ms = MailSettings.get()
     bits = []
-    if ms.footer_html:
-        bits.append(ms.footer_html)
+    top = ms.footer_html if extra is None else extra
+    if top and "data-crm-footer" not in (html or ""):
+        bits.append(top)
     who = ", ".join(x for x in [H.escape(ms.company), H.escape(ms.mailing_address).replace("\n", ", ")] if x)
     if who:
         bits.append(who)
@@ -112,6 +118,34 @@ def footer(token, html):
         return ""
     return ('<div style="margin-top:28px;padding-top:12px;border-top:1px solid #e3e5ee;font:12px/1.5 Arial,sans-serif;color:#7a7f99">'
             + "<br>".join(bits) + "</div>")
+
+
+def snippets_for(step, ctx):
+    """The saved signature and footer an email step picked, merge fields filled in.
+    Returns (sig_html or None for the sender's own signature, footer_html: None = team footer, "" = no extra footer)."""
+    from .models import Snippet
+    step = step or {}
+    sig = foot = None
+    sid = step.get("sig_id")
+    if sid not in (None, "", "none"):
+        sn = Snippet.objects.filter(pk=_int(sid), kind="signature").first()
+        if sn:
+            sig = merge(sn.html, ctx)
+    fid = step.get("footer_id")
+    if fid == "none":
+        foot = ""
+    elif fid not in (None, ""):
+        sn = Snippet.objects.filter(pk=_int(fid), kind="footer").first()
+        if sn:
+            foot = merge(sn.html, ctx)
+    return sig, foot
+
+
+def _int(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
 
 
 HREF = re.compile(r'(<a\b[^>]*?\bhref\s*=\s*)(["\'])(https?://[^"\']+)\2', re.I)

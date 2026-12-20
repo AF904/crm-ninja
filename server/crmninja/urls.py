@@ -138,6 +138,8 @@ urlpatterns = [
     path("api/mail/preview", mv.preview),
     path("api/mail/signatures", mv.signatures),
     path("api/mail/signatures/<int:aid>", mv.signature),
+    path("api/mail/snippets", mv.snippets),
+    path("api/mail/snippets/<int:sid>", mv.snippet),
     path("api/mail/templates", mv.templates),
     path("api/mail/templates/<int:tid>", mv.template),
     path("api/mail/campaigns", mv.campaigns),

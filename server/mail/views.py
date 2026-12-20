@@ -15,7 +15,7 @@ from rest_framework.response import Response
 from core import access
 from core.models import Record, User
 from . import aifollow, engine, providers, render
-from .models import PRESETS, Campaign, Enrollment, MailAccount, MailSettings, Message, Suppression, Template
+from .models import PRESETS, Campaign, Enrollment, MailAccount, MailSettings, Message, Snippet, Suppression, Template
 
 FOLDERS = ["inbox", "starred", "snoozed", "review", "draft", "scheduled", "outbox", "sent", "archive", "trash", "failed"]
 
@@ -494,10 +494,11 @@ def preview(request):
     ctx = render.build_ctx(lead=lead, contact=contact, sender=u, account=acct, token="preview")
     raw = request.data.get("html") or ""
     html = render.merge(raw, ctx)
+    sig, foot = render.snippets_for({"sig_id": request.data.get("sig_id"), "footer_id": request.data.get("footer_id")}, ctx)
     if request.data.get("signature"):
-        html = render.add_signature(html, raw, acct)
+        html = render.add_signature(html, raw, acct, sig)
     if request.data.get("bulk"):
-        html = render.with_footer(html, "preview", raw)
+        html = render.with_footer(html, "preview", raw, foot)
     return Response({"subject": render.merge(request.data.get("subject") or "", ctx, html=False), "html": html})
 
 
@@ -528,6 +529,55 @@ def signature(request, aid):
     a.signature = str(request.data.get("signature") or "")[:20000]
     a.save(update_fields=["signature"])
     return Response(sig_json(a, u))
+
+
+# ---------- saved signatures & footers (picked per email, or inserted while editing) ----------
+def snip_json(n, u):
+    return {"id": n.id, "kind": n.kind, "name": n.name, "html": n.html, "shared": n.shared, "mine": n.owner_id == u.id,
+            "owner": n.owner.display_name if n.owner else "", "created_at": ts(n.created_at), "updated_at": ts(n.updated_at),
+            "can_edit": n.owner_id == u.id or u.is_admin_role}
+
+
+def save_snip(n, d):
+    if "kind" in d and d["kind"] in ("signature", "footer"):
+        n.kind = d["kind"]
+    if "name" in d:
+        n.name = str(d["name"] or "")
+    if "html" in d:
+        n.html = str(d["html"] or "")[:50000]
+    if "shared" in d:
+        n.shared = bool(d["shared"])
+    n.name = (n.name.strip() or ("Untitled footer" if n.kind == "footer" else "Untitled signature"))[:150]
+    n.save()
+
+
+@api_view(["GET", "POST"])
+def snippets(request):
+    """Team snippets plus your own."""
+    u = request.user
+    if request.method == "GET":
+        qs = Snippet.objects.filter(Q(shared=True) | Q(owner=u)).select_related("owner").order_by("kind", "name", "id")
+        return Response([snip_json(n, u) for n in qs])
+    if not can_write(u):
+        return deny()
+    n = Snippet(owner=u)
+    save_snip(n, request.data)
+    return Response(snip_json(n, u))
+
+
+@api_view(["PUT", "DELETE"])
+def snippet(request, sid):
+    u = request.user
+    n = Snippet.objects.filter(pk=sid).filter(Q(shared=True) | Q(owner=u)).select_related("owner").first()
+    if not n:
+        return deny("Not found", 404)
+    if not can_write(u) or not (n.owner_id == u.id or u.is_admin_role):
+        return deny("Only the person who made this, or an admin, can change it.")
+    if request.method == "DELETE":
+        n.delete()
+        return Response({"ok": True})
+    save_snip(n, request.data)
+    return Response(snip_json(n, u))
 
 
 # ---------- templates ----------

@@ -587,3 +587,123 @@ class SenderBreakdownTests(TestCase):
         c = APIClient()
         c.force_authenticate(boss)
         self.assertEqual(len(c.get(f"/api/mail/campaigns/{camp.pk}").json()["senders"]), 2)
+
+
+class SnippetApiTests(TestCase):
+    """Saved signatures and footers: team ones plus your own; only the owner or an admin changes them."""
+
+    def setUp(self):
+        self.admin = User.objects.create_user("adm", password="x", role="admin")
+        self.rep = User.objects.create_user("rep", password="x", role="rep")
+        self.other = User.objects.create_user("oth", password="x", role="rep")
+        self.viewer = User.objects.create_user("vw", password="x", role="viewer")
+        self.c = APIClient()
+
+    def make(self, u, **kw):
+        self.c.force_authenticate(u)
+        return self.c.post("/api/mail/snippets", {"kind": "signature", "name": "Sig", "html": "<p>Hi</p>", **kw}, format="json")
+
+    def test_list_shows_team_and_own(self):
+        team = self.make(self.rep, name="Team one").json()
+        mine = self.make(self.rep, name="Private", shared=False).json()
+        self.assertTrue(team["shared"])  # team by default
+        self.c.force_authenticate(self.other)
+        names = {n["name"] for n in self.c.get("/api/mail/snippets").json()}
+        self.assertIn("Team one", names)
+        self.assertNotIn("Private", names)
+        self.c.force_authenticate(self.rep)
+        self.assertEqual({n["id"] for n in self.c.get("/api/mail/snippets").json()}, {team["id"], mine["id"]})
+
+    def test_only_owner_or_admin_can_edit_or_delete(self):
+        sid = self.make(self.rep, kind="footer").json()["id"]
+        self.c.force_authenticate(self.other)
+        self.assertEqual(self.c.put(f"/api/mail/snippets/{sid}", {"name": "Hacked"}, format="json").status_code, 403)
+        self.assertEqual(self.c.delete(f"/api/mail/snippets/{sid}").status_code, 403)
+        self.c.force_authenticate(self.rep)
+        r = self.c.put(f"/api/mail/snippets/{sid}", {"name": "Renamed"}, format="json")
+        self.assertEqual((r.status_code, r.json()["name"], r.json()["kind"]), (200, "Renamed", "footer"))
+        self.c.force_authenticate(self.admin)
+        self.assertEqual(self.c.delete(f"/api/mail/snippets/{sid}").status_code, 200)
+
+    def test_private_snippet_is_hidden_from_others(self):
+        sid = self.make(self.rep, shared=False).json()["id"]
+        self.c.force_authenticate(self.other)
+        self.assertEqual(self.c.put(f"/api/mail/snippets/{sid}", {"name": "x"}, format="json").status_code, 404)
+
+    def test_viewers_cannot_create(self):
+        self.assertEqual(self.make(self.viewer).status_code, 403)
+
+
+class StepSnippetTests(TestCase):
+    """Blasts and drips: a saved signature or footer per email, and the address + unsubscribe line always stay."""
+    make, start = CampaignScheduleTests.make, CampaignScheduleTests.start
+    sent = StepSignatureTests.sent
+
+    def setUp(self):
+        from mail.models import MailSettings, Snippet
+        CampaignScheduleTests.setUp(self)
+        self.box.signature, self.box.from_name = "Account signature", "Adam Friedman"
+        self.box.save()
+        s = MailSettings.get()
+        s.company, s.footer_html = "ZFC", "<p>TEAM FOOTER</p>"
+        s.save()
+        self.sig = Snippet.objects.create(kind="signature", name="Biller Bolt", owner=self.owner,
+                                          html="Best, {{user.first_name}} / Biller Bolt | Payment Automation")
+        self.foot = Snippet.objects.create(kind="footer", name="Biller Bolt footer", owner=self.owner,
+                                           html="Biller Bolt · 1654 Calle Tulipan, San Juan, PR")
+
+    def assert_compliance(self, html):
+        self.assertIn("1 Main St", html)
+        self.assertIn("ZFC", html)
+        self.assertIn("/e/u/", html)  # unsubscribe link
+
+    def test_saved_signature_replaces_the_account_signature(self):
+        m = self.sent({"subject": "Hi", "html": "<p>Hello</p>", "signature": True, "sig_id": self.sig.pk})
+        self.assertIn("Best, Adam / Biller Bolt", m.html)
+        self.assertNotIn("Account signature", m.html)
+        self.assertNotIn("{{", m.html)
+        self.assert_compliance(m.html)
+
+    def test_no_signature_still_means_none(self):
+        m = self.sent({"subject": "Hi", "html": "<p>Hello</p>", "signature": False, "sig_id": self.sig.pk})
+        self.assertNotIn("Biller Bolt |", m.html)
+        self.assertNotIn("Account signature", m.html)
+
+    def test_team_footer_by_default(self):
+        m = self.sent({"subject": "Hi", "html": "<p>Hello</p>"})
+        self.assertIn("TEAM FOOTER", m.html)
+        self.assert_compliance(m.html)
+
+    def test_footer_none_keeps_address_and_unsubscribe(self):
+        m = self.sent({"subject": "Hi", "html": "<p>Hello</p>", "footer_id": "none"})
+        self.assertNotIn("TEAM FOOTER", m.html)
+        self.assert_compliance(m.html)
+
+    def test_saved_footer_replaces_the_team_footer(self):
+        m = self.sent({"subject": "Hi", "html": "<p>Hello</p>", "footer_id": self.foot.pk})
+        self.assertIn("1654 Calle Tulipan", m.html)
+        self.assertNotIn("TEAM FOOTER", m.html)
+        self.assert_compliance(m.html)
+
+    def test_inserted_snippets_are_not_added_twice(self):
+        body = (f'<p>Hello</p><div data-crm-sig="{self.sig.pk}">Best, {{{{user.first_name}}}} / Biller Bolt | Payment Automation</div>'
+                f'<div data-crm-footer="{self.foot.pk}">Biller Bolt · 1654 Calle Tulipan, San Juan, PR</div>')
+        m = self.sent({"subject": "Hi", "html": body, "signature": True, "sig_id": self.sig.pk, "footer_id": self.foot.pk})
+        self.assertEqual(m.html.count("Biller Bolt | Payment Automation"), 1)
+        self.assertEqual(m.html.count("1654 Calle Tulipan"), 1)
+        self.assertIn("Best, Adam", m.html)
+        self.assertNotIn("Account signature", m.html)
+        self.assertNotIn("TEAM FOOTER", m.html)
+        self.assert_compliance(m.html)
+
+    def test_preview_uses_the_picks(self):
+        r = self.c.post("/api/mail/preview", {"html": "<p>Hello</p>", "account": self.box.pk, "signature": True, "bulk": True,
+                                              "sig_id": self.sig.pk, "footer_id": self.foot.pk}, format="json").json()
+        self.assertIn("Best, Adam / Biller Bolt", r["html"])
+        self.assertIn("1654 Calle Tulipan", r["html"])
+        self.assertNotIn("TEAM FOOTER", r["html"])
+
+    def test_new_campaign_does_not_stop_on_reply_by_default(self):
+        cid = self.c.post("/api/mail/campaigns", {"name": "D", "kind": "drip", "steps": [{"subject": "Hi"}]}, format="json").json()["id"]
+        self.assertFalse(self.Campaign.objects.get(pk=cid).stop_on_reply)
+        self.assertFalse(self.c.get(f"/api/mail/campaigns/{cid}").json()["stop_on_reply"])

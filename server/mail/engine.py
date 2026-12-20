@@ -222,9 +222,10 @@ def render_step(campaign, step, enr, lead, account, token):
     ctx = render.build_ctx(lead=lead, contact=enr.contact or {"name": enr.name, "email": enr.email},
                            sender=account.user if account else None, account=account, token=token)
     merged = render.merge(html, ctx)
-    if step.get("signature"):  # "Include signature" on this email
-        merged = render.add_signature(merged, html, account)
-    body = render.with_footer(merged, token, html)
+    sig, foot = render.snippets_for(step, ctx)
+    if step.get("signature"):  # signature on this email: a saved one, or the sending address's own
+        merged = render.add_signature(merged, html, account, sig)
+    body = render.with_footer(merged, token, html, foot)
     return render.merge(subject, ctx, html=False), body, files
 
 

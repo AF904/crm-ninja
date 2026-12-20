@@ -25,6 +25,11 @@ input[type=color]{padding:2px;width:52px}
 .scroll{overflow-x:auto}
 .mute{color:var(--mute)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.ssel-pop{position:fixed;z-index:10000;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px #0008;padding:8px;display:grid;gap:6px;box-sizing:border-box}
+.ssel-pop input{min-height:38px}.ssel-list{overflow:auto;position:relative;display:grid;gap:1px;align-content:start}
+.ssel-it{display:block;text-align:left;padding:7px 10px;border-radius:8px;cursor:pointer;border:0;background:none;color:var(--ink);min-height:0;font-weight:400;font-size:14px;width:100%}
+.ssel-it:hover,.ssel-it.act{background:var(--panel2)}.ssel-it.act{outline:2px solid var(--blue)}.ssel-it.cur{font-weight:700}.ssel-it[aria-disabled=true]{opacity:.5;cursor:default}
+.ssel-g{font-size:12px;font-weight:700;color:var(--mute);padding:8px 10px 2px;text-transform:uppercase;letter-spacing:.04em}.ssel-none{padding:8px 10px;font-size:14px;color:var(--mute)}
 </style>
 </head>
 <body>
@@ -767,7 +772,7 @@ async function loadPending(){
 function filterBar(){
  const g=activeGroup();
  return `<div class="fbar" role="group" aria-label="Filters">
- <select data-group aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${orderedViews().map(v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${esc(v.name)}</option>`).join("")}</select>
+ <select data-group data-search aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${orderedViews().map(v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${esc(v.name)}</option>`).join("")}</select>
  ${F.ids?`<span class="lab" title="This Lead Group is a fixed list of leads">Fixed list · ${idSet(F.ids).size}</span>`:""}
  ${F.q?`<span class="lab">Search: “${esc(F.q)}”</span>`:""}
  <button class="sm" data-fadd="">+ Add filter</button>${F.rules.length?`<button class="sm ghost" data-faddg>+ Add group</button>`:""}
@@ -1923,6 +1928,48 @@ async function start(){
  sub("leads",r=>leads=r,"l");sub("tasks",r=>tasks=r);sub("activities",r=>acts=r);sub("views",r=>views=r);
  db.doc("config/main").onSnapshot(s=>{cfg=s.exists?s.data():null;if(view!=="settings"){draftStages=null;draftFields=null;draftCF=null;draftSt=null;stAsk=-1}render()},()=>{});
 }
+/* Searchable dropdowns: any <select data-search> opens a search box with a filtered list instead of the plain list.
+   Picking sets select.value and fires bubbling "input" and "change", so the usual listeners keep working. */
+(()=>{let pop=null,sel=null,rows=[],idx=0;
+ const isSS=t=>t&&t.matches&&t.matches("select[data-search]");
+ function options(s){const out=[];for(const ch of s.children){if(ch.tagName==="OPTGROUP"){for(const o of ch.children)if(o.tagName==="OPTION")out.push({o,g:ch.label||"",gd:ch.disabled})}else if(ch.tagName==="OPTION")out.push({o:ch,g:null})}return out}
+ function close(focus){if(!pop)return;pop.remove();pop=null;const s=sel;sel=null;rows=[];if(focus&&s&&s.isConnected)s.focus()}
+ function draw(){const q=pop.querySelector("input").value.trim().toLowerCase(),list=pop.querySelector(".ssel-list");
+  rows=options(sel).filter(r=>!r.o.hidden&&(!q||(r.o.textContent||"").toLowerCase().includes(q)||(r.g||"").toLowerCase().includes(q)));
+  const ok=i=>rows[i]&&!rows[i].o.disabled&&!rows[i].gd;
+  if(!q){const c=rows.findIndex(r=>r.o.value===sel.value);idx=c>=0?c:0}else idx=0;
+  if(!ok(idx)){const n=rows.findIndex((r,i)=>ok(i));idx=n<0?0:n}
+  let h="",g;rows.forEach((r,i)=>{if(r.g!==null&&r.g!==g){h+=`<div class="ssel-g" role="presentation">${esc(r.g)}</div>`}g=r.g;
+   h+=`<button type="button" role="option" tabindex="-1" class="ssel-it${i===idx?" act":""}${r.o.value===sel.value?" cur":""}" data-ssi="${i}" aria-selected="${i===idx}"${!ok(i)?' aria-disabled="true"':""}>${r.o.value===sel.value?"✓ ":""}${esc(r.o.textContent||"")}</button>`});
+  list.innerHTML=h||`<div class="ssel-none">No matches</div>`;mark()}
+ function mark(){if(!pop)return;pop.querySelectorAll(".ssel-it").forEach(b=>{const on=+b.dataset.ssi===idx;b.classList.toggle("act",on);b.setAttribute("aria-selected",on);if(on){const L=b.parentElement;if(b.offsetTop<L.scrollTop)L.scrollTop=b.offsetTop;else if(b.offsetTop+b.offsetHeight>L.scrollTop+L.clientHeight)L.scrollTop=b.offsetTop+b.offsetHeight-L.clientHeight}})}
+ function move(d){if(!rows.length)return;let i=idx;for(let n=0;n<rows.length;n++){i=Math.max(0,Math.min(rows.length-1,i+d));const r=rows[i];if(!r.o.disabled&&!r.gd){idx=i;break}if(i===0||i===rows.length-1)break}mark()}
+ function pick(i){const r=rows[i];if(!r||r.o.disabled||r.gd)return;const s=sel;s.value=r.o.value;close(true);
+  s.dispatchEvent(new Event("input",{bubbles:true}));s.dispatchEvent(new Event("change",{bubbles:true}))}
+ function place(){if(!pop||!sel)return;const r=sel.getBoundingClientRect(),list=pop.querySelector(".ssel-list"),W=Math.min(Math.max(r.width,260),innerWidth-16);
+  pop.style.width=W+"px";pop.style.left=Math.max(8,Math.min(r.left,innerWidth-W-8))+"px";
+  const below=innerHeight-r.bottom-12,above=r.top-12,want=Math.min(360,list.scrollHeight+60),up=below<want&&above>below;
+  const room=Math.max(120,(up?above:below));list.style.maxHeight=Math.max(60,Math.min(320,room-60))+"px";
+  if(up){pop.style.top="";pop.style.bottom=(innerHeight-r.top+4)+"px"}else{pop.style.bottom="";pop.style.top=(r.bottom+4)+"px"}}
+ function open(s,q){if(s.disabled)return;close();sel=s;pop=document.createElement("div");pop.className="ssel-pop";pop.setAttribute("role","dialog");
+  const lab=s.getAttribute("aria-label")||(s.closest("label")?s.closest("label").textContent.trim().split("\n")[0].slice(0,40):"")||"options";
+  pop.innerHTML=`<input type="search" autocomplete="off" placeholder="Search…" aria-label="Search ${esc(lab)}" role="combobox" aria-expanded="true"><div class="ssel-list" role="listbox" aria-label="${esc(lab)}"></div>`;
+  document.body.appendChild(pop);const inp=pop.querySelector("input");inp.value=q||"";draw();place();inp.focus();
+  inp.addEventListener("input",()=>{draw();place()});
+  inp.addEventListener("keydown",e=>{const k=e.key;
+   if(k==="ArrowDown"){e.preventDefault();move(1)}else if(k==="ArrowUp"){e.preventDefault();move(-1)}
+   else if(k==="Enter"){e.preventDefault();pick(idx)}else if(k==="Escape"){e.preventDefault();e.stopPropagation();close(true)}
+   else if(k==="Tab"){close(true)}});
+  pop.addEventListener("mousedown",e=>{if(e.target!==inp)e.preventDefault()});
+  pop.addEventListener("click",e=>{const b=e.target.closest("[data-ssi]");if(b)pick(+b.dataset.ssi)})}
+ document.addEventListener("mousedown",e=>{const t=e.target;if(pop&&!pop.contains(t)&&t!==sel)close();
+  if(isSS(t)&&e.button===0){e.preventDefault();if(pop&&sel===t){close(true);return}t.focus();open(t)}},true);
+ document.addEventListener("keydown",e=>{const t=e.target;if(!isSS(t)||pop||e.ctrlKey||e.metaKey)return;const k=e.key;
+  if(k==="Enter"||k===" "||k==="F4"||(e.altKey&&(k==="ArrowDown"||k==="ArrowUp"))){e.preventDefault();open(t);return}
+  if(!e.altKey&&k.length===1&&k!==" "){e.preventDefault();open(t,k)}},true);
+ addEventListener("scroll",e=>{if(pop&&!(e.target&&e.target.nodeType===1&&pop.contains(e.target)))close()},true);
+ addEventListener("resize",()=>close());
+})();
 window.CRM={openLead:(id,o)=>openLead(id,o),closeLead:()=>closeOv("drawer"),leadDirty:()=>!!(cur&&formDirty),esc,toast,api,matches,contactsOf,leadHref,filtered,stages,stg,nm,render:()=>render(),renderUsers:M=>renderUsers(M),orderedViews:()=>orderedViews(),blankF,logAct,fieldsCfg:()=>fields(),get users(){return people},get leads(){return leads},get views(){return views},get view(){return view},get me(){return me},get meInfo(){return meInfo},get isAdmin(){return isAdmin},get cur(){return cur}};
 start();
 }
