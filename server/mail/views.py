@@ -636,7 +636,8 @@ def camp_stats(c):
         st[s] = st.get(s, 0) + 1
     opened = msgs.filter(opens__gt=0).values("enrollment").distinct().count()
     clicked = msgs.filter(clicks__gt=0).values("enrollment").distinct().count()
-    return {"recipients": e.count(), "sent": sent, "queued": msgs.filter(folder__in=["outbox", "scheduled"]).count(),
+    last = msgs.filter(sent_at__isnull=False).order_by("-sent_at").values_list("sent_at", flat=True).first()
+    return {"recipients": e.count(), "sent": sent, "last_sent": ts(last), "queued": msgs.filter(folder__in=["outbox", "scheduled"]).count(),
             "failed": msgs.filter(folder="failed").count(), "opened": opened, "clicked": clicked, **st}
 
 
@@ -738,6 +739,82 @@ def note_source(c, src, added, allc):
     c.save(update_fields=["audience"])
 
 
+# ---------- send history ----------
+BLAST_GAP = 7200  # seconds: sent emails this far apart are separate sends of a blast
+
+
+def history_rows(c):
+    """Every email of the campaign with its recipient, and the send it belongs to:
+    drips: "s<n>" = email n of the series; blasts: "b<first message id>" = a run of sending (a new run starts after a
+    2-hour gap); not sent yet: "queued"; couldn't send: "failed"."""
+    enr = {e.id: e for e in Enrollment.objects.filter(campaign=c)}
+    msgs = list(Message.objects.filter(campaign=c, enrollment__isnull=False).order_by("id")
+                .values("id", "enrollment_id", "sent_at", "folder", "opens", "clicks", "from_addr", "error"))
+    nth = {}
+    rows = []
+    for m in msgs:
+        e = enr.get(m["enrollment_id"])
+        if not e:
+            continue
+        step = nth.get(e.id, 0)
+        nth[e.id] = step + 1
+        rows.append({**m, "e": e, "step": step})
+    sent = sorted((r for r in rows if r["sent_at"]), key=lambda r: r["sent_at"])
+    run, last = None, None
+    for r in sent:
+        if c.kind == "drip":
+            r["key"] = f"s{r['step'] + 1}"
+        else:
+            if run is None or (r["sent_at"] - last).total_seconds() > BLAST_GAP:
+                run = f"b{r['id']}"
+            r["key"], last = run, r["sent_at"]
+    for r in rows:
+        if not r["sent_at"]:
+            r["key"] = "failed" if r["folder"] == "failed" else "queued"
+    return rows
+
+
+def send_summary(key, rs, kind):
+    st = [r["e"].status for r in rs]
+    groups = {}
+    for r in rs:
+        g = r["e"].source or ""
+        groups[g] = groups.get(g, 0) + 1
+    times = [r["sent_at"] for r in rs if r["sent_at"]]
+    label = {"queued": "Waiting to send", "failed": "Couldn't send"}.get(key) or (f"Email {key[1:]}" if kind == "drip" else "")
+    return {"key": key, "label": label, "start": ts(min(times)) if times else None, "end": ts(max(times)) if times else None,
+            "count": len(rs), "opened": sum(1 for r in rs if r["opens"]), "clicked": sum(1 for r in rs if r["clicks"]),
+            "replied": st.count("replied"), "bounced": st.count("bounced"), "unsubscribed": st.count("unsubscribed"),
+            "from": sorted({r["from_addr"] for r in rs if r["from_addr"]}),
+            "groups": sorted(([{"name": k, "count": v} for k, v in groups.items()]), key=lambda g: (g["name"] == "", -g["count"]))}
+
+
+@api_view(["GET"])
+def campaign_history(request, cid):
+    """Sends of a blast or drip (who it went to, which Lead Groups, when), or with ?send=<key> the people in one send."""
+    u = request.user
+    c = Campaign.objects.select_related("owner").filter(pk=cid).first()
+    if not c:
+        return deny("Not found", 404)
+    rows = history_rows(c)
+    key = request.GET.get("send")
+    if key:
+        return Response({"people": [{"lead_id": r["e"].lead_id, "name": r["e"].name, "email": r["e"].email, "group": r["e"].source,
+                                     "sent_at": ts(r["sent_at"]), "opens": r["opens"], "clicks": r["clicks"], "status": r["e"].status,
+                                     "note": r["e"].note or r["error"][:200], "from": r["from_addr"]}
+                                    for r in sorted((r for r in rows if r["key"] == key), key=lambda r: (r["sent_at"] is None, r["sent_at"] or 0, r["id"]))]})
+    by = {}
+    for r in rows:
+        by.setdefault(r["key"], []).append(r)
+    sends = [send_summary(k, rs, c.kind) for k, rs in by.items()]
+    order = {"queued": 0, "failed": 1}
+    if c.kind == "drip":
+        sends.sort(key=lambda s: (order.get(s["key"], 2), int(s["key"][1:]) if s["key"][1:].isdigit() else 0))
+    else:
+        sends = [s for s in sends if s["key"] in order] + sorted([s for s in sends if s["key"] not in order], key=lambda s: s["start"], reverse=True)
+    return Response({**camp_json(c, u), "sends": sends})
+
+
 @api_view(["POST"])
 def campaign_enroll(request, cid):
     """Add leads: {lead_ids: [...], all_contacts: bool, source: {id, name}}. source is the Lead Group they came from;
@@ -758,8 +835,10 @@ def campaign_enroll(request, cid):
         for ct in cs if allc else cs[:1]:
             items.append({"lead_id": r.rid, "email": ct["email"], "name": ct.get("name") or "", "contact": ct})
     later = c.send_mode == "schedule" and c.start_at and c.start_at > timezone.now()
-    added, skipped = engine.enroll(c, items, start=c.start_at if later else timezone.now())
     src = request.data.get("source") if isinstance(request.data.get("source"), dict) else None
+    for it in items:
+        it["source"] = str((src or {}).get("name") or "")
+    added, skipped = engine.enroll(c, items, start=c.start_at if later else timezone.now())
     if src and added:
         note_source(c, src, added, allc)
     return Response({"added": added, "skipped": skipped, "no_email": nomail, "stats": camp_stats(c)})

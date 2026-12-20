@@ -145,6 +145,7 @@ urlpatterns = [
     path("api/mail/campaigns", mv.campaigns),
     path("api/mail/campaigns/<int:cid>", mv.campaign),
     path("api/mail/campaigns/<int:cid>/enroll", mv.campaign_enroll),
+    path("api/mail/campaigns/<int:cid>/history", mv.campaign_history),
     path("api/mail/campaigns/<int:cid>/action", mv.campaign_action),
     path("api/mail/suppressions", mv.suppressions),
     path("e/o/<uuid:token>.gif", mv.track_open),

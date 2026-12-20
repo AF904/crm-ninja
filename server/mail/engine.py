@@ -335,7 +335,7 @@ def enroll(campaign, items, start=None):
             continue
         _, made = Enrollment.objects.get_or_create(campaign=campaign, email=email, defaults={
             "lead_id": it.get("lead_id") or "", "name": it.get("name") or "", "contact": it.get("contact") or {},
-            "next_at": start + first})
+            "source": (it.get("source") or "")[:150], "next_at": start + first})
         added += made
         skipped += not made
     return added, skipped

@@ -157,6 +157,7 @@ class Enrollment(models.Model):
     next_at = models.DateTimeField(null=True, blank=True, db_index=True)
     status = models.CharField(max_length=12, choices=STATUSES, default="active")
     note = models.CharField(max_length=300, blank=True)
+    source = models.CharField(max_length=150, blank=True, help_text="Lead Group this person was added from")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -729,3 +729,58 @@ class CampaignSourceTests(TestCase):
     def test_no_source_records_nothing(self):
         c = self.make()
         self.assertEqual((c.audience or {}).get("groups"), None)
+
+
+class CampaignHistoryTests(TestCase):
+    """Send history: each send with its Lead Groups, times and people."""
+
+    def setUp(self):
+        from mail.models import Campaign, Enrollment
+        self.owner = User.objects.create_user("boss", password="x", role="owner")
+        self.box = MailAccount.objects.create(user=self.owner, provider="other", email="boss@example.com")
+        self.c = APIClient()
+        self.c.force_authenticate(self.owner)
+        self.Campaign, self.Enrollment = Campaign, Enrollment
+
+    def sent(self, camp, i, group, at, folder="sent"):
+        e, _ = self.Enrollment.objects.get_or_create(campaign=camp, email=f"p{i}@example.com", defaults={"lead_id": f"L{i}", "source": group})
+        return Message.objects.create(campaign=camp, enrollment=e, account=self.box, direction="out", folder=folder,
+                                      from_addr=self.box.email, sent_at=at if folder == "sent" else None, opens=1 if i % 2 else 0)
+
+    def test_blast_sends_are_split_by_a_break_and_show_groups(self):
+        camp = self.Campaign.objects.create(name="B", kind="blast", owner=self.owner)
+        t1 = timezone.now() - datetime.timedelta(days=1)
+        for i in range(3):
+            self.sent(camp, i, "Gas", t1 + datetime.timedelta(minutes=i))
+        t2 = timezone.now() - datetime.timedelta(hours=1)
+        self.sent(camp, 3, "Fuel", t2)
+        self.sent(camp, 4, "", t2 + datetime.timedelta(minutes=5))
+        self.sent(camp, 5, "Fuel", None, folder="failed")
+        h = self.c.get(f"/api/mail/campaigns/{camp.pk}/history").json()
+        keys = [s["key"] for s in h["sends"]]
+        self.assertEqual(keys[0], "failed")
+        newest, older = h["sends"][1], h["sends"][2]
+        self.assertEqual((newest["count"], older["count"]), (2, 3))
+        self.assertEqual({g["name"]: g["count"] for g in newest["groups"]}, {"Fuel": 1, "": 1})
+        self.assertEqual(older["groups"], [{"name": "Gas", "count": 3}])
+        self.assertEqual(older["opened"], 1)
+        people = self.c.get(f"/api/mail/campaigns/{camp.pk}/history?send={older['key']}").json()["people"]
+        self.assertEqual([p["email"] for p in people], ["p0@example.com", "p1@example.com", "p2@example.com"])
+        self.assertTrue(all(p["sent_at"] and p["group"] == "Gas" for p in people))
+        self.assertTrue(self.c.get("/api/mail/campaigns").json()[0]["stats"]["last_sent"])
+
+    def test_drip_rows_are_the_emails_of_the_series(self):
+        camp = self.Campaign.objects.create(name="D", kind="drip", owner=self.owner, steps=[{}, {}])
+        t = timezone.now() - datetime.timedelta(days=3)
+        for i in range(2):
+            self.sent(camp, i, "Tow", t)
+            self.sent(camp, i, "Tow", t + datetime.timedelta(days=2))
+        h = self.c.get(f"/api/mail/campaigns/{camp.pk}/history").json()
+        self.assertEqual([(s["label"], s["count"]) for s in h["sends"]], [("Email 1", 2), ("Email 2", 2)])
+
+    def test_adding_from_a_lead_group_marks_each_person(self):
+        Record.objects.create(collection="leads", rid="L9", data={"name": "Acme", "owner": str(self.owner.pk),
+                                                                  "contacts": [{"name": "Pat", "email": "pat@example.com"}]})
+        camp = self.Campaign.objects.create(name="B", kind="blast", owner=self.owner)
+        self.c.post(f"/api/mail/campaigns/{camp.pk}/enroll", {"lead_ids": ["L9"], "source": {"id": "g", "name": "Interested Leads"}}, format="json")
+        self.assertEqual(self.Enrollment.objects.get(campaign=camp).source, "Interested Leads")

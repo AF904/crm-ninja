@@ -151,6 +151,7 @@ body.em-dragging,body.em-dragging *{user-select:none!important}body.em-dragging 
 .step{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--panel);margin-bottom:10px;display:grid;gap:8px}
 .step .sh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.step .sh b{flex:1}
 .wait{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--mute);flex-wrap:wrap}.wait input{width:80px;min-height:36px}
+tr.hsend{cursor:pointer}tr.hsend:hover td,tr.hsend.open td{background:var(--panel2)}tr.hpeople>td{background:var(--bg);padding:10px 12px 14px}.hgrp{border:0;cursor:pointer;min-height:0;font:inherit;font-size:12px;margin:2px 0}.hgrp:hover{text-decoration:underline}
 .kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:12px 0}
 .kp div{background:var(--panel);border-radius:12px;padding:10px 12px}.kp b{display:block;font-size:24px;font-weight:800}.kp small{color:var(--mute)}
 .acct{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--panel);display:grid;gap:6px;margin-bottom:10px}
@@ -184,7 +185,7 @@ function mount(M){
  S.tab=tab;
  M.innerHTML=`<div id="em-root"><div class="em-tabs">${[["inbox","Inbox"],["templates","Templates"],["campaigns","Drips & blasts"],["accounts","Accounts & settings"]].map(([k,n])=>`<a href="#email${k==="inbox"?"":"/"+k}" ${S.tab===k?'aria-current="page"':""}>${n}</a>`).join("")}<span class="sp"></span><button class="pri" data-ecompose>✏ Compose</button></div><div id="em-body"></div></div>`;
  if(!S.meta)loadMeta().then(()=>showTab());else showTab();
- clearInterval(S.poll);S.poll=setInterval(()=>{if(C.view!=="email"||document.hidden)return;if(S.tab==="inbox")refreshList();if(S.tab==="campaigns"&&S.camp&&S.camp.id)loadCamp(S.camp.id,true)},20000);
+ clearInterval(S.poll);S.poll=setInterval(()=>{if(C.view!=="email"||document.hidden)return;if(S.tab==="inbox")refreshList();if(S.tab==="campaigns"&&S.camp&&S.camp.id&&!histId())loadCamp(S.camp.id,true)},20000);
 }
 function unmount(){document.body.classList.remove("v-email")}
 function showTab(){const B=$q("#em-body");if(!B)return;
@@ -551,13 +552,14 @@ async function saveTpl(){const T=S.tpl;if(T.mode==="code"){const v=$q("#tCode").
 
 /* ---------- campaigns ---------- */
 async function drawCampaigns(B){
+ const hid=histId();if(hid){S.wasHist=true;return drawHistory(B,hid)}
  if(S.camp)return drawCampEditor(B);
  B.innerHTML=`<div class="em-tabs" style="margin:0 0 10px"><h2 style="font-size:22px">Drips & blasts</h2><span class="sp"></span>${S.meta&&S.meta.canBlast?`<button class="pri" data-cnew="blast">+ New blast</button>`:""}<button class="${S.meta&&S.meta.canBlast?"ghost":"pri"}" data-cnew="drip">+ New drip campaign</button></div><div id="campList" class="mute">Loading…</div>`;
  try{S.camps=await api("GET","/api/mail/campaigns")}catch(e){S.camps=[]}
  const el=$q("#campList");if(!el)return;
  if(!S.camps.length){el.innerHTML=`<div class="box" style="padding:24px"><h3 style="margin-bottom:8px">Two ways to send in bulk</h3><p><b>Blast:</b> one email to a whole Lead Group, now or at a set time.<br><b>Drip campaign:</b> a series of emails sent days apart. It stops for anyone who replies, unsubscribes or bounces.</p><p class="mute">Tip: on the Leads screen, tick leads and press "Email…" to start a campaign with them.</p></div>`;return}
  const pct=(a,b)=>b?Math.round(a/b*100)+"%":"–";
- el.innerHTML=`<div class="scroll"><table class="ctab"><thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Recipients</th><th>Sent</th><th>Opened</th><th>Clicked</th><th>Replied</th><th>Unsub.</th><th>Bounced</th><th>Owner</th></tr></thead><tbody>${S.camps.map(c=>{const s=c.stats;return `<tr class="crow-c" data-copen="${c.id}" style="cursor:pointer"><td><a href="#email/campaigns" data-copen="${c.id}" style="color:var(--ink);font-weight:700">${esc(c.name)}</a>${((c.audience||{}).groups||[]).length?`<br><small class="mute">to ${esc(c.audience.groups.map(g=>g.name).join(", "))}</small>`:""}</td><td>${c.kind==="drip"?`Drip · ${c.steps.length} email${c.steps.length===1?"":"s"}`:"Blast"}</td><td><span class="st ${c.status}">${esc(stName(c.status))}</span>${c.status==="scheduled"&&c.start_at?`<br><small class="mute">${esc(full(c.start_at))}</small>`:""}${c.send_mode!=="now"&&c.stop_at&&["running","scheduled","paused"].includes(c.status)?`<br><small class="mute">stops ${esc(full(c.stop_at))}</small>`:""}${c.status==="ended"&&c.stop_at?`<br><small class="mute">stopped ${esc(full(c.stop_at))}</small>`:""}</td><td>${s.recipients}</td><td>${s.sent}${s.queued?` <small class="mute">+${s.queued} queued</small>`:""}</td><td>${pct(s.opened,s.sent)}</td><td>${pct(s.clicked,s.sent)}</td><td>${s.replied}</td><td>${s.unsubscribed}</td><td>${s.bounced}</td><td>${esc(c.owner)}</td></tr>`}).join("")}</tbody></table></div><p class="mute" style="font-size:13px">Opens are estimates: many mail apps block images, and Apple Mail opens everything automatically.</p>`}
+ el.innerHTML=`<div class="scroll"><table class="ctab"><thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Last sent</th><th>Recipients</th><th>Sent</th><th>Opened</th><th>Clicked</th><th>Replied</th><th>Unsub.</th><th>Bounced</th><th>Owner</th></tr></thead><tbody>${S.camps.map(c=>{const s=c.stats;return `<tr class="crow-c" data-copen="${c.id}" style="cursor:pointer"><td><a href="#email/campaigns" data-copen="${c.id}" style="color:var(--ink);font-weight:700">${esc(c.name)}</a>${((c.audience||{}).groups||[]).length?`<br><small class="mute">to ${esc(c.audience.groups.map(g=>g.name).join(", "))}</small>`:""}</td><td>${c.kind==="drip"?`Drip · ${c.steps.length} email${c.steps.length===1?"":"s"}`:"Blast"}</td><td><span class="st ${c.status}">${esc(stName(c.status))}</span>${c.status==="scheduled"&&c.start_at?`<br><small class="mute">${esc(full(c.start_at))}</small>`:""}${c.send_mode!=="now"&&c.stop_at&&["running","scheduled","paused"].includes(c.status)?`<br><small class="mute">stops ${esc(full(c.stop_at))}</small>`:""}${c.status==="ended"&&c.stop_at?`<br><small class="mute">stopped ${esc(full(c.stop_at))}</small>`:""}</td><td>${s.last_sent?`<a href="#email/campaigns/${c.id}/history" data-hist title="Open the send history">${esc(full(s.last_sent))}</a>`:`<span class="mute">–</span>`}</td><td>${s.recipients}</td><td>${s.sent}${s.queued?` <small class="mute">+${s.queued} queued</small>`:""}</td><td>${pct(s.opened,s.sent)}</td><td>${pct(s.clicked,s.sent)}</td><td>${s.replied}</td><td>${s.unsubscribed}</td><td>${s.bounced}</td><td>${esc(c.owner)}</td></tr>`}).join("")}</tbody></table></div><p class="mute" style="font-size:13px">Opens are estimates: many mail apps block images, and Apple Mail opens everything automatically.</p>`}
 async function loadCamp(id,quiet){try{const c=await api("GET","/api/mail/campaigns/"+id);const keepDirty=S.camp&&S.camp.dirty&&quiet;if(keepDirty){S.camp.stats=c.stats;S.camp.recipients=c.recipients;S.camp.senders=c.senders;S.camp.status=c.status;drawCampStats();drawFromInfo();return}S.camp={...c,dirty:false};drawCampaigns($q("#em-body"))}catch(e){if(!quiet)toast(e.message||"Couldn't open")}}
 function lockedFrom(){const id=prefs().blastFrom;return id&&id!=="own"&&(S.meta.accounts||[]).some(a=>a.id===id)?id:null}
 // "Use this sender for all my new blasts and drips": ticked only when this person ticked it for this sender
@@ -575,7 +577,7 @@ function drawCampEditor(B){const c=S.camp,ro=!c.can_edit,live=["running","schedu
  if(!S.snips)loadSnips().then(()=>{if(S.camp===c)refreshSF()});
  const DAYS=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
  B.innerHTML=`<div class="em-tabs" style="margin:0 0 10px"><button class="ghost sm" data-cback>← All campaigns</button><input id="cmName" value="${esc(c.name)}" aria-label="Campaign name" style="width:280px;min-height:40px;font-weight:700" ${ro?"disabled":""}><span class="st ${c.status}" ${c.status==="ended"?'title="Its stop date passed. Emails not sent by then were dropped."':""}>${esc(stName(c.status))}</span><span class="sp"></span>
- ${ro?"":`${c.status==="draft"||c.status==="paused"&&false?"":""}<button class="ghost" data-csave>Save</button>${["draft","done","cancelled","ended"].includes(c.status)?`<button class="pri" data-cstart>${startLabel(c)}</button>`:""}${live?`<button data-caction="pause">Pause</button>`:""}${c.status==="paused"?`<button class="pri" data-caction="resume">Resume</button>`:""}${["running","scheduled","paused"].includes(c.status)?`<button class="ghost" data-caction="cancel">Cancel</button>`:""}${c.id&&!live?`<button class="ghost" data-cdel>Delete</button>`:""}`}</div>
+ ${ro?"":`${c.status==="draft"||c.status==="paused"&&false?"":""}${c.id?`<button class="ghost" data-chist title="Who it went to, which Lead Groups, and when">📜 Send history</button>`:""}<button class="ghost" data-csave>Save</button>${["draft","done","cancelled","ended"].includes(c.status)?`<button class="pri" data-cstart>${startLabel(c)}</button>`:""}${live?`<button data-caction="pause">Pause</button>`:""}${c.status==="paused"?`<button class="pri" data-caction="resume">Resume</button>`:""}${["running","scheduled","paused"].includes(c.status)?`<button class="ghost" data-caction="cancel">Cancel</button>`:""}${c.id&&!live?`<button class="ghost" data-cdel>Delete</button>`:""}`}</div>
  <div id="cmStats"></div>
  ${c.status==="ended"?`<div class="help" style="margin-bottom:12px">This campaign ended at its stop date${c.stop_at?" ("+esc(full(c.stop_at))+")":""}. Emails not sent by then were dropped. To send to the rest, move or clear the stop date and press ${esc(startLabel(c))}.</div>`:""}
  ${c.kind==="blast"?`<div class="cmode"><div class="seg" role="group" aria-label="When to send"><button data-cmode="now" aria-pressed="${now}" ${ro?"disabled":""}>Send once now</button><button data-cmode="schedule" aria-pressed="${!now}" ${ro?"disabled":""}>Schedule</button></div><small class="mute">${now?"Goes to everyone right away. Start, stop, days, hours and the hourly limit don't apply. Each mailbox's daily limit still does.":"Sends from Start until Stop, only on the days and hours below, up to the hourly limit."}</small></div>`:""}
@@ -717,6 +719,65 @@ async function saveCamp(quiet){const c=readCamp();if(!(await settleCopies(c))){d
 function groupLeads(v){const L=C.leads;if(v==="__all")return L;if(v==="__filter")return C.filtered();const g=C.views.find(x=>x.id===v);return g?L.filter(l=>C.matches(l,g.filter)):[]}
 async function addRecipients(ids,allC,source){const c=S.camp;if(!c.id&&!(await saveCamp(true)))return;
  try{const r=await api("POST",`/api/mail/campaigns/${c.id}/enroll`,{lead_ids:ids,all_contacts:allC,source:source||null});toast(`Added ${r.added}${r.skipped?`, skipped ${r.skipped} (already in or on the do-not-email list)`:""}${r.no_email?`, ${r.no_email} lead${r.no_email>1?"s have":" has"} no email`:""}`);await loadCamp(c.id)}catch(e){toast(e.message||"Couldn't add")}}
+
+/* ---------- send history (#email/campaigns/<id>/history) ---------- */
+const histId=()=>{const m=location.hash.match(/^#email\/campaigns\/(\d+)\/history/);return m?+m[1]:null};
+const pctOf=(a,b)=>b?Math.round(a/b*100)+"%":"–";
+function timeSpan(a,b){if(!a)return"";const A=new Date(a),B=new Date(b||a),same=A.toDateString()===B.toDateString();
+ const d=A.toLocaleDateString([],{weekday:"short",month:"short",day:"numeric",year:A.getFullYear()===new Date().getFullYear()?undefined:"numeric"}),t=x=>x.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+ return B-A<60000?`${d}, ${t(A)}`:same?`${d}, ${t(A)} – ${t(B)}`:`${d}, ${t(A)} – ${full(b)}`}
+const grpName=g=>g||"Lead Group not recorded";
+async function drawHistory(B,id){S.hist=S.hist&&S.hist.id===id?S.hist:{id,open:null,people:{},q:"",group:null};const H=S.hist;
+ if(!H.data)B.innerHTML=`<div class="mute" style="padding:20px">Loading send history…</div>`;
+ try{H.data=await api("GET",`/api/mail/campaigns/${id}/history`)}catch(e){B.innerHTML=`<div class="box">Couldn't load the send history. <a href="#email/campaigns">Back to Drips &amp; blasts</a></div>`;return}
+ if(histId()!==id)return;const c=H.data,s=c.stats,a=c.account&&acctById(c.account);
+ B.innerHTML=`<div class="em-tabs" style="margin:0 0 10px;flex-wrap:wrap"><button class="ghost sm" data-hback="${id}">← Back to campaign</button><h2 style="font-size:22px">${esc(c.name)} <span style="font-weight:400" class="mute">· send history</span></h2><span class="st ${c.status}">${esc(stName(c.status))}</span><span class="sp"></span><button class="ghost sm" data-hrefresh>↻ Refresh</button></div>
+ <p class="mute" style="margin:0 0 4px;font-size:14px">${c.kind==="drip"?`Drip · ${c.steps.length} email${c.steps.length===1?"":"s"}`:"Blast"} · sent from ${a?`<b>${esc(a.email)}</b>`:"each lead owner's own mailbox"} · made by ${esc(c.owner||"–")}</p>
+ <div class="kp"><div><b>${s.sent}</b><small>sent${s.queued?` · ${s.queued} waiting`:""}</small></div><div><b>${pctOf(s.opened,s.sent)}</b><small>opened (${s.opened})</small></div><div><b>${pctOf(s.clicked,s.sent)}</b><small>clicked (${s.clicked})</small></div><div><b>${s.replied}</b><small>replied</small></div><div><b>${s.unsubscribed}</b><small>unsubscribed</small></div><div><b>${s.bounced}</b><small>bounced</small></div>${s.failed?`<div><b style="color:#ff8c78">${s.failed}</b><small>failed</small></div>`:""}</div>
+ <h3 style="margin:18px 0 8px">${c.kind==="drip"?"Emails in the series":"Sends, newest first"}</h3>
+ ${c.sends.length?`<div class="scroll"><table class="ctab hist"><thead><tr><th>${c.kind==="drip"?"Email":"Sent"}</th><th>To</th><th>Emails</th><th>Opened</th><th>Clicked</th><th>Replied</th><th>Bounced</th><th>Unsub.</th><th></th></tr></thead><tbody>${c.sends.map(x=>histRow(c,x)).join("")}</tbody></table></div>`:`<p class="mute">Nothing sent yet.</p>`}
+ <p class="mute" style="font-size:13px">Opens are estimates: many mail apps block images, and Apple Mail opens everything automatically.${c.kind==="blast"?" A blast that sends again after a break of 2 hours or more shows as a new send.":""}</p>`;
+ if(H.open)drawPeople(H.open)}
+function histRow(c,x){const H=S.hist,open=H.open===x.key,warn=x.key==="failed";
+ const when=x.key==="queued"?"<b>Waiting to send</b>":x.key==="failed"?`<b style="color:#ff8c78">Couldn't send</b>`:c.kind==="drip"?`<b>${esc(x.label)}</b>${x.start?`<br><small class="mute">${esc(timeSpan(x.start,x.end))}</small>`:""}`:`<b>${esc(timeSpan(x.start,x.end))}</b>`;
+ const to=x.groups.map(g=>`<button class="chipx camp hgrp" data-hgroup="${esc(x.key)}" data-g="${esc(g.name)}" title="Show only the people from ${esc(grpName(g.name))}">${esc(grpName(g.name))} (${g.count})</button>`).join(" ");
+ return `<tr class="hsend${open?" open":""}" data-hsend="${esc(x.key)}" aria-expanded="${open}" tabindex="0"><td>${when}${x.from.length?`<br><small class="mute">from ${esc(x.from.join(", "))}</small>`:""}</td><td>${to}</td><td>${x.count}</td><td>${warn?"":`${x.opened} <small class="mute">${pctOf(x.opened,x.count)}</small>`}</td><td>${warn?"":x.clicked}</td><td>${x.replied}</td><td>${x.bounced}</td><td>${x.unsubscribed}</td><td style="white-space:nowrap"><span class="mute">${open?"▾ Hide":"▸ People"}</span></td></tr>
+ ${open?`<tr class="hpeople"><td colspan="9" id="hPeople"><div class="mute">Loading…</div></td></tr>`:""}`}
+async function drawPeople(key){const H=S.hist,el=$q("#hPeople");if(!el)return;
+ if(!H.people[key]){try{H.people[key]=(await api("GET",`/api/mail/campaigns/${H.id}/history?send=${encodeURIComponent(key)}`)).people}catch(e){el.innerHTML=`<div class="mute">Couldn't load the people.</div>`;return}}
+ if(H.open!==key||!el.isConnected)return;
+ const groups=[...new Set(H.people[key].map(p=>p.group))];
+ el.innerHTML=`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 8px"><input type="search" id="hQ" value="${esc(H.q)}" placeholder="Search name or email…" aria-label="Search people in this send" style="max-width:320px;min-height:38px">
+ ${groups.length>1||H.group!==null?`<select id="hGroup" aria-label="Lead Group" style="width:auto;min-height:38px"><option value="__all">Every Lead Group</option>${groups.map(g=>`<option value="${esc(g)}" ${H.group===g?"selected":""}>${esc(grpName(g))}</option>`).join("")}</select>`:""}
+ <span class="mute" id="hCount" style="font-size:14px"></span><span class="sp" style="flex:1"></span><button class="ghost sm" data-hcsv>⬇ Export CSV</button></div><div id="hTable"></div>`;
+ drawPeopleTable()}
+function peopleShown(){const H=S.hist,L=H.people[H.open]||[],q=H.q.toLowerCase();
+ return L.filter(p=>(H.group===null||p.group===H.group)&&(!q||(p.name+" "+p.email+" "+(leadName(p.lead_id)||"")).toLowerCase().includes(q)))}
+function drawPeopleTable(){const el=$q("#hTable");if(!el)return;const L=peopleShown(),max=1000,stCls=s=>s==="active"?"running":s==="done"||s==="replied"?"done":s==="skipped"||s==="stopped"?"draft":"cancelled";
+ $q("#hCount").textContent=`${L.length.toLocaleString()} ${L.length===1?"person":"people"}${L.length>max?` · showing the first ${max}, search to narrow it down`:""}`;
+ el.innerHTML=L.length?`<div class="scroll" style="max-height:560px;overflow:auto"><table class="ctab"><thead><tr><th>Lead</th><th>Email</th><th>Lead Group</th><th>Sent</th><th>Opens</th><th>Clicks</th><th>Status</th></tr></thead><tbody>${L.slice(0,max).map(p=>`<tr><td>${p.lead_id?`<a href="${C.leadHref(p.lead_id)}" style="color:var(--ink)">${esc(leadName(p.lead_id)||p.name||p.email)}</a>`:esc(p.name)}</td><td>${esc(p.email)}</td><td>${p.group?esc(p.group):`<small class="mute">not recorded</small>`}</td><td>${p.sent_at?esc(full(p.sent_at)):`<small class="mute">not sent</small>`}${p.from?`<br><small class="mute">from ${esc(p.from)}</small>`:""}</td><td>${p.opens||""}</td><td>${p.clicks||""}</td><td><span class="st ${stCls(p.status)}">${esc(p.status==="done"?"finished":p.status)}</span>${p.note&&p.note!==p.status?`<br><small class="mute">${esc(p.note)}</small>`:""}</td></tr>`).join("")}</tbody></table></div>`:`<p class="mute">No one matches.</p>`}
+function histCsv(){const H=S.hist,L=peopleShown(),q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
+ const rows=[["Lead","Email","Lead Group","Sent","From","Opens","Clicks","Status","Note"],...L.map(p=>[leadName(p.lead_id)||p.name,p.email,p.group,p.sent_at?new Date(p.sent_at).toLocaleString():"",p.from,p.opens,p.clicks,p.status,p.note])];
+ const blob=new Blob([rows.map(r=>r.map(q).join(",")).join("\r\n")],{type:"text/csv"}),u=URL.createObjectURL(blob),x=document.createElement("a");
+ const send=(H.data.sends||[]).find(s=>s.key===H.open)||{};x.href=u;x.download=`${H.data.name} - ${send.label||(send.start?new Date(send.start).toLocaleDateString():"send")}.csv`.replace(/[\\/:*?"<>|]/g,"-");document.body.appendChild(x);x.click();x.remove();setTimeout(()=>URL.revokeObjectURL(u),2000)}
+function toggleSend(key,group){const H=S.hist;if(!H)return;
+ if(group!==undefined){H.open=key;H.group=group;H.q=""}else if(H.open===key){H.open=null}else{H.open=key;H.group=null;H.q=""}
+ $$("tr.hsend").forEach(r=>{const on=r.dataset.hsend===H.open;r.classList.toggle("open",on);r.setAttribute("aria-expanded",on);const t=r.lastElementChild.firstElementChild;if(t)t.textContent=on?"▾ Hide":"▸ People"});
+ $$("tr.hpeople").forEach(r=>r.remove());if(!H.open)return;
+ const row=$$("tr.hsend").find(r=>r.dataset.hsend===H.open);if(row){row.insertAdjacentHTML("afterend",`<tr class="hpeople"><td colspan="9" id="hPeople"><div class="mute">Loading…</div></td></tr>`);drawPeople(H.open)}}
+document.addEventListener("click",e=>{const t=e.target;if(!t.closest||!histId())return;let x;
+ if(x=t.closest("[data-hgroup]")){e.stopPropagation();toggleSend(x.dataset.hgroup,x.dataset.g);return}
+ if(x=t.closest("[data-hsend]")){if(t.closest("a"))return;toggleSend(x.dataset.hsend);return}
+ if(t.closest("[data-hcsv]")){histCsv();return}
+ if(t.closest("[data-hrefresh]")){if(S.hist)S.hist.people={};drawHistory($q("#em-body"),histId());return}
+ if(x=t.closest("[data-hback]")){const id=+x.dataset.hback;location.hash="#email/campaigns";if(!S.camp||S.camp.id!==id)loadCamp(id);return}},true);
+document.addEventListener("keydown",e=>{const r=e.target.closest&&e.target.closest("tr[data-hsend]");if(r&&(e.key==="Enter"||e.key===" ")){e.preventDefault();toggleSend(r.dataset.hsend)}});
+document.addEventListener("input",e=>{const t=e.target;if(!S.hist)return;
+ if(t.id==="hQ"){S.hist.q=t.value.trim();clearTimeout(S.hqT);S.hqT=setTimeout(drawPeopleTable,150);return}
+ if(t.id==="hGroup"){S.hist.group=t.value==="__all"?null:t.value;drawPeopleTable()}});
+// Going to or from a history page: the Email screen stays mounted, so draw the right page here.
+window.addEventListener("hashchange",()=>setTimeout(()=>{if(C.view!=="email"||sub()!=="campaigns"||!$q("#em-root"))return;const h=histId();
+ if(h||S.wasHist){S.wasHist=!!h;if(!h)S.hist=null;drawCampaigns($q("#em-body"))}},0));
 
 /* ---------- accounts & settings ---------- */
 async function drawAccounts(B){await loadMeta();const M=S.meta,A=M.accounts||[];
@@ -862,6 +923,8 @@ document.addEventListener("click",async e=>{const t=e.target;
  if((x=g("#tCanvas .blk"))&&!g(".bt")){e.preventDefault&&g("a")&&e.preventDefault();if(S.tpl.sel!==x.dataset.bid){S.tpl.sel=x.dataset.bid;$$("#tCanvas .blk").forEach(b=>b.classList.toggle("sel",b===x));drawProps()}return}
  if(g("#tCanvas")&&!g(".blk")&&S.tpl){S.tpl.sel=null;$$("#tCanvas .blk").forEach(b=>b.classList.remove("sel"));drawProps();return}
  // campaigns
+ if(g("a[data-hist]"))return;
+ if(g("[data-chist]")){readCamp();location.hash=`#email/campaigns/${S.camp.id}/history`;return}
  if(x=g("[data-cnew]")){S.camp=blankCamp(x.dataset.cnew);drawCampaigns($q("#em-body"));return}
  if(x=g("[data-copen]")){e.preventDefault();loadCamp(+x.dataset.copen);return}
  if(g("[data-cback]")){if(S.camp.dirty&&S.camp.can_edit&&!confirm("Leave without saving?"))return;S.camp=null;drawCampaigns($q("#em-body"));return}
