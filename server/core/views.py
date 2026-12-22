@@ -125,15 +125,47 @@ def collection(request, collection):
             if when is None:
                 return Response({"detail": "Bad 'since' time"}, status=400)
             qs = qs.filter(updated_at__gt=when)
-    rows = qs.values("rid", "data")
+    elif collection == "activities":
+        # The page no longer downloads every activity. It asks for one lead's timeline (?leads=a,b,c, at most
+        # 200 ids), or a time window for Reports (?after=<ms>&slim=1: only the fields Reports counts).
+        leads = request.query_params.get("leads")
+        if leads is not None:
+            qs = qs.filter(lead_id__in=[x for x in leads.split(",") if x][:200])
+        after = request.query_params.get("after")
+        if after:
+            try:
+                qs = qs.filter(data__at__gte=float(after))
+            except ValueError:
+                return Response({"detail": "Bad 'after' time"}, status=400)
+        if request.query_params.get("slim"):
+            keep = ("type", "by", "at", "outcome")
+            return Response([{"id": rid, "data": {k: d.get(k) for k in keep if k in d}}
+                             for rid, d in qs.values_list("rid", "data").iterator(chunk_size=5000)])
     if collection == "leads":
+        # each lead carries its timeline summary as "_t" (core/summary.py); the server drops it again on save
         rules = access.field_rules()
-        out = [{"id": r["rid"], "data": access.strip_hidden(request.user, r["data"], rules)} for r in rows]
+        out = []
+        for r in qs.values("rid", "data", "meta").iterator(chunk_size=2000):
+            d = access.strip_hidden(request.user, r["data"], rules)
+            if r["meta"]:
+                d = {**d, "_t": r["meta"]}
+            out.append({"id": r["rid"], "data": d})
     else:
-        out = [{"id": r["rid"], "data": r["data"]} for r in rows]
+        out = [{"id": r["rid"], "data": r["data"]} for r in qs.values("rid", "data").iterator(chunk_size=2000)]
     if cursor is None:
         return Response(out)
     return Response({"rows": out, "count": total, "cursor": cursor, "full": not since})
+
+
+@api_view(["GET"])
+def activity_search(request):
+    """Leads whose timeline text contains q (any case): the page's search also looks through notes,
+    calls and emails, which it no longer downloads."""
+    q = (request.query_params.get("q") or "").strip()
+    if not q:
+        return Response({"leads": []})
+    qs = access.visible(request.user, "activities").filter(data__text__icontains=q).exclude(lead_id="")
+    return Response({"leads": sorted(set(qs.values_list("lead_id", flat=True)))})
 
 
 def owner_from(data):
@@ -162,6 +194,9 @@ def record(request, collection, rid):
     data = request.data.get("data")
     if not isinstance(data, dict):
         return Response({"detail": "Expected {data: {...}}"}, status=400)
+    if "_t" in data:
+        # the timeline summary is the server's own (Record.meta), never stored from the page
+        data = {k: v for k, v in data.items() if k != "_t"}
     new_owner = owner_from(data) if collection == "leads" else None
     lead_id = str(data.get("leadId") or "")
     ok, why = access.can_write(u, collection, existing, new_owner, lead_id)

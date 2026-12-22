@@ -74,6 +74,9 @@ class Record(models.Model):
     collection = models.CharField(max_length=20, choices=COLLECTIONS, db_index=True)
     rid = models.CharField(max_length=80)
     data = models.JSONField(default=dict)
+    # Leads only: a summary of the lead's timeline kept by the server (core/summary.py), so the page doesn't
+    # have to download every activity: {"call": ms, "email": ms, "open": ms, "n": count}.
+    meta = models.JSONField(default=dict, blank=True)
     owner = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     lead_id = models.CharField(max_length=80, blank=True, db_index=True)
     created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")

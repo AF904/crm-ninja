@@ -151,6 +151,7 @@ urlpatterns = [
     path("e/o/<uuid:token>.gif", mv.track_open),
     path("e/c/<uuid:token>", mv.track_click),
     path("e/u/<uuid:token>", mv.unsubscribe),
+    path("api/activity-search", views.activity_search),
     path("api/<str:collection>/", views.collection),
     path("api/<str:collection>/<str:rid>", views.record),
     re_path(r"^$", views.app),
