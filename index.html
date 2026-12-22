@@ -147,6 +147,9 @@ button.conj{min-height:30px;padding:2px 8px;border-radius:8px;background:var(--p
 .ghead select{width:auto;min-height:32px;font-size:13px;padding:2px 6px}
 .gshow{display:flex;gap:6px;align-items:center;font-size:13px;margin:0 6px 8px;color:var(--mute)}.gshow input{width:16px;height:16px;min-height:16px}
 .gi{display:flex;align-items:center;gap:2px;border-radius:10px;position:relative}
+.gi .gstar{background:transparent;border:0;min-height:30px;width:22px;padding:0;flex:none;font-size:15px;line-height:1;color:var(--mute);opacity:.35;cursor:pointer}.gi:hover .gstar,.gi .gstar:focus-visible{opacity:.8}.gi .gstar.on{color:var(--yel);opacity:1}
+.lists [hidden]{display:none!important}
+.gq{width:calc(100% - 12px);margin:0 6px 8px;min-height:34px;font-size:13.5px;padding:4px 10px}.gsep{height:1px;background:var(--line);margin:6px 8px}
 .gi .grip{cursor:grab;color:var(--mute);padding:0 2px 0 4px;font-size:15px;user-select:none}
 .gi button.li{flex:1;min-width:0}.gi button.li span:first-child{overflow:hidden;text-overflow:ellipsis}
 .gi small{display:block;font-size:12px;color:var(--mute);font-weight:400}.gi button.li[aria-pressed=true] small{color:#dfe3ff}
@@ -420,9 +423,11 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const money=v=>"$"+Math.round(+v||0).toLocaleString();
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const uid=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)).replace(/-/g,"");
-const when=t=>new Date(t).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+/* speed: one date formatter each, reused (a new one per table cell is slow) */
+const _fmW=new Intl.DateTimeFormat([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}),_fmS=new Intl.DateTimeFormat([], {month:"short",day:"numeric",year:"2-digit"}),_fmD=new Intl.DateTimeFormat([], {month:"short",day:"numeric"}),_fmL=new Intl.DateTimeFormat([], {year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit"});
+const when=t=>_fmW.format(new Date(t));
 const ago=t=>{if(!t)return"Never";const d=Math.floor((Date.now()-t)/864e5);return d<1?"Today":d===1?"Yesterday":d+" days ago"};
-const fmtDue=d=>{if(!d)return"";const [y,m,dd]=d.split("-").map(Number);return new Date(y,m-1,dd).toLocaleDateString([], {month:"short",day:"numeric"})};
+const fmtDue=d=>{if(!d)return"";const [y,m,dd]=d.split("-").map(Number);return _fmD.format(new Date(y,m-1,dd))};
 const strip=o=>{const d={...o};delete d.id;return d};
 const hid=id=>String(id).replace(/[^A-Za-z0-9-]/g,"-");
 const leadHref=id=>"#lead-"+hid(id);
@@ -471,6 +476,9 @@ document.addEventListener("keydown",e=>{const s=e.target;if(!(s.matches&&s.match
  if(e.key.length===1&&e.key!==" "){e.preventDefault();spOpen(s,e.key)}else if(["Enter"," ","ArrowDown","ArrowUp","F4"].includes(e.key)){e.preventDefault();spOpen(s)}},true);
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="stNew"){e.preventDefault();const b=document.querySelector("[data-stadd]");if(b)b.click()}});
 addEventListener("resize",spClose);addEventListener("scroll",e=>{const p=$("spop");if(p&&!p.contains(e.target))spClose()},true);
+/* fill a row's stage/owner dropdown with every option the first time the pointer or keyboard reaches it */
+const lzFill=e=>{const s=e.target;if(!s||!s.matches||!s.matches("select[data-lz]"))return;const v=s.value,k=s.dataset.lz;delete s.dataset.lz;s.innerHTML=k==="stage"?stageOpts(v):ownerOpts(v);s.value=v};
+["mouseover","mousedown","focusin","touchstart"].forEach(ev=>document.addEventListener(ev,lzFill,true));
 const statusOpts=(selv,blank)=>{const L=statuses().slice();if(selv&&!L.includes(selv))L.unshift(selv);return `<option value="">${blank||"No status"}</option>`+L.map(s=>`<option ${s===selv?"selected":""}>${esc(s)}</option>`).join("")};
 const cfields=()=>(cfg&&cfg.contactFields)||[];
 const stg=k=>stages().find(s=>s.k===k)||stages()[0];
@@ -495,8 +503,9 @@ function openTaskIndex(){if(_otK!==tasks){_otK=tasks;_otM=new Map();for(const t 
 function ownerOpts(selv,blank){const ids=ownerIds();
  return (blank?`<option value="">${blank}</option>`:"")+`<option value="">Unassigned</option>`+ids.map(i=>`<option value="${esc(i)}" ${i===selv?"selected":""}>${esc((i===me&&user?"Me – ":"")+nm(i))}</option>`).join("")}
 const stageOpts=(selv,blank)=>(blank?`<option value="">${blank}</option>`:"")+stages().map(s=>`<option value="${esc(s.k)}" ${s.k===selv?"selected":""}>${esc(s.n)}</option>`).join("");
-const allTags=()=>[...new Set(leads.flatMap(l=>l.tags||[]))].sort((a,b)=>a.localeCompare(b));
-const allSources=()=>[...new Set(leads.map(l=>l.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+let _tgK=null,_tgV=[],_srK=null,_srV=[];
+const allTags=()=>{if(_tgK!==leads){_tgK=leads;_tgV=[...new Set(leads.flatMap(l=>l.tags||[]))].sort((a,b)=>a.localeCompare(b))}return _tgV};
+const allSources=()=>{if(_srK!==leads){_srK=leads;_srV=[...new Set(leads.map(l=>l.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b))}return _srV};
 const openTasksFor=id=>(openTaskIndex().get(id)||[]).slice();
 function lastContact(l){let m=l.lastContact||0;return m}
 /* last call, last sent email and last email open per lead, worked out from the timeline once per data change */
@@ -648,16 +657,28 @@ function compileF(f){const now=Date.now();if(_cfK!==cfg||now-_cfT>6e4){_cfK=cfg;
  const w=f&&typeof f==="object"?_cfW.get(f):null;if(w)return w;
  const n=normF(f),k=JSON.stringify(n);let c=_cfM.get(k);if(!c){c={q:n.q.toLowerCase(),ids:n.ids,p:cGroup(n.rules,n.mode)};_cfM.set(k,c)}
  if(f&&typeof f==="object")_cfW.set(f,c);return c}
+const _hayW=new WeakMap();
 function matches(l,f){const c=compileF(f);
- if(c.q){const s=c.q;const hay=[l.name,l.source,l.desc,...(l.tags||[]),l.url,l.address,...contactsOf(l).flatMap(c=>[c.name,c.title,c.email,c.phone,...(c.otherPhones||[]),...(c.otherEmails||[]),...Object.values(c.custom||{})]),...Object.values(l.custom||{})].map(x=>String(x||"").toLowerCase()).join(" \u0001 ");
+ if(c.q){const s=c.q;let hay=_hayW.get(l);if(hay===undefined){hay=[l.name,l.source,l.desc,...(l.tags||[]),l.url,l.address,...contactsOf(l).flatMap(c=>[c.name,c.title,c.email,c.phone,...(c.otherPhones||[]),...(c.otherEmails||[]),...Object.values(c.custom||{})]),...Object.values(l.custom||{})].map(x=>String(x||"").toLowerCase()).join(" \u0001 ");_hayW.set(l,hay)}
   if(!hay.includes(s)&&!(actIndex[l.id]||[]).some(t=>t.includes(s)))return false}
  if(c.ids&&!idSet(c.ids).has(l.id))return false;
  return c.p?c.p(l):true;
 }
-const filtered=()=>leads.filter(l=>matches(l,F));
+/* speed: the filtered list is kept until the leads, tasks, activity, settings or filter change (or a minute passes, for "in the last N days") */
+let _flK=[],_flV=[];
+const filtered=()=>{const k=[leads,tasks,acts,cfg,JSON.stringify(F),Math.floor(Date.now()/6e4)];if(!sameKey(_flK,k)){_flK=k;_flV=leads.filter(l=>matches(l,F))}return _flV.slice()};
+let _soK=[],_soV=[];
+function sortedLeads(){const L0=filtered(),nk=sortK==="owner"||sortK==="createdBy"?Object.keys(names).length:0,k=[_flV,sortK,sortD,nk];
+ if(!sameKey(_soK,k)){_soK=k;const emp=v=>v===""||v===null||v===undefined;
+  const A=L0.map(l=>[sortVal(l,sortK),l]);A.sort((a,b)=>{const x=a[0],y=b[0];if(emp(x)!==emp(y))return emp(x)?1:-1;return(x<y?-1:x>y?1:0)*sortD});_soV=A.map(a=>a[1])}
+ return _soV}
 const sameF=(a,b)=>JSON.stringify(normF(a))===JSON.stringify(normF(b));
 const activeGroup=()=>views.find(v=>v.id===activeList);
 const orderedViews=()=>views.slice().sort((a,b)=>((a.order??1e9)-(b.order??1e9))||(a.name||"").localeCompare(b.name||""));
+/* Lead Group stars are per person (saved in their prefs); starred groups show first in the sidebar and the Lead Group dropdown */
+let gQ="";
+const gStars=()=>new Set(prefs().gStars||[]);
+const starredFirst=L=>{const S=gStars();return [...L.filter(v=>S.has(v.id)),...L.filter(v=>!S.has(v.id))]};
 let editingG="",dragG=null,gShowOwner=LS.get("gShowOwner",false);
 async function writeOrder(list){for(let i=0;i<list.length;i++){const v=list[i];if(v.order!==i){v.order=i;try{await db.doc("views/"+v.id).set({...strip(v),order:i})}catch(e){toast("Couldn't save the order");return}}}}
 const groupDirty=()=>{const g=activeGroup();return g&&!sameF(F,g.filter)};
@@ -711,7 +732,8 @@ document.addEventListener("mousedown",e=>{const p=$("mpop");if(p&&!p.contains(e.
 addEventListener("resize",()=>mpClose());addEventListener("scroll",e=>{const p=$("mpop");if(p&&!p.contains(e.target))mpClose()},true);
 
 /* stats */
-function stats(){
+let _stK=[];
+function stats(){const sk=[leads,tasks,cfg,today()];if(sameKey(_stK,sk))return;_stK=sk;
  const open=leads.filter(isOpen);
  $("sOpen").textContent=money(open.reduce((s,l)=>s+(+l.value||0),0));
  $("sLeads").textContent=open.length;
@@ -730,7 +752,9 @@ window.addEventListener("hashchange",setView);
 function render(){
  // keep scroll positions (column list, wide table, page) steady across re-renders
  const keep=[".collist",".scroll",".board",".sbody"].map(sel=>{const e=document.querySelector(sel);return e?[sel,e.scrollTop,e.scrollLeft]:null}).filter(Boolean),wy=scrollY;
+ const ae=document.activeElement,gqF=ae&&ae.matches&&ae.matches("[data-gq]")?[ae.selectionStart,ae.selectionEnd]:null;
  _render();
+ if(gqF){const q=document.querySelector("[data-gq]");if(q){q.focus();try{q.setSelectionRange(...gqF)}catch(x){}}}
  keep.forEach(([sel,t,l])=>{const e=document.querySelector(sel);if(e){e.scrollTop=t;e.scrollLeft=l}});
  if(Math.abs(scrollY-wy)>1)scrollTo(scrollX,wy);
 }
@@ -772,7 +796,7 @@ async function loadPending(){
 function filterBar(){
  const g=activeGroup();
  return `<div class="fbar" role="group" aria-label="Filters">
- <select data-group data-search aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${orderedViews().map(v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${esc(v.name)}</option>`).join("")}</select>
+ <select data-group data-search aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${(()=>{const S=gStars();return starredFirst(orderedViews()).map(v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${S.has(v.id)?"★ ":""}${esc(v.name)}</option>`).join("")})()}</select>
  ${F.ids?`<span class="lab" title="This Lead Group is a fixed list of leads">Fixed list · ${idSet(F.ids).size}</span>`:""}
  ${F.q?`<span class="lab">Search: “${esc(F.q)}”</span>`:""}
  <button class="sm" data-fadd="">+ Add filter</button>${F.rules.length?`<button class="sm ghost" data-faddg>+ Add group</button>`:""}
@@ -819,16 +843,16 @@ function curCols(){const c=prefs().cols;let out=Array.isArray(c)&&c.length?normC
  return out}
 function saveCols(c){setPref("cols",c.map(x=>({k:x.k,w:Math.round(x.w)})))}
 let colPop=false,dragCol=null;
-const dShort=t=>t?new Date(t).toLocaleDateString([], {month:"short",day:"numeric",year:"2-digit"}):"";
-const dCell=(t,tip)=>t?`<span class="dt" title="${esc(tip||new Date(t).toLocaleString())}">${dShort(t)}</span>`:"";
+const dShort=t=>t?_fmS.format(new Date(t)):"";
+const dCell=(t,tip)=>t?`<span class="dt" title="${esc(tip||_fmL.format(new Date(t)))}">${dShort(t)}</span>`:"";
 function cellHTML(l,k){const p=primary(l);
  switch(k){
   case"status":return statusOf(l)?`<span class="stpill">${esc(statusOf(l))}</span>`:"";
   case"name":return `<a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a>${contactsOf(l).length>1?` <span class="mute" style="font-size:13px">+${contactsOf(l).length-1}</span>`:""}`;
   case"contact":return esc(p.name||"");case"title":return esc(p.title||"");case"phone":{const ph=(p.phone||"").replace(/[^\d+]/g,"");return ph?`<a class="tel" href="tel:${esc(ph)}" data-lid="${esc(l.id)}" data-cname="${esc(p.name||"")}" title="Call ${esc(p.name||showPhone(p.phone))}">📞 ${esc(showPhone(p.phone))}</a>`:esc(p.phone||"")}case"email":return esc(p.email||"");
-  case"stage":return `<select data-istage="${esc(l.id)}" aria-label="Stage">${stageOpts(stg(l.stage).k)}</select>`;
+  case"stage":{const s=stg(l.stage);return `<select data-istage="${esc(l.id)}" data-lz="stage" aria-label="Stage"><option value="${esc(s.k)}" selected>${esc(s.n)}</option></select>`}
   case"value":return l.value?money(l.value):"";
-  case"owner":return `<select data-iowner="${esc(l.id)}" aria-label="Owner">${ownerOpts(l.owner||"")}</select>`;
+  case"owner":{const o=l.owner||"";return `<select data-iowner="${esc(l.id)}" data-lz="owner" aria-label="Owner"><option value="${esc(o)}" selected>${esc(o?(o===me&&user?"Me – ":"")+nm(o):"Unassigned")}</option></select>`}
   case"source":return esc(l.source||"");case"tags":return(l.tags||[]).map(x=>`<span class="pill">${esc(x)}</span>`).join("");
   case"lastContact":return ago(l.lastContact);
   case"next":{const nt=openTasksFor(l.id)[0];return nt?esc(nt.text)+(nt.due?" · "+fmtDue(nt.due):""):""}
@@ -861,19 +885,20 @@ function colPopHTML(){const cur=curCols(),on=new Set(cur.map(c=>c.k)),all=allCol
  <p class="mute" style="font-size:12px;margin:6px 0 0">Your changes are kept automatically${serverMode?" on your account":" in this browser"}.</p></div>`}
 let colQ="";
 function renderList(M){
- const emp=v=>v===""||v===null||v===undefined;
- const L=filtered().sort((a,b)=>{const x=sortVal(a,sortK),y=sortVal(b,sortK);if(emp(x)!==emp(y))return emp(x)?1:-1;return(x<y?-1:x>y?1:0)*sortD});
+ const L=sortedLeads();
  navIds=L.map(l=>l.id);
  const visSel=L.filter(l=>sel.has(l.id));
  const pk=JSON.stringify([activeList,F,sortK,sortD]);if(pk!==pageKey){pageKey=pk;listPage=0}
  const pages=Math.max(1,Math.ceil(L.length/pageSize));if(listPage>=pages)listPage=pages-1;
  const P=L.slice(listPage*pageSize,(listPage+1)*pageSize);
- const list=orderedViews();resolveNames(list.map(v=>v.createdBy));
- M.innerHTML=`<div class="lwrap"><aside class="lists"><div class="ghead"><h3>Lead Groups</h3>${list.length>1?`<select data-gsort aria-label="Sort Lead Groups"><option value="">Sort…</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="owner">Owner</option></select>`:""}</div>
+ const list=starredFirst(orderedViews()),gS=gStars(),gq=gQ.trim().toLowerCase(),gHit=v=>!gq||(v.name||"").toLowerCase().includes(gq);resolveNames(list.map(v=>v.createdBy));
+ M.innerHTML=`<div class="lwrap"><aside class="lists"><div class="ghead"><h3>Lead Groups</h3>${list.length>1?`<select data-gsort data-search aria-label="Sort Lead Groups"><option value="">Sort…</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="owner">Owner</option><option value="cnew">Created date: newest first</option><option value="cold">Created date: oldest first</option><option value="enew">Edited date: newest first</option><option value="eold">Edited date: oldest first</option></select>`:""}</div>
+  ${list.length>1?`<input type="search" class="gq" data-gq value="${esc(gQ)}" placeholder="Search Lead Groups…" aria-label="Search Lead Groups" autocomplete="off">`:""}
   ${list.length?`<label class="gshow"><input type="checkbox" data-gshow ${gShowOwner?"checked":""}> Show owner</label>`:""}
   <button class="li" data-list="" aria-pressed="${!activeList&&!filterOn()}"><span>All leads</span><span>${leads.length}</span></button>
-  ${list.map(v=>editingG===v.id?`<form class="gedrow" data-gform="${esc(v.id)}"><input id="gName" value="${esc(v.name)}" aria-label="Lead Group name" required><select id="gVis" aria-label="Who can see it" style="min-height:36px;font-size:13px;width:auto"><option value="team" ${v.visibility!=="private"?"selected":""}>Team</option><option value="private" ${v.visibility==="private"?"selected":""}>Only me</option></select><button class="pri">Save</button><button type="button" class="danger" data-gdel="${esc(v.id)}">Delete</button><button type="button" class="ghost" data-gcancel>Cancel</button></form>`
-   :`<div class="gi" draggable="true" data-gid="${esc(v.id)}"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${v.visibility==="private"?`<span title="Only you can see this">🔒 </span>`:""}${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span>${groupCount(v)}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`).join("")}
+  ${list.map((v,i)=>(gS.size&&i===gS.size&&i<list.length?`<div class="gsep" aria-hidden="true" ${gq?"hidden":""}></div>`:"")+(editingG===v.id?`<form class="gedrow" data-gform="${esc(v.id)}"><input id="gName" value="${esc(v.name)}" aria-label="Lead Group name" required><select id="gVis" aria-label="Who can see it" style="min-height:36px;font-size:13px;width:auto"><option value="team" ${v.visibility!=="private"?"selected":""}>Team</option><option value="private" ${v.visibility==="private"?"selected":""}>Only me</option></select><button class="pri">Save</button><button type="button" class="danger" data-gdel="${esc(v.id)}">Delete</button><button type="button" class="ghost" data-gcancel>Cancel</button></form>`
+   :`<div class="gi" draggable="true" data-gid="${esc(v.id)}" data-gn="${esc((v.name||"").toLowerCase())}" ${gHit(v)?"":"hidden"}><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button type="button" class="gstar ${gS.has(v.id)?"on":""}" data-gstar="${esc(v.id)}" aria-pressed="${gS.has(v.id)}" aria-label="${gS.has(v.id)?"Unstar":"Star"} ${esc(v.name)}" title="${gS.has(v.id)?"Starred: shows at the top. Click to unstar":"Star to keep it at the top"}">${gS.has(v.id)?"★":"☆"}</button><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${v.visibility==="private"?`<span title="Only you can see this">🔒 </span>`:""}${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span data-gcnt="${esc(v.id)}">${groupCount(v)}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`)).join("")}
+  ${list.length>1?`<p class="empty" data-gnone ${list.some(gHit)?"hidden":""}>No Lead Groups match “<span>${esc(gQ.trim())}</span>”</p>`:""}
   ${list.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
  </aside><div>${filterBar()}
  <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button>${L.length&&canBulk()?`<button class="sm" data-bulkedit title="Change one field on ${visSel.length?"the checked leads":"every lead shown"}">✎ Bulk edit (${(visSel.length||L.length).toLocaleString()}${visSel.length?" checked":""})</button>`:""}${serverMode&&window.PhoneUI&&L.length?`<button class="sm pri" data-qcall title="Call these leads one after another, in this order">📞 Start calling${visSel.length?` (${visSel.length} selected)`:""}</button>`:""}<span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
@@ -888,16 +913,30 @@ function renderList(M){
  ${L.length?"":`<p class="empty">No leads match these filters.</p>`}</div></div>`;
 }
 /* paging: only one page of rows is drawn at a time */
-let listPage=0,pageKey="",pageSize=+LS.get("pageSize",500)||500;
+let listPage=0,pageKey="",pageSize=+LS.get("pageSize",100)||100;
 function pagerHTML(n,pages){if(n<=100&&pageSize>=100)return"";const a=listPage*pageSize+1,b=Math.min(n,(listPage+1)*pageSize);
  return `<div class="pager"><button class="sm ghost" data-pg="first" ${listPage?"":"disabled"} aria-label="First page">«</button><button class="sm ghost" data-pg="prev" ${listPage?"":"disabled"}>‹ Previous</button>
  <span>${n?`${a.toLocaleString()}–${b.toLocaleString()} of ${n.toLocaleString()}`:"0"} · page ${listPage+1} of ${pages}</span>
  <button class="sm ghost" data-pg="next" ${listPage<pages-1?"":"disabled"}>Next ›</button><button class="sm ghost" data-pg="last" ${listPage<pages-1?"":"disabled"} aria-label="Last page">»</button>
  <label>Rows per page <select data-pgsize aria-label="Rows per page">${[100,250,500,1000].map(x=>`<option ${x===pageSize?"selected":""}>${x}</option>`).join("")}</select></label></div>`}
 /* Lead Group counts, worked out again only when the data or the group's filter changes */
-let _gcK=[],_gcM=new Map();
-function groupCount(v){if(_gcK[0]!==leads||_gcK[1]!==tasks||_gcK[2]!==acts){_gcK=[leads,tasks,acts];_gcM=new Map()}
- const f={...blankF(),...v.filter},k=JSON.stringify(f);if(!_gcM.has(k))_gcM.set(k,leads.filter(l=>matches(l,f)).length);return _gcM.get(k)}
+/* speed: counting 60 Lead Groups over tens of thousands of leads takes seconds, so the counts are worked out in the
+   background in short slices (the page stays responsive) and filled in as they finish. Until then the last count shows.
+   A count is only redone when something it depends on changes: activity only for search / call / email filters, tasks only for task filters. */
+let _gcM=new Map(),_gcPend=new Map(),_gcCur=null,_gcJob=0,_gcKeyOf=new Map();
+const gcDeps=f=>{const s=JSON.stringify(normF(f));return{a:!!f.q||/"f":"(lastCall|lastEmail|emailOpened)"/.test(s),t:/"f":"(task|nextDue)"/.test(s)}};
+function groupCount(v){const f={...blankF(),...v.filter},k=JSON.stringify(f);_gcKeyOf.set(v.id,k);const e=_gcM.get(k);
+ const fresh=e&&e.L===leads&&(!e.d.a||e.A===acts)&&(!e.d.t||e.T===tasks)&&e.min===Math.floor(Date.now()/6e4);
+ if(!fresh&&!_gcPend.has(k)&&!(_gcCur&&_gcCur.k===k)){_gcPend.set(k,f);if(!_gcJob)_gcJob=setTimeout(gcRun,60)}
+ return e?e.n:"…"}
+function gcRun(){_gcJob=0;const t0=performance.now();
+ while(performance.now()-t0<14){
+  if(!_gcCur){const it=_gcPend.entries().next();if(it.done)return;const [k,f]=it.value;_gcPend.delete(k);_gcCur={k,f,i:0,n:0,L:leads,A:acts,T:tasks,d:gcDeps(f)}}
+  const c=_gcCur;if(c.L!==leads||(c.d.a&&c.A!==acts)||(c.d.t&&c.T!==tasks)){_gcCur=null;_gcPend.set(c.k,c.f);continue}
+  const end=Math.min(c.L.length,c.i+1500);for(let i=c.i;i<end;i++)if(matches(c.L[i],c.f))c.n++;c.i=end;
+  if(c.i>=c.L.length){_gcCur=null;_gcM.set(c.k,{n:c.n,L:c.L,A:c.A,T:c.T,d:c.d,min:Math.floor(Date.now()/6e4)});
+   document.querySelectorAll("[data-gcnt]").forEach(el=>{if(_gcKeyOf.get(el.dataset.gcnt)===c.k)el.textContent=c.n})}}
+ _gcJob=setTimeout(gcRun,0)}
 const blankF=()=>({q:"",ids:"",mode:"and",rules:[]});
 F=normF(F);
 
@@ -1077,8 +1116,10 @@ document.addEventListener("change",e=>{const i=e.target;if(!(i.matches&&i.matche
  if(ok)i.value=parts.map(x=>showPhone(fixPhone(x.trim()))).filter(Boolean).join(", ");i.classList.toggle("bad-phone",!ok);i.title=ok?"":"This doesn't look like a whole phone number"});
 function readContacts(){return [...document.querySelectorAll("#fContacts .crow")].map(readContactRow).filter(c=>c.name||c.phone||c.email||c.title||(c.otherPhones||[]).length||(c.otherEmails||[]).length||Object.keys(c.custom||{}).length)}
 let showAllNow=false,actF="all",navIds=[],formDirty=false;
+/* speed: the ids of all leads, worked out once per data change */
+let _lsK=null,_lsS=new Set();const leadIdSet=()=>{if(_lsK!==leads){_lsK=leads;_lsS=new Set(leads.map(l=>l.id))}return _lsS};
 /* next / previous lead, in the order the Leads table or Pipeline last showed them */
-function navList(){const ids=navIds.filter(id=>leads.some(l=>l.id===id));return ids.length?ids:filtered().map(l=>l.id)}
+function navList(){const have=leadIdSet(),ids=navIds.filter(id=>have.has(id));return ids.length?ids:filtered().map(l=>l.id)}
 function drawNav(){const L=navList(),i=cur?L.indexOf(cur.id):-1;$("dNav").style.display=cur&&L.length>1&&i>=0?"":"none";
  if(i<0)return;$("dPos").textContent=`${(i+1).toLocaleString()} of ${L.length.toLocaleString()}`;$("dPrev").disabled=i===0;$("dNext").disabled=i===L.length-1}
 function stepLead(d){if(!cur)return;const L=navList(),i=L.indexOf(cur.id),n=L[i+d];if(i<0||!n)return;
@@ -1665,7 +1706,7 @@ document.addEventListener("submit",async e=>{
  if(e.target.id==="uAdd"){e.preventDefault();const fd=Object.fromEntries(new FormData(e.target));try{await api("POST","/api/admin/users",fd);toast(`Added ${fd.name||fd.username}`);e.target.reset()}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(e.target.id==="tAdd"){e.preventDefault();const fd=Object.fromEntries(new FormData(e.target));try{await api("POST","/api/admin/teams",fd);toast("Team added")}catch(err){toast(err.message)}loadUsersAdmin();return}
  const pf=e.target.closest("[data-upwform]");if(pf){e.preventDefault();try{await api("PATCH","/api/admin/users/"+pf.dataset.upwform,{password:pf.querySelector("input").value});toast("Password changed");pwFor=""}catch(err){toast(err.message)}loadUsersAdmin();return}
- const f=e.target.closest("[data-gform]");if(!f)return;e.preventDefault();const v=views.find(x=>x.id===f.dataset.gform),nn=$("gName").value.trim(),vis=$("gVis").value;editingG="";if(v&&nn&&(nn!==v.name||vis!==(v.visibility||"team"))){try{await db.doc("views/"+v.id).set({...strip(v),name:nn,visibility:vis});toast("Saved")}catch(err){toast("Couldn't rename")}}render()});
+ const f=e.target.closest("[data-gform]");if(!f)return;e.preventDefault();const v=views.find(x=>x.id===f.dataset.gform),nn=$("gName").value.trim(),vis=$("gVis").value;editingG="";if(v&&nn&&(nn!==v.name||vis!==(v.visibility||"team"))){try{await db.doc("views/"+v.id).set({...strip(v),name:nn,visibility:vis,updatedAt:Date.now()});toast("Saved")}catch(err){toast("Couldn't rename")}}render()});
 $("slForm").addEventListener("submit",async e=>{e.preventDefault();const name=$("slName").value.trim();if(!name)return;const id=uid();
  try{await db.doc("views/"+id).set({name,visibility:$("slVis").value,filter:normF(F),createdBy:me||"",createdAt:Date.now(),order:views.length?Math.max(...views.map(v=>v.order??views.length))+1:0});activeList=id;closeOv("saveList");toast($("slVis").value==="private"?"Private Lead Group saved":"Lead Group saved for the team")}catch(err){toast("Couldn't save Lead Group")}});
 
@@ -1714,6 +1755,7 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-backup]")){const txt=JSON.stringify(backupData()),filename=`crm-ninja-backup-${today()}.json`;
   if(dl){try{await dl.save({filename,data:txt});toast("Backup saved")}catch(err){toast("Backup was cancelled")}}
   else{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"application/json"}));a.download=filename;document.body.appendChild(a);a.click();a.remove();toast("Backup downloaded")}return}
+ const gs=t.closest("[data-gstar]");if(gs){const id=gs.dataset.gstar,S=gStars();S.has(id)?S.delete(id):S.add(id);setPref("gStars",[...S].filter(x=>views.some(v=>v.id===x)));render();return}
  const ge=t.closest("[data-gedit]");if(ge){editingG=ge.dataset.gedit;render();setTimeout(()=>{const i=$("gName");if(i){i.focus();i.select()}},0);return}
  if(t.closest("[data-gcancel]")){editingG="";render();return}
  const gd=t.closest("[data-gdel]");if(gd){const v=views.find(x=>x.id===gd.dataset.gdel);editingG="";if(v){try{await db.doc("views/"+v.id).delete();if(activeList===v.id)activeList="";toast(`Deleted Lead Group "${v.name}"`,()=>db.doc("views/"+v.id).set(strip(v)))}catch(err){toast("Couldn't delete Lead Group")}}render();return}
@@ -1774,6 +1816,7 @@ document.addEventListener("click",async e=>{
  const vd=t.closest("[data-vdel]");if(vd){const v=views.find(x=>x.id===vd.dataset.vdel);if(v){try{await db.doc("views/"+v.id).delete();if(activeList===v.id)activeList="";toast(`Deleted Lead Group "${v.name}"`,()=>db.doc("views/"+v.id).set(strip(v)))}catch(err){toast("Couldn't delete Lead Group")}}return}
 });
 document.addEventListener("input",e=>{const t=e.target;
+ if(t.dataset.gq!==undefined){gQ=t.value;const q=gQ.trim().toLowerCase();let n=0;document.querySelectorAll(".lists .gi").forEach(g=>{const hit=!q||g.dataset.gn.includes(q);g.hidden=!hit;if(hit)n++});document.querySelectorAll(".lists .gsep").forEach(x=>x.hidden=!!q);const no=document.querySelector("[data-gnone]");if(no){no.hidden=!!n;no.querySelector("span").textContent=gQ.trim()}return}
  if(t.dataset.colq!==undefined){colQ=t.value;const pos=t.selectionStart;render();const q=document.querySelector("[data-colq]");if(q){q.focus();try{q.setSelectionRange(pos,pos)}catch(x){}}return}
  if(t.dataset.stq!==undefined){stQ=t.value;const q=stQ.trim().toLowerCase();document.querySelectorAll("#stBox .strow").forEach(r=>{r.style.display=!q||r.dataset.stn.includes(q)?"":"none"});return}
  if(t.dataset.stname!==undefined){const r=draftSt[+t.dataset.stname];if(r){r.n=t.value;t.closest(".strow").dataset.stn=t.value.toLowerCase();const b=document.querySelector("[data-stsave]"),u=document.querySelector("[data-streset]");if(b)b.disabled=false;if(u)u.disabled=false}return}
@@ -1787,7 +1830,7 @@ document.addEventListener("input",e=>{const t=e.target;
   qt=setTimeout(()=>editF(n=>{const {r}=fPath(n,path);if(r)r[two?"v2":"v"]=val},true),t.type==="date"?0:350)}
 });
 document.addEventListener("change",async e=>{const t=e.target;
- if(t.dataset.pgsize!==undefined){pageSize=+t.value||500;LS.set("pageSize",pageSize);listPage=0;render();return}
+ if(t.dataset.pgsize!==undefined){pageSize=+t.value||100;LS.set("pageSize",pageSize);listPage=0;render();return}
  if(t.dataset.done){toggleTask(t.dataset.done,t.checked);return}
  if(t.dataset.colon){const c=curCols(),k=t.dataset.colon,m=colMeta();if(t.checked){if(!c.some(x=>x.k===k))c.push({k,w:m[k].w})}else{const i=c.findIndex(x=>x.k===k);if(i>=0&&k!=="name")c.splice(i,1)}saveCols(c);render();return}
  if(t.dataset.urole){try{await api("PATCH","/api/admin/users/"+t.dataset.urole,{role:t.value});toast("Role updated")}catch(err){toast(err.message)}loadUsersAdmin();return}
@@ -1797,8 +1840,11 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.restore!==undefined&&t.files&&t.files[0]){try{const j=JSON.parse(await t.files[0].text());if(!j||!j.leads)throw 0;pending=j;location.hash="#leads";render();toast("File read. Click \"Load them now\" to add it.")}catch(err){toast("That isn't a CRM Ninja backup or Close import file")}t.value="";return}
  if(t.dataset.gshow!==undefined){gShowOwner=t.checked;LS.set("gShowOwner",gShowOwner);render();return}
  if(t.dataset.gsort!==undefined&&t.value){const k=t.value,cmp=(a,b)=>(a.name||"").localeCompare(b.name||"",undefined,{sensitivity:"base"});
-  const L=views.slice().sort(k==="za"?(a,b)=>cmp(b,a):k==="owner"?(a,b)=>nm(a.createdBy).localeCompare(nm(b.createdBy))||cmp(a,b):cmp);
-  await writeOrder(L);render();toast(k==="owner"?"Sorted by owner":"Sorted by name");return}
+  /* dates: a Lead Group with no date (older ones) goes last; edited date falls back to the created date */
+  const cd=v=>+v.createdAt||0,ed=v=>+v.updatedAt||+v.createdAt||0,byDate=(get,dir)=>(a,b)=>{const x=get(a),y=get(b);if(!x!==!y)return x?-1:1;return(x-y)*dir||cmp(a,b)};
+  const S={za:(a,b)=>cmp(b,a),owner:(a,b)=>nm(a.createdBy).localeCompare(nm(b.createdBy))||cmp(a,b),cnew:byDate(cd,-1),cold:byDate(cd,1),enew:byDate(ed,-1),eold:byDate(ed,1)};
+  const L=views.slice().sort(S[k]||cmp);
+  await writeOrder(L);render();toast({owner:"Sorted by owner",cnew:"Sorted by created date, newest first",cold:"Sorted by created date, oldest first",enew:"Sorted by edited date, newest first",eold:"Sorted by edited date, oldest first"}[k]||"Sorted by name");return}
  if(t.dataset.group!==undefined){const v=views.find(x=>x.id===t.value);F=v?normF(v.filter):blankF();activeList=v?v.id:"";$("q").value=F.q||"";LS.set("filter",F);sel.clear();render();return}
  if(t.dataset.frf!==undefined){const path=t.dataset.frf,d=fdef(t.value);if(!d)return;
   editF(n=>{const {r}=fPath(n,path);if(!r)return;r.f=d.k;r.op=FOPS[d.t][0][0];delete r.v2;r.v=d.t==="choice"?[]:d.t==="date"?"30":""});
@@ -1877,15 +1923,17 @@ function serverDb(){
     only what changed since the last look. The server also says how many records there should be;
     if that doesn't match (something was deleted, or access changed) the whole list is loaded again.
     A full reload also runs every 10 minutes as a safety net. */
- const store={},FULL_EVERY=10*60e3;
+ const store={},FULL_EVERY=10*60e3,_js=new WeakMap(),jsonOf=o=>{if(!o||typeof o!=="object")return JSON.stringify(o);let v=_js.get(o);if(v===undefined){v=JSON.stringify(o);_js.set(o,v)}return v};
  const emit=c=>{const m=store[c].map,snap={docs:[...m].map(([id,d])=>({id,data:()=>d}))};(subs[c]||[]).forEach(f=>f(snap))};
  const pullCol=async(c,force)=>{const st=store[c]=store[c]||{map:new Map(),cursor:"",lastFull:0,busy:false,again:false,forceNext:false};
   if(st.busy){st.again=true;if(force)st.forceNext=true;return}st.busy=true;
   try{const full=force||!st.cursor||Date.now()-st.lastFull>FULL_EVERY;
    const j=await api("GET",urlOf(c)+(full?"?sync=1":"?since="+encodeURIComponent(st.cursor)));
    let changed=false;
-   if(full){const str=JSON.stringify(j.rows);changed=str!==st.lastStr||!st.lastFull;st.lastStr=str;st.map=new Map(j.rows.map(x=>[x.id,x.data]));st.lastFull=Date.now()}
-   else{for(const x of j.rows){st.map.set(x.id,x.data)}changed=j.rows.length>0;st.lastStr=null}
+   if(full){const old=st.map,m=new Map();changed=!st.lastFull||old.size!==j.rows.length;
+    for(const x of j.rows){const o=old.get(x.id);if(o!==undefined&&jsonOf(o)===jsonOf(x.data))m.set(x.id,o);else{m.set(x.id,x.data);changed=true}}
+    st.map=m;st.lastFull=Date.now()}
+   else{for(const x of j.rows){st.map.set(x.id,x.data)}changed=j.rows.length>0}
    st.cursor=j.cursor;
    if(!full&&j.count!==st.map.size){st.again=st.forceNext=true;return}
    if(changed)emit(c)}
@@ -1906,7 +1954,9 @@ function serverUser(m){let cache=null;const all=async()=>{if(!cache){try{cache=a
   profiles:async ids=>{const u=await all();return Object.fromEntries(ids.map(i=>{const x=u.find(y=>y.id===i);return[i,{name:x?x.name:""}]}))},
   search:async()=>(await all()).map(x=>({id:x.id,name:x.name}))}}
 function backupData(){return{source:"CRM Ninja backup",exportedAt:new Date().toISOString(),cfg:cfg||{},leads:Object.fromEntries(leads.map(l=>[l.id,strip(l)])),tasks:Object.fromEntries(tasks.map(t=>[t.id,strip(t)])),activities:Object.fromEntries(acts.map(a=>[a.id,strip(a)])),views:Object.fromEntries(views.map(v=>[v.id,strip(v)]))}}
-const snapRows=s=>(s.docs||[]).map(d=>({id:d.id??(d.ref&&d.ref.id),...d.data()}));
+/* speed: a record whose data did not change keeps the same object between syncs, so the per-lead caches below stay valid */
+const _rowW=new WeakMap();
+const snapRows=s=>(s.docs||[]).map(d=>{const id=d.id??(d.ref&&d.ref.id),data=d.data();if(!data||typeof data!=="object")return{id,...data};const c=_rowW.get(data);if(c&&c.id===id)return c;const r={id,...data};_rowW.set(data,r);return r});
 async function start(){
  setView();
  const lt=setTimeout(()=>{if(!ready.l)$("msg").textContent="Still waiting for your team's data. Check your connection, or make sure you're signed in to Claude."},10000);
