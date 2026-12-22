@@ -731,6 +731,73 @@ class CampaignSourceTests(TestCase):
         self.assertEqual((c.audience or {}).get("groups"), None)
 
 
+class CampaignRemoveGroupTests(TestCase):
+    """Taking a whole Lead Group out of a blast or drip."""
+    make = CampaignScheduleTests.make
+
+    def setUp(self):
+        CampaignScheduleTests.setUp(self)
+        from mail.models import Enrollment
+        self.Enrollment = Enrollment
+        self.cid = self.c.post("/api/mail/campaigns", {"name": "G", "kind": "drip", "account": self.box.pk,
+                                                       "steps": [{"subject": "Hi", "html": "<p>Hi</p>"}, {"subject": "Again", "html": "<p>x</p>"}]},
+                               format="json").json()["id"]
+        url = f"/api/mail/campaigns/{self.cid}/enroll"
+        self.c.post(url, {"lead_ids": ["L0", "L1", "L2"], "source": {"id": "g1", "name": "WSAA Attendee 2026"}}, format="json")
+        self.c.post(url, {"lead_ids": ["L3", "L4"], "source": {"id": "g2", "name": "Texas Tow Leads"}}, format="json")
+
+    def remove(self, **body):
+        return self.c.post(f"/api/mail/campaigns/{self.cid}/action", {"action": "removegroup", **body}, format="json")
+
+    def test_counts_per_group_are_returned(self):
+        p0 = self.Enrollment.objects.get(campaign_id=self.cid, email="p0@example.com")
+        Message.objects.create(campaign_id=self.cid, enrollment=p0, account=self.box, folder="sent", sent_at=timezone.now())
+        gc = self.c.get(f"/api/mail/campaigns/{self.cid}").json()["group_counts"]
+        self.assertEqual(gc, {"WSAA Attendee 2026": {"people": 3, "sent": 1}, "Texas Tow Leads": {"people": 2, "sent": 0}})
+
+    def test_unsent_people_leave_emailed_people_stay_and_queue_is_dropped(self):
+        E = self.Enrollment
+        p0, p1 = E.objects.get(email="p0@example.com"), E.objects.get(email="p1@example.com")
+        p0.step = 1
+        p0.save()
+        sent = Message.objects.create(campaign_id=self.cid, enrollment=p0, account=self.box, folder="sent", sent_at=timezone.now())
+        Message.objects.create(campaign_id=self.cid, enrollment=p0, account=self.box, folder="scheduled")
+        Message.objects.create(campaign_id=self.cid, enrollment=p1, account=self.box, folder="outbox")
+        other = Message.objects.create(campaign_id=self.cid, enrollment=E.objects.get(email="p3@example.com"), account=self.box, folder="outbox")
+        r = self.remove(group="g1", name="WSAA Attendee 2026")
+        self.assertEqual(r.status_code, 200, r.content)
+        j = r.json()
+        self.assertEqual((j["removed"], j["kept"], j["stopped"]), (2, 1, 1))
+        self.assertEqual([g["id"] for g in j["audience"]["groups"]], ["g2"])
+        left = dict(E.objects.filter(campaign_id=self.cid).values_list("email", "status"))
+        self.assertEqual(left, {"p0@example.com": "stopped", "p3@example.com": "active", "p4@example.com": "active"})
+        self.assertEqual(E.objects.get(email="p0@example.com").source, "WSAA Attendee 2026")  # send history keeps its group
+        self.assertTrue(Message.objects.filter(pk=sent.pk, enrollment__email="p0@example.com").exists())
+        self.assertEqual(set(Message.objects.filter(campaign_id=self.cid).values_list("pk", flat=True)), {sent.pk, other.pk})
+        self.assertEqual(j["stats"]["recipients"], 3)
+
+    def test_replied_person_is_kept_as_is(self):
+        self.Enrollment.objects.filter(email="p2@example.com").update(status="replied")
+        j = self.remove(group="g1").json()
+        self.assertEqual((j["removed"], j["kept"]), (2, 1))
+        self.assertEqual(self.Enrollment.objects.get(email="p2@example.com").status, "replied")
+
+    def test_removed_people_can_be_added_again(self):
+        self.remove(group="g1")
+        r = self.c.post(f"/api/mail/campaigns/{self.cid}/enroll", {"lead_ids": ["L0"], "source": {"id": "g1", "name": "WSAA Attendee 2026"}},
+                        format="json").json()
+        self.assertEqual(r["added"], 1)
+
+    def test_unknown_group_and_other_users_are_refused(self):
+        self.assertEqual(self.remove(group="nope").status_code, 400)
+        other = User.objects.create_user("rep", password="x", role="rep")
+        cl = APIClient()
+        cl.force_authenticate(other)
+        r = cl.post(f"/api/mail/campaigns/{self.cid}/action", {"action": "removegroup", "group": "g1"}, format="json")
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(self.Enrollment.objects.filter(campaign_id=self.cid).count(), 5)
+
+
 class CampaignHistoryTests(TestCase):
     """Send history: each send with its Lead Groups, times and people."""
 
