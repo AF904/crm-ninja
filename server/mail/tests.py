@@ -784,3 +784,48 @@ class CampaignHistoryTests(TestCase):
         camp = self.Campaign.objects.create(name="B", kind="blast", owner=self.owner)
         self.c.post(f"/api/mail/campaigns/{camp.pk}/enroll", {"lead_ids": ["L9"], "source": {"id": "g", "name": "Interested Leads"}}, format="json")
         self.assertEqual(self.Enrollment.objects.get(campaign=camp).source, "Interested Leads")
+
+
+class SyncSentFilingTests(TestCase):
+    """Mail we sent must never land in Inbox when sync pulls it in."""
+    def setUp(self):
+        from mail import engine
+        self.engine = engine
+        self.owner = User.objects.create_user("own2", password="x", role="owner")
+        self.hello = MailAccount.objects.create(user=self.owner, provider="gmail", email="hello@example.com", sent_folder="[Gmail]/Sent Mail")
+        self.adam = MailAccount.objects.create(user=self.owner, provider="gmail", email="adam@example.com")
+        self.n = 0
+
+    def put(self, acct, kind, frm, to, cc=()):
+        self.n += 1
+        p = {"message_id": f"<m{self.n}@x>", "in_reply_to": "", "references": "", "from": frm, "to": list(to), "cc": list(cc),
+             "subject": "Hi", "html": "", "text": "Hello", "files": [], "date": None}
+        folder = acct.sent_folder if kind == "sent" else "INBOX"
+        return self.engine.store(acct, kind, folder, self.n, p, "", {})
+
+    def test_sent_folder_mail_is_sent_even_from_an_alias(self):
+        m = self.put(self.hello, "sent", "Biller Bolt <news@example.com>", ["lead@client.com"])
+        self.assertEqual((m.folder, m.direction), ("sent", "out"))
+
+    def test_copy_of_another_mailboxs_send_is_sent(self):
+        m = self.put(self.hello, "inbox", "Adam <adam@example.com>", ["lead@client.com"])
+        self.assertEqual((m.folder, m.direction), ("sent", "out"))
+
+    def test_mailgun_copy_is_sent(self):
+        MailAccount.objects.create(user=self.owner, provider="mailgun", email="hello@example.com", mailgun_domain="mg.example.com")
+        m = self.put(self.hello, "inbox", "Biller Bolt <hello@mg.example.com>", ["lead@client.com"])
+        self.assertEqual((m.folder, m.direction), ("sent", "out"))
+
+    def test_mailgun_smtp_copy_is_sent(self):
+        self.hello.smtp_host, self.hello.smtp_username = "smtp.mailgun.org", "postmaster@mg.example.com"
+        self.hello.save()
+        m = self.put(self.hello, "inbox", "Biller Bolt <news@mg.example.com>", ["lead@client.com"])
+        self.assertEqual((m.folder, m.direction), ("sent", "out"))
+
+    def test_teammate_writing_to_this_mailbox_is_inbox(self):
+        m = self.put(self.hello, "inbox", "Adam <adam@example.com>", ["Hello <hello@example.com>"])
+        self.assertEqual((m.folder, m.direction), ("inbox", "in"))
+
+    def test_outside_mail_is_inbox(self):
+        m = self.put(self.hello, "inbox", "Lead <lead@client.com>", ["hello@example.com"])
+        self.assertEqual((m.folder, m.direction), ("inbox", "in"))

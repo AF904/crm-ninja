@@ -356,11 +356,50 @@ def handle_bounce(parsed):
             Suppression.objects.get_or_create(email=email, defaults={"reason": "bounce"})
 
 
-def store(account, folder_kind, imap_folder, uid, p, flags, idx):
+def own_addresses():
+    """Every address and sending domain the team sends from: mailbox addresses, separate sending logins,
+    Mailgun sending domains (mg.example.com), and subdomains of our mailbox domains."""
+    addrs, domains, bases = set(), set(), set()
+    for email, login, host, mg in MailAccount.objects.values_list("email", "smtp_username", "smtp_host", "mailgun_domain"):
+        for a in (email, login):
+            if a and "@" in a:
+                addrs.add(a.strip().lower())
+        if mg:
+            domains.add(mg.strip().lower())
+        if login and "@" in login and "mailgun" in (host or "").lower():
+            domains.add(login.strip().lower().split("@")[1])
+        if email and "@" in email:
+            bases.add(email.strip().lower().split("@")[1])
+    return addrs, domains, bases
+
+
+def _ours(frm, own):
+    addrs, domains, bases = own
+    if frm in addrs:
+        return True
+    dom = frm.split("@")[-1] if "@" in frm else ""
+    return bool(dom) and (dom in domains or any(dom.endswith("." + b) for b in bases))
+
+
+def is_outbound(account, folder_kind, frm, to, cc, own=None):
+    """Mail we sent: anything in the Sent folder, anything from this mailbox, and copies of mail
+    we sent from another mailbox or a sending domain such as Mailgun (Bcc, group or alias copies)
+    where this mailbox isn't a named recipient."""
+    me = {a.strip().lower() for a in (account.email, account.smtp_username) if a and "@" in a}
+    frm = (frm or "").strip().lower()
+    if folder_kind == "sent" or frm in me:
+        return True
+    if _ours(frm, own if own is not None else own_addresses()):
+        named = {parseaddr(x)[1].lower() for x in list(to or []) + list(cc or [])}
+        return not (named & me)
+    return False
+
+
+def store(account, folder_kind, imap_folder, uid, p, flags, idx, own=None):
     if p["message_id"] and Message.objects.filter(account=account, message_id=p["message_id"]).exists():
         return None
     frm = parseaddr(p["from"])[1].lower()
-    out = frm == account.email.lower()
+    out = is_outbound(account, folder_kind, frm, p["to"], p["cc"], own)
     others = [parseaddr(x)[1].lower() for x in ([p["from"]] + p["to"] + p["cc"])]
     lead_id = next((idx[e] for e in others if e in idx and e != account.email.lower()), "")
     text = p["text"] or render.html_to_text(p["html"])
@@ -393,6 +432,7 @@ def sync_account(account):
     if not account.can_receive or not account.secret:
         return 0
     idx = email_index()
+    own = own_addresses()
     state = dict(account.sync_state or {})
     n = 0
     folders = [("inbox", "INBOX")]
@@ -402,7 +442,7 @@ def sync_account(account):
         for kind, name in folders:
             items, state[name] = providers.fetch_new(account, name, state.get(name) or {})
             for uid, p, flags in items:
-                if store(account, kind, name, uid, p, flags, idx):
+                if store(account, kind, name, uid, p, flags, idx, own):
                     n += 1
         account.last_error = ""
     except Exception as e:
