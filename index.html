@@ -149,6 +149,9 @@ button.conj{min-height:30px;padding:2px 8px;border-radius:8px;background:var(--p
 .gi{display:flex;align-items:center;gap:2px;border-radius:10px;position:relative}
 .gi .gstar{background:transparent;border:0;min-height:30px;width:22px;padding:0;flex:none;font-size:15px;line-height:1;color:var(--mute);opacity:.35;cursor:pointer}.gi:hover .gstar,.gi .gstar:focus-visible{opacity:.8}.gi .gstar.on{color:var(--yel);opacity:1}
 .lists [hidden]{display:none!important}
+.gi .gck{width:15px;height:15px;min-height:15px;margin:0 0 0 4px;flex:none;opacity:.35;cursor:pointer}.gi:hover .gck,.gi .gck:checked,.gi .gck:focus-visible{opacity:1}
+.gbar{display:flex;align-items:center;gap:6px;margin:0 6px 8px;font-size:13px}.gbar b{flex:1}
+.ghtog{display:flex;justify-content:space-between;width:calc(100% - 12px);margin:10px 6px 4px;background:transparent;border:0;border-top:1px solid var(--line);border-radius:0;padding:8px 4px 2px;color:var(--mute);font-size:13px;min-height:30px;cursor:pointer}.ghlist .gi{opacity:.75}
 .gq{width:calc(100% - 12px);margin:0 6px 8px;min-height:34px;font-size:13.5px;padding:4px 10px}.gsep{height:1px;background:var(--line);margin:6px 8px}
 .gi .grip{cursor:grab;color:var(--mute);padding:0 2px 0 4px;font-size:15px;user-select:none}
 .gi button.li{flex:1;min-width:0}.gi button.li span:first-child{overflow:hidden;text-overflow:ellipsis}
@@ -678,6 +681,8 @@ const orderedViews=()=>views.slice().sort((a,b)=>((a.order??1e9)-(b.order??1e9))
 /* Lead Group stars are per person (saved in their prefs); starred groups show first in the sidebar and the Lead Group dropdown */
 let gQ="";
 const gStars=()=>new Set(prefs().gStars||[]);
+const gHidden=()=>new Set(prefs().gHidden||[]);
+let gSel=new Set(),gHidOpen=LS.get("gHidOpen",false);
 const starredFirst=L=>{const S=gStars();return [...L.filter(v=>S.has(v.id)),...L.filter(v=>!S.has(v.id))]};
 let editingG="",dragG=null,gShowOwner=LS.get("gShowOwner",false);
 async function writeOrder(list){for(let i=0;i<list.length;i++){const v=list[i];if(v.order!==i){v.order=i;try{await db.doc("views/"+v.id).set({...strip(v),order:i})}catch(e){toast("Couldn't save the order");return}}}}
@@ -796,7 +801,7 @@ async function loadPending(){
 function filterBar(){
  const g=activeGroup();
  return `<div class="fbar" role="group" aria-label="Filters">
- <select data-group data-search aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${(()=>{const S=gStars();return starredFirst(orderedViews()).map(v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${S.has(v.id)?"★ ":""}${esc(v.name)}</option>`).join("")})()}</select>
+ <select data-group data-search aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${(()=>{const S=gStars(),H=gHidden(),L=starredFirst(orderedViews()),o=v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${S.has(v.id)?"★ ":""}${esc(v.name)}</option>`,hid=L.filter(v=>H.has(v.id));return L.filter(v=>!H.has(v.id)).map(o).join("")+(hid.length?`<optgroup label="Hidden">${hid.map(o).join("")}</optgroup>`:"")})()}</select>
  ${F.ids?`<span class="lab" title="This Lead Group is a fixed list of leads">Fixed list · ${idSet(F.ids).size}</span>`:""}
  ${F.q?`<span class="lab">Search: “${esc(F.q)}”</span>`:""}
  <button class="sm" data-fadd="">+ Add filter</button>${F.rules.length?`<button class="sm ghost" data-faddg>+ Add group</button>`:""}
@@ -884,6 +889,8 @@ function colPopHTML(){const cur=curCols(),on=new Set(cur.map(c=>c.k)),all=allCol
  ${myDefaultCols()?`<button class="sm ghost" data-colreset="me">Reset to my default</button>`:""}${teamCols()?`<button class="sm ghost" data-colreset="team">Reset to team default</button>`:""}<button class="sm ghost" data-colreset="std">Reset to standard</button></div>
  <p class="mute" style="font-size:12px;margin:6px 0 0">Your changes are kept automatically${serverMode?" on your account":" in this browser"}.</p></div>`}
 let colQ="";
+function gRowHTML(v,gS,gHit){return editingG===v.id?`<form class="gedrow" data-gform="${esc(v.id)}"><input id="gName" value="${esc(v.name)}" aria-label="Lead Group name" required><select id="gVis" aria-label="Who can see it" style="min-height:36px;font-size:13px;width:auto"><option value="team" ${v.visibility!=="private"?"selected":""}>Team</option><option value="private" ${v.visibility==="private"?"selected":""}>Only me</option></select><button class="pri">Save</button><button type="button" class="danger" data-gdel="${esc(v.id)}">Delete</button><button type="button" class="ghost" data-gcancel>Cancel</button></form>`
+   :`<div class="gi" draggable="true" data-gid="${esc(v.id)}" data-gn="${esc((v.name||"").toLowerCase())}" ${gHit(v)?"":"hidden"}><input type="checkbox" class="gck" data-gck="${esc(v.id)}" ${gSel.has(v.id)?"checked":""} aria-label="Select ${esc(v.name)}" title="Check to hide or unhide"><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button type="button" class="gstar ${gS.has(v.id)?"on":""}" data-gstar="${esc(v.id)}" aria-pressed="${gS.has(v.id)}" aria-label="${gS.has(v.id)?"Unstar":"Star"} ${esc(v.name)}" title="${gS.has(v.id)?"Starred: shows at the top. Click to unstar":"Star to keep it at the top"}">${gS.has(v.id)?"★":"☆"}</button><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${v.visibility==="private"?`<span title="Only you can see this">🔒 </span>`:""}${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span data-gcnt="${esc(v.id)}">${groupCount(v)}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`}
 function renderList(M){
  const L=sortedLeads();
  navIds=L.map(l=>l.id);
@@ -891,15 +898,17 @@ function renderList(M){
  const pk=JSON.stringify([activeList,F,sortK,sortD]);if(pk!==pageKey){pageKey=pk;listPage=0}
  const pages=Math.max(1,Math.ceil(L.length/pageSize));if(listPage>=pages)listPage=pages-1;
  const P=L.slice(listPage*pageSize,(listPage+1)*pageSize);
- const list=starredFirst(orderedViews()),gS=gStars(),gq=gQ.trim().toLowerCase(),gHit=v=>!gq||(v.name||"").toLowerCase().includes(gq);resolveNames(list.map(v=>v.createdBy));
+ const gH=gHidden(),all=starredFirst(orderedViews()),list=all.filter(v=>!gH.has(v.id)),hidL=all.filter(v=>gH.has(v.id)),gS=gStars(),gq=gQ.trim().toLowerCase(),gHit=v=>!gq||(v.name||"").toLowerCase().includes(gq);resolveNames(all.map(v=>v.createdBy));gSel=new Set([...gSel].filter(id=>views.some(v=>v.id===id)));
+ const gRow=v=>gRowHTML(v,gS,gHit),nStar=list.filter(v=>gS.has(v.id)).length,selH=[...gSel].filter(id=>gH.has(id)).length,selV=gSel.size-selH,hidOpen=gHidOpen||(!!gq&&hidL.some(gHit));
  M.innerHTML=`<div class="lwrap"><aside class="lists"><div class="ghead"><h3>Lead Groups</h3>${list.length>1?`<select data-gsort data-search aria-label="Sort Lead Groups"><option value="">Sort…</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="owner">Owner</option><option value="cnew">Created date: newest first</option><option value="cold">Created date: oldest first</option><option value="enew">Edited date: newest first</option><option value="eold">Edited date: oldest first</option></select>`:""}</div>
-  ${list.length>1?`<input type="search" class="gq" data-gq value="${esc(gQ)}" placeholder="Search Lead Groups…" aria-label="Search Lead Groups" autocomplete="off">`:""}
-  ${list.length?`<label class="gshow"><input type="checkbox" data-gshow ${gShowOwner?"checked":""}> Show owner</label>`:""}
+  ${all.length>1?`<input type="search" class="gq" data-gq value="${esc(gQ)}" placeholder="Search Lead Groups…" aria-label="Search Lead Groups" autocomplete="off">`:""}
+  ${all.length?`<label class="gshow"><input type="checkbox" data-gshow ${gShowOwner?"checked":""}> Show owner</label>`:""}
+  ${gSel.size?`<div class="gbar"><b>${gSel.size} checked</b>${selV?`<button class="sm" data-ghide>Hide${selH?` (${selV})`:""}</button>`:""}${selH?`<button class="sm" data-gunhide>Unhide${selV?` (${selH})`:""}</button>`:""}<button class="sm ghost" data-gclr>Clear</button></div>`:""}
   <button class="li" data-list="" aria-pressed="${!activeList&&!filterOn()}"><span>All leads</span><span>${leads.length}</span></button>
-  ${list.map((v,i)=>(gS.size&&i===gS.size&&i<list.length?`<div class="gsep" aria-hidden="true" ${gq?"hidden":""}></div>`:"")+(editingG===v.id?`<form class="gedrow" data-gform="${esc(v.id)}"><input id="gName" value="${esc(v.name)}" aria-label="Lead Group name" required><select id="gVis" aria-label="Who can see it" style="min-height:36px;font-size:13px;width:auto"><option value="team" ${v.visibility!=="private"?"selected":""}>Team</option><option value="private" ${v.visibility==="private"?"selected":""}>Only me</option></select><button class="pri">Save</button><button type="button" class="danger" data-gdel="${esc(v.id)}">Delete</button><button type="button" class="ghost" data-gcancel>Cancel</button></form>`
-   :`<div class="gi" draggable="true" data-gid="${esc(v.id)}" data-gn="${esc((v.name||"").toLowerCase())}" ${gHit(v)?"":"hidden"}><span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span><button type="button" class="gstar ${gS.has(v.id)?"on":""}" data-gstar="${esc(v.id)}" aria-pressed="${gS.has(v.id)}" aria-label="${gS.has(v.id)?"Unstar":"Star"} ${esc(v.name)}" title="${gS.has(v.id)?"Starred: shows at the top. Click to unstar":"Star to keep it at the top"}">${gS.has(v.id)?"★":"☆"}</button><button class="li" data-list="${esc(v.id)}" aria-pressed="${activeList===v.id}"><span>${v.visibility==="private"?`<span title="Only you can see this">🔒 </span>`:""}${esc(v.name)}${activeList===v.id&&groupDirty()?" •":""}${gShowOwner?`<small>${esc(v.createdBy?nm(v.createdBy):"Unknown")}</small>`:""}</span><span data-gcnt="${esc(v.id)}">${groupCount(v)}</span></button><button class="gedit" data-gedit="${esc(v.id)}" aria-label="Edit ${esc(v.name)}" title="Rename or delete">✎</button></div>`)).join("")}
-  ${list.length>1?`<p class="empty" data-gnone ${list.some(gHit)?"hidden":""}>No Lead Groups match “<span>${esc(gQ.trim())}</span>”</p>`:""}
-  ${list.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
+  ${list.map((v,i)=>(nStar&&i===nStar&&i<list.length?`<div class="gsep" aria-hidden="true" ${gq?"hidden":""}></div>`:"")+gRow(v)).join("")}
+  ${hidL.length?`<button type="button" class="ghtog" data-ghtoggle aria-expanded="${hidOpen}"><span>${hidOpen?"▾":"▸"} Hidden</span><span>${hidL.length}</span></button><div class="ghlist" data-ghlist ${hidOpen?"":"hidden"}>${hidL.map(gRow).join("")}</div>`:""}
+  ${all.length>1?`<p class="empty" data-gnone ${all.some(gHit)?"hidden":""}>No Lead Groups match “<span>${esc(gQ.trim())}</span>”</p>`:""}
+  ${all.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
  </aside><div>${filterBar()}
  <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button>${L.length&&canBulk()?`<button class="sm" data-bulkedit title="Change one field on ${visSel.length?"the checked leads":"every lead shown"}">✎ Bulk edit (${(visSel.length||L.length).toLocaleString()}${visSel.length?" checked":""})</button>`:""}${serverMode&&window.PhoneUI&&L.length?`<button class="sm pri" data-qcall title="Call these leads one after another, in this order">📞 Start calling${visSel.length?` (${visSel.length} selected)`:""}</button>`:""}<span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
  ${visSel.length?`<div class="bulk"><b>${visSel.length} selected</b>
@@ -1755,6 +1764,9 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-backup]")){const txt=JSON.stringify(backupData()),filename=`crm-ninja-backup-${today()}.json`;
   if(dl){try{await dl.save({filename,data:txt});toast("Backup saved")}catch(err){toast("Backup was cancelled")}}
   else{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"application/json"}));a.download=filename;document.body.appendChild(a);a.click();a.remove();toast("Backup downloaded")}return}
+ if(t.closest("[data-ghtoggle]")){gHidOpen=!gHidOpen;LS.set("gHidOpen",gHidOpen);render();return}
+ if(t.closest("[data-gclr]")){gSel.clear();render();return}
+ const gh=t.closest("[data-ghide],[data-gunhide]");if(gh){const hide=gh.dataset.ghide!==undefined,H=gHidden();let n=0;gSel.forEach(id=>{if(H.has(id)!==hide){hide?H.add(id):H.delete(id);n++;gSel.delete(id)}});setPref("gHidden",[...H].filter(x=>views.some(v=>v.id===x)));render();toast(`${n} Lead Group${n===1?"":"s"} ${hide?"hidden: open “Hidden” at the bottom to see them":"unhidden"}`);return}
  const gs=t.closest("[data-gstar]");if(gs){const id=gs.dataset.gstar,S=gStars();S.has(id)?S.delete(id):S.add(id);setPref("gStars",[...S].filter(x=>views.some(v=>v.id===x)));render();return}
  const ge=t.closest("[data-gedit]");if(ge){editingG=ge.dataset.gedit;render();setTimeout(()=>{const i=$("gName");if(i){i.focus();i.select()}},0);return}
  if(t.closest("[data-gcancel]")){editingG="";render();return}
@@ -1816,7 +1828,7 @@ document.addEventListener("click",async e=>{
  const vd=t.closest("[data-vdel]");if(vd){const v=views.find(x=>x.id===vd.dataset.vdel);if(v){try{await db.doc("views/"+v.id).delete();if(activeList===v.id)activeList="";toast(`Deleted Lead Group "${v.name}"`,()=>db.doc("views/"+v.id).set(strip(v)))}catch(err){toast("Couldn't delete Lead Group")}}return}
 });
 document.addEventListener("input",e=>{const t=e.target;
- if(t.dataset.gq!==undefined){gQ=t.value;const q=gQ.trim().toLowerCase();let n=0;document.querySelectorAll(".lists .gi").forEach(g=>{const hit=!q||g.dataset.gn.includes(q);g.hidden=!hit;if(hit)n++});document.querySelectorAll(".lists .gsep").forEach(x=>x.hidden=!!q);const no=document.querySelector("[data-gnone]");if(no){no.hidden=!!n;no.querySelector("span").textContent=gQ.trim()}return}
+ if(t.dataset.gq!==undefined){gQ=t.value;const q=gQ.trim().toLowerCase();let n=0;document.querySelectorAll(".lists .gi").forEach(g=>{const hit=!q||g.dataset.gn.includes(q);g.hidden=!hit;if(hit)n++});document.querySelectorAll(".lists .gsep").forEach(x=>x.hidden=!!q);const hl=document.querySelector("[data-ghlist]");if(hl){const hh=!!q&&[...hl.querySelectorAll(".gi")].some(g=>!g.hidden),op=gHidOpen||hh;hl.hidden=!op;const tg=document.querySelector("[data-ghtoggle]");if(tg){tg.setAttribute("aria-expanded",op);tg.firstElementChild.textContent=(op?"▾":"▸")+" Hidden"}}const no=document.querySelector("[data-gnone]");if(no){no.hidden=!!n;no.querySelector("span").textContent=gQ.trim()}return}
  if(t.dataset.colq!==undefined){colQ=t.value;const pos=t.selectionStart;render();const q=document.querySelector("[data-colq]");if(q){q.focus();try{q.setSelectionRange(pos,pos)}catch(x){}}return}
  if(t.dataset.stq!==undefined){stQ=t.value;const q=stQ.trim().toLowerCase();document.querySelectorAll("#stBox .strow").forEach(r=>{r.style.display=!q||r.dataset.stn.includes(q)?"":"none"});return}
  if(t.dataset.stname!==undefined){const r=draftSt[+t.dataset.stname];if(r){r.n=t.value;t.closest(".strow").dataset.stn=t.value.toLowerCase();const b=document.querySelector("[data-stsave]"),u=document.querySelector("[data-streset]");if(b)b.disabled=false;if(u)u.disabled=false}return}
@@ -1838,12 +1850,13 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.uact){try{await api("PATCH","/api/admin/users/"+t.dataset.uact,{active:t.checked});toast(t.checked?"User reactivated":"User deactivated")}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(t.dataset.rsu!==undefined){try{await api("PATCH","/api/admin/settings",{repsSeeUnassigned:t.checked});toast("Saved")}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(t.dataset.restore!==undefined&&t.files&&t.files[0]){try{const j=JSON.parse(await t.files[0].text());if(!j||!j.leads)throw 0;pending=j;location.hash="#leads";render();toast("File read. Click \"Load them now\" to add it.")}catch(err){toast("That isn't a CRM Ninja backup or Close import file")}t.value="";return}
+ if(t.dataset.gck!==undefined){t.checked?gSel.add(t.dataset.gck):gSel.delete(t.dataset.gck);render();return}
  if(t.dataset.gshow!==undefined){gShowOwner=t.checked;LS.set("gShowOwner",gShowOwner);render();return}
  if(t.dataset.gsort!==undefined&&t.value){const k=t.value,cmp=(a,b)=>(a.name||"").localeCompare(b.name||"",undefined,{sensitivity:"base"});
   /* dates: a Lead Group with no date (older ones) goes last; edited date falls back to the created date */
   const cd=v=>+v.createdAt||0,ed=v=>+v.updatedAt||+v.createdAt||0,byDate=(get,dir)=>(a,b)=>{const x=get(a),y=get(b);if(!x!==!y)return x?-1:1;return(x-y)*dir||cmp(a,b)};
   const S={za:(a,b)=>cmp(b,a),owner:(a,b)=>nm(a.createdBy).localeCompare(nm(b.createdBy))||cmp(a,b),cnew:byDate(cd,-1),cold:byDate(cd,1),enew:byDate(ed,-1),eold:byDate(ed,1)};
-  const L=views.slice().sort(S[k]||cmp);
+  const H=gHidden(),L=[...views.filter(v=>!H.has(v.id)).sort(S[k]||cmp),...orderedViews().filter(v=>H.has(v.id))];
   await writeOrder(L);render();toast({owner:"Sorted by owner",cnew:"Sorted by created date, newest first",cold:"Sorted by created date, oldest first",enew:"Sorted by edited date, newest first",eold:"Sorted by edited date, oldest first"}[k]||"Sorted by name");return}
  if(t.dataset.group!==undefined){const v=views.find(x=>x.id===t.value);F=v?normF(v.filter):blankF();activeList=v?v.id:"";$("q").value=F.q||"";LS.set("filter",F);sel.clear();render();return}
  if(t.dataset.frf!==undefined){const path=t.dataset.frf,d=fdef(t.value);if(!d)return;
