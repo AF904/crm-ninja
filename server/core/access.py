@@ -50,6 +50,12 @@ def field_rules():
     return out
 
 
+def hides_any(user, rules):
+    """Does this user have any custom field (lead or contact) they may not see?"""
+    r = rank(user)
+    return any(r < v for kind in ("lead", "contact") for (v, _) in rules[kind].values())
+
+
 def strip_hidden(user, data, rules=None):
     """Remove custom field values this user isn't allowed to see."""
     rules = rules or field_rules()

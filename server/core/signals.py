@@ -5,11 +5,15 @@ admin restores) goes through Record.save() or a delete, so these hooks see them 
 (bulk_create / bulk_update / queryset.update) skip the hooks: code that bulk-writes activities must call
 summary.refresh() itself, or run `manage.py rebuild_lead_summaries`.
 """
+import random
+from datetime import timedelta
+
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
+from django.utils import timezone
 
 from . import summary
-from .models import Record
+from .models import Gone, Record
 
 
 @receiver(pre_save, sender=Record)
@@ -30,5 +34,9 @@ def _saved(sender, instance, created, **kw):
 
 @receiver(post_delete, sender=Record)
 def _deleted(sender, instance, **kw):
+    # pages that already have this record drop it on their next sync (views.collection, "gone")
+    Gone.objects.create(collection=instance.collection, rid=instance.rid)
+    if random.random() < 0.01:  # now and then forget old ones: a page away longer than this reloads in full
+        Gone.objects.filter(at__lt=timezone.now() - timedelta(days=30)).delete()
     if instance.collection == "activities":
         summary.refresh({instance.lead_id})

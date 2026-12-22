@@ -91,6 +91,18 @@ class Record(models.Model):
         return f"{self.collection}/{self.rid} {self.data.get('name') or self.data.get('text') or ''}"[:120]
 
 
+class Gone(models.Model):
+    """A record that was deleted, kept for a while so pages that already have it are told to drop it
+    (instead of downloading the whole list again). Written by core/signals.py."""
+
+    collection = models.CharField(max_length=20)
+    rid = models.CharField(max_length=80)
+    at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["collection", "at"])]
+
+
 class Config(models.Model):
     """Organisation settings: stages, custom fields, contact fields, access options."""
 

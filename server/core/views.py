@@ -3,6 +3,8 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
+from django.db import connection
+from django.db.models.expressions import RawSQL
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
 from django.utils import timezone
@@ -12,7 +14,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from . import access
-from .models import AuditLog, Record, User
+from .models import AuditLog, Gone, Record, User
 
 COLLECTIONS = {"leads", "tasks", "activities", "views"}
 
@@ -120,11 +122,17 @@ def collection(request, collection):
         # The cursor steps back a few seconds so saves that were still finishing aren't missed.
         cursor = (timezone.now() - timedelta(seconds=5)).isoformat()
         total = qs.count()
+        gone = None
         if since:
             when = parse_datetime(since)
             if when is None:
                 return Response({"detail": "Bad 'since' time"}, status=400)
             qs = qs.filter(updated_at__gt=when)
+            # records deleted since the last look: the page drops them instead of reloading everything
+            gone = sorted(set(Gone.objects.filter(collection=collection, at__gt=when).values_list("rid", flat=True)))
+            if gone:  # deleted and then made again (undo): it comes back as a changed row instead
+                back = set(qs.filter(rid__in=gone).values_list("rid", flat=True))
+                gone = [g for g in gone if g not in back]
     elif collection == "activities":
         # The page no longer downloads every activity. It asks for one lead's timeline (?leads=a,b,c, at most
         # 200 ids), or a time window for Reports (?after=<ms>&slim=1: only the fields Reports counts).
@@ -141,9 +149,17 @@ def collection(request, collection):
             keep = ("type", "by", "at", "outcome")
             return Response([{"id": rid, "data": {k: d.get(k) for k in keep if k in d}}
                              for rid, d in qs.values_list("rid", "data").iterator(chunk_size=5000)])
+    rules = access.field_rules() if collection == "leads" else None
+    if connection.vendor == "postgresql" and not (rules and access.hides_any(request.user, rules)):
+        # speed: Postgres writes each row's JSON itself and the rows are joined as text, instead of
+        # Python decoding and re-encoding every lead (about 7 s -> well under 1 s at 60,000 leads)
+        rows = _json_rows(qs, collection == "leads")
+        if cursor is None:
+            return HttpResponse("[" + rows + "]", content_type="application/json")
+        tail = json.dumps({"count": total, "cursor": cursor, "full": not since, "gone": gone or []})
+        return HttpResponse('{"rows":[' + rows + "]," + tail[1:], content_type="application/json")
     if collection == "leads":
         # each lead carries its timeline summary as "_t" (core/summary.py); the server drops it again on save
-        rules = access.field_rules()
         out = []
         for r in qs.values("rid", "data", "meta").iterator(chunk_size=2000):
             d = access.strip_hidden(request.user, r["data"], rules)
@@ -154,7 +170,24 @@ def collection(request, collection):
         out = [{"id": r["rid"], "data": r["data"]} for r in qs.values("rid", "data").iterator(chunk_size=2000)]
     if cursor is None:
         return Response(out)
-    return Response({"rows": out, "count": total, "cursor": cursor, "full": not since})
+    return Response({"rows": out, "count": total, "cursor": cursor, "full": not since, "gone": gone or []})
+
+
+def _json_rows(qs, with_summary):
+    """All the records as one JSON text, {"id":..,"data":..} joined by commas, written by Postgres itself
+    (leads also carry "_t", their timeline summary). Text is spliced rather than JSON rebuilt: much quicker."""
+    t = Record._meta.db_table
+    data = f'"{t}"."data"::text'
+    if with_summary:
+        meta = f'"{t}"."meta"'
+        data = (f"CASE WHEN {meta} = '{{}}'::jsonb THEN {data} "
+                f"WHEN \"{t}\".\"data\" = '{{}}'::jsonb THEN '{{\"_t\": ' || {meta}::text || '}}' "
+                f"ELSE left({data}, -1) || ', \"_t\": ' || {meta}::text || '}}' END")
+    row = f"""'{{"id":' || to_json("{t}"."rid")::text || ',"data":' || {data} || '}}'"""
+    inner, params = qs.order_by().annotate(j=RawSQL(row, [])).values_list("j").query.sql_with_params()
+    with connection.cursor() as c:
+        c.execute(f"SELECT string_agg(x.j, ',') FROM ({inner}) x", params)
+        return c.fetchone()[0] or ""
 
 
 @api_view(["GET"])

@@ -2005,9 +2005,9 @@ function serverDb(uid){
  const persist=c=>{clearTimeout(saveT[c]);saveT[c]=setTimeout(()=>{const st=store[c];if(st&&st.cursor)localCopy.put(KEY+c,{json:JSON.stringify([...st.map]),cursor:st.cursor,at:Date.now()})},2000)};
  /* Leads, tasks, activities and Lead Groups: the first load gets everything, then every few seconds
     only what changed since the last look. The server also says how many records there should be;
-    if that doesn't match (something was deleted, or access changed) the whole list is loaded again.
-    A full reload also runs every 10 minutes as a safety net. */
- const store={},FULL_EVERY=10*60e3,_js=new WeakMap(),jsonOf=o=>{if(!o||typeof o!=="object")return JSON.stringify(o);let v=_js.get(o);if(v===undefined){v=JSON.stringify(o);_js.set(o,v)}return v};
+    The server also lists records deleted since then ("gone"), which are dropped here. If the count still
+    doesn't match (access changed) the whole list is loaded again; a full reload also runs every 6 hours as a safety net. */
+ const store={},FULL_EVERY=6*3600e3,_js=new WeakMap(),jsonOf=o=>{if(!o||typeof o!=="object")return JSON.stringify(o);let v=_js.get(o);if(v===undefined){v=JSON.stringify(o);_js.set(o,v)}return v};
  const emit=c=>{const m=store[c].map,snap={docs:[...m].map(([id,d])=>({id,data:()=>d}))};(subs[c]||[]).forEach(f=>f(snap))};
  const pullCol=async(c,force)=>{const st=store[c]=store[c]||{map:new Map(),cursor:"",lastFull:0,busy:false,again:false,forceNext:false,tried:false};
   if(st.busy){st.again=true;if(force)st.forceNext=true;return}st.busy=true;
@@ -2023,7 +2023,8 @@ function serverDb(uid){
    if(full){const old=st.map,m=new Map();changed=!st.lastFull||old.size!==j.rows.length;
     for(const x of j.rows){const o=old.get(x.id);if(o!==undefined&&jsonOf(o)===jsonOf(x.data))m.set(x.id,o);else{m.set(x.id,x.data);changed=true}}
     st.map=m;st.lastFull=Date.now()}
-   else{for(const x of j.rows){st.map.set(x.id,x.data)}changed=j.rows.length>0}
+   else{for(const x of j.rows){st.map.set(x.id,x.data)}changed=j.rows.length>0;
+    for(const id of j.gone||[])if(st.map.delete(id))changed=true}
    st.cursor=j.cursor;
    if(!full&&j.count!==st.map.size){st.again=st.forceNext=true;return}
    if(changed)emit(c);if(changed||full)persist(c)}
