@@ -3,7 +3,7 @@ import base64
 from datetime import datetime
 from email.utils import parseaddr
 
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import render as page
 from django.utils import timezone
@@ -708,7 +708,7 @@ def campaign(request, cid):
         rows = [{"id": e.id, "lead_id": e.lead_id, "email": e.email, "name": e.name, "status": e.status, "step": e.step,
                  "next_at": ts(e.next_at), "note": e.note, "opens": getattr(last.get(e.id), "opens", 0),
                  "clicks": getattr(last.get(e.id), "clicks", 0)} for e in recips]
-        return Response({**camp_json(c, u), "recipients": rows, "senders": engine.sender_breakdown(c)})
+        return Response({**camp_json(c, u), "recipients": rows, "senders": engine.sender_breakdown(c), "group_counts": group_counts(c)})
     if not (c.owner_id == u.id or u.is_admin_role):
         return deny("Only the person who made this campaign, or an admin, can change it.")
     if request.method == "DELETE":
@@ -721,6 +721,43 @@ def campaign(request, cid):
         return deny("Only managers and admins can send blasts.")
     save_camp(c, request.data, u)
     return Response(camp_json(c, u))
+
+
+def group_counts(c):
+    """Per Lead Group (by name): people in the campaign now, and how many of them have already been sent an email."""
+    out = {}
+    for row in Enrollment.objects.filter(campaign=c).exclude(source="").values("source").annotate(n=Count("id")):
+        out[row["source"]] = {"people": row["n"], "sent": 0}
+    sent = (Message.objects.filter(campaign=c, folder="sent", enrollment__isnull=False).exclude(enrollment__source="")
+            .values("enrollment__source").annotate(n=Count("enrollment", distinct=True)))
+    for row in sent:
+        out.setdefault(row["enrollment__source"], {"people": 0, "sent": 0})["sent"] = row["n"]
+    return out
+
+
+def remove_group(c, gid, name):
+    """Take a Lead Group out of a campaign. People from it who were never sent anything leave the campaign;
+    anyone already emailed stays (their send history is kept) but gets nothing more. Queued emails are dropped."""
+    aud = c.audience if isinstance(c.audience, dict) else {}
+    groups = [g for g in aud.get("groups") or [] if isinstance(g, dict)]
+    g = next((g for g in groups if gid and g.get("id") == gid), None) or next((g for g in groups if g.get("name") == name), None)
+    name = (g or {}).get("name") or name
+    if not name:
+        return None
+    people = Enrollment.objects.filter(campaign=c, source=name)
+    Message.objects.filter(campaign=c, enrollment__in=people, folder__in=["outbox", "scheduled"]).delete()
+    emailed = set(Message.objects.filter(campaign=c, enrollment__in=people).exclude(folder__in=["outbox", "scheduled", "draft"])
+                  .values_list("enrollment_id", flat=True))
+    emailed |= set(people.filter(status__in=["done", "replied", "unsubscribed", "bounced"]).values_list("pk", flat=True))
+    kept = people.filter(pk__in=emailed)
+    stopped = kept.filter(status="active").update(status="stopped", note="Lead Group removed", next_at=None)
+    removed, _ = people.exclude(pk__in=emailed).delete()
+    if g:
+        groups.remove(g)
+        aud["groups"] = groups
+        c.audience = aud
+        c.save(update_fields=["audience"])
+    return {"removed": removed, "kept": len(emailed), "stopped": stopped, "group": name}
 
 
 def note_source(c, src, added, allc):
@@ -890,6 +927,11 @@ def campaign_action(request, cid):
         Message.objects.filter(campaign=c, folder__in=["outbox", "scheduled"]).delete()
     elif act == "remove":
         Enrollment.objects.filter(campaign=c, pk__in=request.data.get("ids") or []).update(status="stopped", note="Removed", next_at=None)
+    elif act == "removegroup":  # {group: id, name}: take a whole Lead Group out (see remove_group)
+        r = remove_group(c, str(request.data.get("group") or ""), str(request.data.get("name") or ""))
+        if r is None:
+            return deny("That Lead Group isn't in this campaign.", 400)
+        return Response({**camp_json(c, u), **r})
     else:
         return deny("Can't do that now.", 400)
     c.save(update_fields=["status"])

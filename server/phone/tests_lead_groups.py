@@ -57,6 +57,19 @@ class LeadGroupTests(TestCase):
         self.assertEqual(sorted(DialerLead.objects.values_list("lead_id", flat=True)), ["A2", "B1"])
         self.assertEqual([g["id"] for g in r["leadGroups"]], ["g2"])
 
+    def test_removing_a_group_keeps_call_history(self):
+        from phone.models import Call
+        self.add([{"id": "g1", "name": "Scrape 4", "leadIds": ["A1", "A2"]}])
+        dl = DialerLead.objects.get(lead_id="A1")
+        dl.status = "done"
+        dl.save()
+        call = Call.objects.create(campaign=self.camp, dialer_lead=dl, lead_id="A1", direction="out")
+        r = self.c.post(f"/api/dialer/campaigns/{self.camp.id}/action", {"action": "removegroup", "group": "g1"}, format="json").json()
+        self.assertEqual(r["removed"], 2)
+        self.assertEqual(r["leadGroups"], [])
+        call.refresh_from_db()
+        self.assertEqual((call.lead_id, call.dialer_lead_id), ("A1", None))
+
     def test_old_single_list_body_still_works(self):
         r = self.c.post(f"/api/dialer/campaigns/{self.camp.id}/leads", {"leadIds": ["A1", "B1"]}, format="json").json()
         self.assertEqual(r["added"], 2)
