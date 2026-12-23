@@ -708,7 +708,10 @@ function matches(l,f){const c=compileF(f);
 }
 /* speed: the filtered list is kept until the leads, tasks, activity, settings or filter change (or a minute passes, for "in the last N days") */
 let _flK=[],_flV=[];
-const filtered=()=>{const k=[leads,tasks,actRev,cfg,JSON.stringify(F),Math.floor(Date.now()/6e4)];if(!sameKey(_flK,k)){_flK=k;_flV=leads.filter(l=>matches(l,F))}return _flV.slice()};
+/* the part of a filter that does something: rows still being filled in are left out, so adding one doesn't recheck every lead */
+const effRules=rs=>(rs||[]).map(r=>{if(r&&r.g){const x=effRules(r.rules);return x.length?{g:1,mode:x.length>1?r.mode:"and",rules:x}:null}return cRule(r)?r:null}).filter(Boolean);
+const effKey=f=>{const R=effRules(f.rules);return JSON.stringify([f.q,f.ids,R.length>1?f.mode:"and",R])};
+const filtered=()=>{const k=[leads,tasks,actRev,cfg,effKey(F),Math.floor(Date.now()/6e4)];if(!sameKey(_flK,k)){_flK=k;_flV=leads.filter(l=>matches(l,F))}return _flV.slice()};
 let _soK=[],_soV=[];
 function sortedLeads(){const L0=filtered(),nk=sortK==="owner"||sortK==="createdBy"?Object.keys(names).length:0,k=[_flV,sortK,sortD,nk];
  if(!sameKey(_soK,k)){_soK=k;const emp=v=>v===""||v===null||v===undefined;
@@ -731,10 +734,10 @@ function setF(patch){F={...F,...patch};LS.set("filter",F);sel.clear();render()}
 /* filter builder: editing F always makes a new object */
 const fPath=(root,path)=>{const ix=String(path).split(".").map(Number);let arr=root.rules,r=null;for(let i=0;i<ix.length;i++){r=arr[ix[i]];if(!r)return{};if(i<ix.length-1)arr=r.rules||[]}return{arr,i:ix[ix.length-1],r}};
 const fLevel=(root,prefix)=>prefix===""||prefix==null?root:fPath(root,prefix).r;
-function editF(fn,keep){const n=JSON.parse(JSON.stringify(F));fn(n);
+function editF(fn,keep){const n=JSON.parse(JSON.stringify(F)),was=effKey(F),on0=filterOn(),nSel=sel.size;fn(n);
  const prune=rs=>rs.filter(r=>!r.g||(r.rules=prune(r.rules||[])).length);n.rules=prune(n.rules);
  const a=document.activeElement,ka=keep&&a&&(a.dataset.frv!=null?"data-frv":a.dataset.frv2!=null?"data-frv2":""),kp=ka&&a.getAttribute(ka);let ss=null;try{ss=ka?a.selectionStart:null}catch(e){}
- F=n;LS.set("filter",F);sel.clear();render();
+ F=n;LS.set("filter",F);sel.clear();renderFilter(nSel>0||on0!==filterOn()||was!==effKey(F));
  if(ka){const el=document.querySelector(`[${ka}="${kp}"]`);if(el){el.focus();try{if(ss!=null)el.setSelectionRange(ss,ss)}catch(e){}}}}
 function fieldSel(r,path){const L=fdefs(),top=L.filter(d=>!d.grp),grps=[...new Set(L.filter(d=>d.grp).map(d=>d.grp))];
  const o=d=>`<option value="${esc(d.k)}" ${d.k===r.f?"selected":""}>${esc(d.n)}</option>`;
@@ -956,7 +959,7 @@ function renderList(M){_rowGen++;
 function listState(){const L=sortedLeads();
  navIds=L.map(l=>l.id);
  const visSel=L.filter(l=>sel.has(l.id));
- const pk=JSON.stringify([activeList,F,sortK,sortD]);if(pk!==pageKey){pageKey=pk;listPage=0}
+ const pk=JSON.stringify([activeList,effKey(F),sortK,sortD]);if(pk!==pageKey){pageKey=pk;listPage=0}
  const pages=Math.max(1,Math.ceil(L.length/pageSize));if(listPage>=pages)listPage=pages-1;
  return {L,visSel,pages,P:L.slice(listPage*pageSize,(listPage+1)*pageSize)}}
 function rowsHTML(R){const C=curCols(),m=colMeta();return R.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")}
@@ -984,10 +987,18 @@ function renderListBody(){const B=document.querySelector("[data-lbody]");if(view
  const sc=B.querySelector(".scroll"),sl=sc?sc.scrollLeft:0;
  stats();const {L,visSel,pages,P}=listState(),gen=++_rowGen;B.innerHTML=listBodyHTML(L,visSel,pages,P,FIRST_ROWS);moreRows(P.slice(FIRST_ROWS),gen,700);
  const s2=B.querySelector(".scroll");if(s2)s2.scrollLeft=sl;
+ syncFilterBits()}
+/* the small parts outside the table that follow the filter: its buttons, the search label, the "changed" dot, "All leads" */
+function syncFilterBits(){
  const fb=document.querySelector("[data-fbtns]");if(fb)fb.innerHTML=fBtnsHTML();
  const fq=document.querySelector("[data-fq]");if(fq)fq.innerHTML=F.q?`<span class="lab">Search: “${esc(F.q)}”</span>`:"";
  const g=activeGroup(),gb=g&&document.querySelector(`.lists [data-list="${CSS.escape(g.id)}"] > span`);
  if(gb){const lastT=[...gb.childNodes].filter(n=>n.nodeType===3).pop();if(lastT)lastT.textContent=lastT.textContent.replace(/ •$/,"")+(groupDirty()?" •":"")}}
+/* speed: adding, removing or changing a filter row redraws only the filter bar, plus the lead table when the matching leads can change
+   (a new, still empty row changes nothing). The sidebar stays as it is. */
+function renderFilter(body){const b=document.querySelector("#main .fbar");if(view!=="leads"||!b||!document.querySelector("[data-lbody]")){render();return}
+ b.outerHTML=filterBar();if(body)renderListBody();else syncFilterBits();
+ const al=document.querySelector('.lists [data-list=""]');if(al)al.setAttribute("aria-pressed",String(!activeList&&!filterOn()))}
 /* set the filter without a full redraw (used while typing) */
 function setFLight(n){F=n;LS.set("filter",F);sel.clear();renderListBody()}
 /* paging: only one page of rows is drawn at a time */
