@@ -837,14 +837,15 @@ async function loadPending(){
  loadingImp=false;render();
 }
 
+function fBtnsHTML(){const g=activeGroup();return `${filterOn()?`<button class="ghost sm" data-clear>Clear filters</button>`:""}${g&&groupDirty()?`<button class="sm pri" data-updgroup>Update "${esc(g.name)}"</button>`:""}<button class="sm" data-savelist>Save as Lead Group</button>`}
 function filterBar(){
  const g=activeGroup();
  return `<div class="fbar" role="group" aria-label="Filters">
  <select data-group data-search aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${(()=>{const S=gStars(),H=gHidden(),L=starredFirst(orderedViews()),o=v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${S.has(v.id)?"★ ":""}${esc(v.name)}</option>`,hid=L.filter(v=>H.has(v.id));return L.filter(v=>!H.has(v.id)).map(o).join("")+(hid.length?`<optgroup label="Hidden">${hid.map(o).join("")}</optgroup>`:"")})()}</select>
  ${F.ids?`<span class="lab" title="This Lead Group is a fixed list of leads">Fixed list · ${idSet(F.ids).size}</span>`:""}
- ${F.q?`<span class="lab">Search: “${esc(F.q)}”</span>`:""}
+ <span data-fq style="display:contents">${F.q?`<span class="lab">Search: “${esc(F.q)}”</span>`:""}</span>
  <button class="sm" data-fadd="">+ Add filter</button>${F.rules.length?`<button class="sm ghost" data-faddg>+ Add group</button>`:""}
- <span class="fsp"></span>${filterOn()?`<button class="ghost sm" data-clear>Clear filters</button>`:""}${g&&groupDirty()?`<button class="sm pri" data-updgroup>Update "${esc(g.name)}"</button>`:""}<button class="sm" data-savelist>Save as Lead Group</button>
+ <span class="fsp"></span><span data-fbtns style="display:contents">${fBtnsHTML()}</span>
  ${F.rules.length?`<div class="frules">${rulesHTML(F.rules,F.mode,"")}</div>`:""}
  </div>`;
 }
@@ -937,13 +938,8 @@ function gShownIds(){return [...document.querySelectorAll(".lists .gi[data-gid]"
 function syncGSel(){document.querySelectorAll(".lists [data-gck]").forEach(c=>{c.checked=gSel.has(c.dataset.gck)});
  const b=document.querySelector(".lists [data-gbar]");if(b)b.innerHTML=gBarHTML(gHidden());
  const a=document.querySelector(".lists [data-gall]");if(a){const ids=gShownIds(),n=ids.filter(id=>gSel.has(id)).length;a.checked=!!ids.length&&n===ids.length;a.indeterminate=n>0&&n<ids.length}}
-function renderList(M){
- const L=sortedLeads();
- navIds=L.map(l=>l.id);
- const visSel=L.filter(l=>sel.has(l.id));
- const pk=JSON.stringify([activeList,F,sortK,sortD]);if(pk!==pageKey){pageKey=pk;listPage=0}
- const pages=Math.max(1,Math.ceil(L.length/pageSize));if(listPage>=pages)listPage=pages-1;
- const P=L.slice(listPage*pageSize,(listPage+1)*pageSize);
+function renderList(M){_rowGen++;
+ const {L,visSel,pages,P}=listState();
  const gH=gHidden(),all=starredFirst(orderedViews()),list=all.filter(v=>!gH.has(v.id)),hidL=all.filter(v=>gH.has(v.id)),gS=gStars(),gq=gQ.trim().toLowerCase(),gHit=v=>!gq||(v.name||"").toLowerCase().includes(gq);resolveNames(all.map(v=>v.createdBy));gSel=new Set([...gSel].filter(id=>views.some(v=>v.id===id)));
  const gRow=v=>gRowHTML(v,gS,gHit),nStar=list.filter(v=>gS.has(v.id)).length,selH=[...gSel].filter(id=>gH.has(id)).length,selV=gSel.size-selH,hidOpen=gHidOpen||(!!gq&&hidL.some(gHit));
  M.innerHTML=`<div class="lwrap"><aside class="lists"><div class="ghead"><h3>Lead Groups</h3>${list.length>1?`<select data-gsort data-search aria-label="Sort Lead Groups"><option value="">Sort…</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="owner">Owner</option><option value="cnew">Created date: newest first</option><option value="cold">Created date: oldest first</option><option value="enew">Edited date: newest first</option><option value="eold">Edited date: oldest first</option></select>`:""}</div>
@@ -955,18 +951,45 @@ function renderList(M){
   ${hidL.length?`<button type="button" class="ghtog" data-ghtoggle aria-expanded="${hidOpen}"><span>${hidOpen?"▾":"▸"} Hidden</span><span>${hidL.length}</span></button><div class="ghlist" data-ghlist ${hidOpen?"":"hidden"}>${hidL.map(gRow).join("")}</div>`:""}
   ${all.length>1?`<p class="empty" data-gnone ${all.some(gHit)?"hidden":""}>No Lead Groups match “<span>${esc(gQ.trim())}</span>”</p>`:""}
   ${all.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
- </aside><div>${filterBar()}
- <div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button>${L.length&&canBulk()?`<button class="sm" data-bulkedit title="Change one field on ${visSel.length?"the checked leads":"every lead shown"}">✎ Bulk edit (${(visSel.length||L.length).toLocaleString()}${visSel.length?" checked":""})</button>`:""}${serverMode&&window.PhoneUI&&L.length?`<button class="sm pri" data-qcall title="Call these leads one after another, in this order">📞 Start calling${visSel.length?` (${visSel.length} selected)`:""}</button>`:""}<span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
+ </aside><div>${filterBar()}<div data-lbody>${listBodyHTML(L,visSel,pages,P)}</div></div></div>`;
+}
+function listState(){const L=sortedLeads();
+ navIds=L.map(l=>l.id);
+ const visSel=L.filter(l=>sel.has(l.id));
+ const pk=JSON.stringify([activeList,F,sortK,sortD]);if(pk!==pageKey){pageKey=pk;listPage=0}
+ const pages=Math.max(1,Math.ceil(L.length/pageSize));if(listPage>=pages)listPage=pages-1;
+ return {L,visSel,pages,P:L.slice(listPage*pageSize,(listPage+1)*pageSize)}}
+function rowsHTML(R){const C=curCols(),m=colMeta();return R.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")}
+/* speed: with 500 or 1000 rows per page, drawing every row took seconds on each pause in typing.
+   While typing, the first rows are drawn at once and the rest are added in small batches after typing stops;
+   typing again drops the batches still waiting. */
+const FIRST_ROWS=100,ROW_BATCH=100;let _rowGen=0;
+function moreRows(rest,gen,wait){if(!rest.length)return;setTimeout(()=>{if(gen!==_rowGen)return;const tb=document.querySelector("[data-lbody] .ltab tbody");if(!tb)return;
+ tb.insertAdjacentHTML("beforeend",rowsHTML(rest.slice(0,ROW_BATCH)));moreRows(rest.slice(ROW_BATCH),gen,0)},wait)}
+function listBodyHTML(L,visSel,pages,P,first){
+ return `<div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button>${L.length&&canBulk()?`<button class="sm" data-bulkedit title="Change one field on ${visSel.length?"the checked leads":"every lead shown"}">✎ Bulk edit (${(visSel.length||L.length).toLocaleString()}${visSel.length?" checked":""})</button>`:""}${serverMode&&window.PhoneUI&&L.length?`<button class="sm pri" data-qcall title="Call these leads one after another, in this order">📞 Start calling${visSel.length?` (${visSel.length} selected)`:""}</button>`:""}<span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
  ${visSel.length?`<div class="bulk"><b>${visSel.length} selected</b>
   <select id="bStage" aria-label="Move to stage">${stageOpts("","Move to stage…")}</select>
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
   <input id="bTag" list="tagList" placeholder="Tag" style="width:130px;min-height:36px;font-size:14px" aria-label="Tag"><button class="sm" data-btag="add">Add tag</button><button class="sm ghost" data-btag="rm">Remove tag</button>
   ${serverMode?`<button class="sm" data-bemail>✉ Email…</button><button class="sm" data-bsms>💬 Text…</button><button class="sm" data-bdial>📞 Add to dialer…</button>`:""}<button class="sm danger" data-bdel>Delete</button><button class="sm ghost" data-bnone>Clear selection</button></div>`:""}
  ${(()=>{const C=curCols(),m=colMeta(),tw=44+90+C.reduce((s2,c)=>s2+c.w,0);return `<div class="scroll"><table class="stack ltab" style="width:${tw}px;min-width:100%"><colgroup><col style="width:44px">${C.map(c=>`<col data-colw="${esc(c.k)}" style="width:${c.w}px">`).join("")}<col style="width:90px"></colgroup><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${C.map(c=>`<th draggable="true" data-col="${esc(c.k)}" title="Click to sort · drag to move · drag the right edge to resize"><button data-sort="${esc(c.k)}" aria-sort="${sortK===c.k?(sortD>0?"ascending":"descending"):"none"}">${esc(m[c.k].n)}<span class="si${sortK===c.k?" on":""}" aria-hidden="true">${sortK===c.k?(sortD>0?"▲":"▼"):"⇅"}</span></button><span class="crz" data-crz="${esc(c.k)}" aria-hidden="true"></span></th>`).join("")}<th></th></tr></thead>`})()}
- <tbody>${(()=>{const C=curCols(),m=colMeta();return P.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")})()}</tbody></table></div>
+ <tbody>${rowsHTML(first==null?P:P.slice(0,first))}</tbody></table></div>
  ${pagerHTML(L.length,pages)}
- ${L.length?"":`<p class="empty">No leads match these filters.</p>`}</div></div>`;
+ ${L.length?"":`<p class="empty">No leads match these filters.</p>`}`;
 }
+/* speed: typing in a filter box or the search box redraws only the lead table, its count and the filter buttons.
+   The sidebar, the filter bar and the box being typed in stay as they are (a full redraw rebuilt the whole page on every pause). */
+function renderListBody(){const B=document.querySelector("[data-lbody]");if(view!=="leads"||!B){render();return}
+ const sc=B.querySelector(".scroll"),sl=sc?sc.scrollLeft:0;
+ stats();const {L,visSel,pages,P}=listState(),gen=++_rowGen;B.innerHTML=listBodyHTML(L,visSel,pages,P,FIRST_ROWS);moreRows(P.slice(FIRST_ROWS),gen,700);
+ const s2=B.querySelector(".scroll");if(s2)s2.scrollLeft=sl;
+ const fb=document.querySelector("[data-fbtns]");if(fb)fb.innerHTML=fBtnsHTML();
+ const fq=document.querySelector("[data-fq]");if(fq)fq.innerHTML=F.q?`<span class="lab">Search: “${esc(F.q)}”</span>`:"";
+ const g=activeGroup(),gb=g&&document.querySelector(`.lists [data-list="${CSS.escape(g.id)}"] > span`);
+ if(gb){const lastT=[...gb.childNodes].filter(n=>n.nodeType===3).pop();if(lastT)lastT.textContent=lastT.textContent.replace(/ •$/,"")+(groupDirty()?" •":"")}}
+/* set the filter without a full redraw (used while typing) */
+function setFLight(n){F=n;LS.set("filter",F);sel.clear();renderListBody()}
 /* paging: only one page of rows is drawn at a time */
 let listPage=0,pageKey="",pageSize=+LS.get("pageSize",100)||100;
 function pagerHTML(n,pages){if(n<=100&&pageSize>=100)return"";const a=listPage*pageSize+1,b=Math.min(n,(listPage+1)*pageSize);
@@ -1755,7 +1778,7 @@ $("textAll").onclick=()=>{if(!cur||!window.PhoneUI)return;if(formDirty){toast("S
  const l=leads.find(x=>x.id===cur.id)||cur;if(!PhoneUI.leadNums(l).length){toast("This lead has no phone numbers.");return}PhoneUI.bulkText([cur.id],{allNumbers:true})};
 $("addContact").onclick=()=>{$("fContacts").insertAdjacentHTML("beforeend",contactRow({},"new"));$("fContacts").lastElementChild.querySelector("input").focus()};
 $("q").value=F.q||"";
-let qt=0;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{setF({q:e.target.value.trim()});if(view==="tasks"||view==="settings")location.hash="#leads"},150)});
+let qt=0;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{const q=e.target.value.trim();if(view==="leads"&&!!q===!!F.q)setFLight({...F,q});else setF({q});if(view==="tasks"||view==="settings")location.hash="#leads"},150)});
 $("dPrev").onclick=()=>stepLead(-1);$("dNext").onclick=()=>stepLead(1);
 $("f").addEventListener("input",markDirty);$("f").addEventListener("change",markDirty);
 document.addEventListener("keydown",e=>{if(!$("drawer").classList.contains("open")||!cur||e.ctrlKey||e.metaKey||e.altKey)return;const t=e.target;
@@ -1897,7 +1920,7 @@ document.addEventListener("input",e=>{const t=e.target;
  if(t.dataset.xn!==undefined)draftCF[+t.dataset.xn].n=t.value;
  if(t.dataset.xo!==undefined)draftCF[+t.dataset.xo].options=t.value.split(",").map(s=>s.trim()).filter(Boolean);
  if(t.dataset.frv!==undefined||t.dataset.frv2!==undefined){const two=t.dataset.frv2!==undefined,path=two?t.dataset.frv2:t.dataset.frv,val=t.value;clearTimeout(qt);
-  qt=setTimeout(()=>editF(n=>{const {r}=fPath(n,path);if(r)r[two?"v2":"v"]=val},true),t.type==="date"?0:350)}
+  qt=setTimeout(()=>{const n=JSON.parse(JSON.stringify(F)),{r}=fPath(n,path);if(!r)return;r[two?"v2":"v"]=val;setFLight(n)},t.type==="date"?0:300)}
 });
 document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.pgsize!==undefined){pageSize=+t.value||100;LS.set("pageSize",pageSize);listPage=0;render();return}
