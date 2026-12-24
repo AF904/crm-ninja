@@ -603,15 +603,24 @@ const actCount=l=>serverMode?((l._t&&l._t.n)||0):acts.filter(a=>a.leadId===l.id)
 let _idsK="",_idsS=new Set();const idSet=k=>{if(k!==_idsK){_idsK=k;_idsS=new Set(k.split(","))}return _idsS};
 const DAY=864e5;
 const FOPS={
- text:[["contains","contains"],["ncontains","doesn't contain"],["is","is"],["isnot","is not"],["empty","is empty"],["nempty","is not empty"]],
+ text:[["contains","contains"],["ncontains","doesn't contain"],["bw","has words starting with"],["nbw","has no words starting with"],["fw","has the whole words"],["nfw","doesn't have the whole words"],["is","is"],["isnot","is not"],["empty","is empty"],["nempty","is not empty"]],
  num:[["eq","="],["ne","≠"],["gt",">"],["gte","≥"],["lt","<"],["lte","≤"],["between","between"],["empty","is empty"],["nempty","is not empty"]],
- date:[["last","in the last"],["notlast","not in the last"],["ago","more than"],["before","before"],["after","after"],["on","on"],["between","between"],["never","never / empty"],["nempty","any time"]],
+ date:[["last","in the last"],["notlast","not in the last"],["period","is in"],["nperiod","is not in"],["ago","more than"],["before","before"],["after","after"],["on","on"],["between","between"],["never","never / empty"],["nempty","any time"]],
  choice:[["any","is any of"],["none","is none of"],["empty","is empty"],["nempty","is not empty"]],
  task:[["overdue","has an overdue task"],["open","has an open task"],["none","has no open task"]]};
 /* the operators that are just "not" another one */
-const FNEG={ncontains:"contains",isnot:"is",empty:"nempty",never:"nempty",ne:"eq",none:"any",notlast:"last"};
+const FNEG={ncontains:"contains",nbw:"bw",nfw:"fw",isnot:"is",empty:"nempty",never:"nempty",ne:"eq",none:"any",notlast:"last",nperiod:"period"};
+/* date periods, the same ones Close Smart Views use; weeks start on Monday */
+const PERIODS=[["today","Today"],["yesterday","Yesterday"],["this-week","This week"],["last-week","Last week"],["this-month","This month"],["last-month","Last month"],["this-quarter","This quarter"],["last-quarter","Last quarter"],["this-year","This year"],["last-year","Last year"]];
+function periodRange(p){const d=new Date();d.setHours(0,0,0,0);const y=d.getFullYear(),m=d.getMonth(),q=m-m%3,wd=(d.getDay()+6)%7,D=(Y,M,dd)=>new Date(Y,M,dd).getTime();
+ switch(p){case"today":return[d.getTime(),d.getTime()+DAY];case"yesterday":return[d.getTime()-DAY,d.getTime()];
+  case"this-week":{const a=D(y,m,d.getDate()-wd);return[a,D(y,m,d.getDate()-wd+7)]}case"last-week":return[D(y,m,d.getDate()-wd-7),D(y,m,d.getDate()-wd)];
+  case"this-month":return[D(y,m,1),D(y,m+1,1)];case"last-month":return[D(y,m-1,1),D(y,m,1)];
+  case"this-quarter":return[D(y,q,1),D(y,q+3,1)];case"last-quarter":return[D(y,q-3,1),D(y,q,1)];
+  case"this-year":return[D(y,0,1),D(y+1,0,1)];case"last-year":return[D(y-1,0,1),D(y,0,1)]}return null}
+const words=x=>String(x??"").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 /* what kind of value box an operator needs */
-const vKind=(t,op)=>["empty","nempty","never"].includes(op)||t==="task"?"none":t==="choice"?"list":t==="date"?(["last","notlast","ago"].includes(op)?"days":op==="between"?"dates":"date"):op==="between"?"range":"one";
+const vKind=(t,op)=>["empty","nempty","never"].includes(op)||t==="task"?"none":t==="choice"?"list":t==="date"?(["period","nperiod"].includes(op)?"period":["last","notlast","ago"].includes(op)?"days":op==="between"?"dates":"date"):op==="between"?"range":"one";
 let _fdK=null,_fdM=null,_fdL=null;
 function fdefs(){fieldIndex();const key=catKey();if(_fdL&&sameKey(_fdK,key))return _fdL;_fdK=key;
  const X=extraKeys(),xt=t=>t==="num"?"num":t==="date"?"date":"text",flat=a=>a.flat(2);
@@ -679,12 +688,15 @@ function cRule(r){if(!r||!r.f)return null;const d=fdef(r.f);if(!d)return null;
  const nonEmpty=d.t==="date"?x=>ms(x)>0:x=>!(x===undefined||x===null||x===""||(d.z&&!+x));let t=null;
  if(op==="nempty")t=nonEmpty;
  else if(d.t==="text"){const q=String(r.v??"").trim().toLowerCase();if(!q)return null;const dq=q.replace(/\D/g,""),dig=d.ph&&dq.length>=3,Q=dig?dq:q,norm=dig?x=>String(x??"").replace(/\D/g,""):x=>String(x??"").toLowerCase();
-  t=op==="contains"?x=>norm(x).includes(Q):op==="is"?x=>norm(x).trim()===Q:null}
+  if(op==="bw"||op==="fw"){const qw=words(q);if(!qw.length)return null;const full=op==="fw";
+   t=x=>{const xw=words(x);return qw.every(w=>xw.some(v=>full?v===w:v.startsWith(w)))}}
+  else t=op==="contains"?x=>norm(x).includes(Q):op==="is"?x=>norm(x).trim()===Q:null}
  else if(d.t==="num"){const a=parseFloat(r.v),b=parseFloat(r.v2),n=d.z?x=>+x||0:x=>x===""||x==null?NaN:+x;
   if(op==="between"){if(isNaN(a)||isNaN(b))return null;const lo=Math.min(a,b),hi=Math.max(a,b);t=x=>{const v=n(x);return v>=lo&&v<=hi}}
   else{if(isNaN(a))return null;t={eq:x=>n(x)===a,gt:x=>n(x)>a,gte:x=>n(x)>=a,lt:x=>n(x)<a,lte:x=>n(x)<=a}[op]||null}}
  else if(d.t==="date"){const day=s=>s?new Date(s+"T00:00").getTime():NaN;
-  if(op==="last"||op==="ago"){const n=parseFloat(r.v);if(!(n>=0))return null;const c=Date.now()-n*DAY;t=op==="last"?x=>{const m=ms(x);return m>0&&m>=c}:x=>{const m=ms(x);return m>0&&m<c}}
+  if(op==="period"){const rg=periodRange(r.v);if(!rg)return null;const[a,b]=rg;t=x=>{const m=ms(x);return m>=a&&m<b}}
+  else if(op==="last"||op==="ago"){const n=parseFloat(r.v);if(!(n>=0))return null;const c=Date.now()-n*DAY;t=op==="last"?x=>{const m=ms(x);return m>0&&m>=c}:x=>{const m=ms(x);return m>0&&m<c}}
   else{let a=day(r.v),b=op==="between"?day(r.v2):a;if(isNaN(a)||isNaN(b))return null;if(a>b)[a,b]=[b,a];
    t=op==="before"?x=>{const m=ms(x);return m>0&&m<a}:op==="after"?x=>ms(x)>=a+DAY:(op==="on"||op==="between")?x=>{const m=ms(x);return m>=a&&m<b+DAY}:null}}
  else if(d.t==="choice"){const V=Array.isArray(r.v)?r.v:[];if(!V.length)return null;const S=new Set(V),open=S.has("_open");t=x=>S.has(x??"")||(open&&stg(x).t==="open")}
@@ -748,6 +760,7 @@ function ruleHTML(r,path){const d=fdef(r.f);
  const nt=d.t==="num"?"number":"text",inp=(a,val,ph,t)=>`<input data-${a}="${path}" type="${t||nt}" value="${val}" placeholder="${ph||"value"}" aria-label="${ph||"Value"}"${t==="number"||nt==="number"?' step="any"':""}>`;
  const val=k==="none"?"":k==="list"?`<button type="button" class="fpick" data-fpick="${path}" aria-label="Choose values">${esc(choiceLabel(d,r.v))} ▾</button>`
   :k==="days"?`${inp("frv",v,"days","number")}<span class="lab">days${r.op==="ago"?" ago":""}</span>`
+  :k==="period"?`<select data-frv="${path}" aria-label="Period">${PERIODS.map(([o,n])=>`<option value="${o}" ${o===r.v?"selected":""}>${n}</option>`).join("")}</select>`
   :k==="date"?inp("frv",v,"date","date"):k==="dates"?`${inp("frv",v,"from","date")}<span class="lab">and</span>${inp("frv2",v2,"to","date")}`
   :k==="range"?`${inp("frv",v,"min")}<span class="lab">and</span>${inp("frv2",v2,"max")}`:inp("frv",v);
  return `${fieldSel(r,path)}${opSel}${val}`}
@@ -842,7 +855,7 @@ function filterBar(){
  const g=activeGroup();
  return `<div class="fbar" role="group" aria-label="Filters">
  <select data-group data-search aria-label="Lead Group" style="font-weight:700;border-color:var(--yel)"><option value="">All leads</option>${(()=>{const S=gStars(),H=gHidden(),L=starredFirst(orderedViews()),o=v=>`<option value="${esc(v.id)}" ${v.id===activeList?"selected":""}>${S.has(v.id)?"★ ":""}${esc(v.name)}</option>`,hid=L.filter(v=>H.has(v.id));return L.filter(v=>!H.has(v.id)).map(o).join("")+(hid.length?`<optgroup label="Hidden">${hid.map(o).join("")}</optgroup>`:"")})()}</select>
- ${F.ids?`<span class="lab" title="This Lead Group is a fixed list of leads">Fixed list · ${idSet(F.ids).size}</span>`:""}
+ ${F.ids?`<span class="lab" title="This Lead Group is a fixed list of leads: only these leads can show, so new leads never join it, even when they match the filters">Fixed list · ${idSet(F.ids).size} <button class="ghost sm" data-dropids title="Remove the fixed list so the filters pick up every matching lead, including new ones" aria-label="Remove fixed list">✕</button></span>`:""}
  <span data-fq style="display:contents">${F.q?`<span class="lab">Search: “${esc(F.q)}”</span>`:""}</span>
  <button class="sm" data-fadd="">+ Add filter</button>${F.rules.length?`<button class="sm ghost" data-faddg>+ Add group</button>`:""}
  <span class="fsp"></span><span data-fbtns style="display:contents">${fBtnsHTML()}</span>
@@ -1860,6 +1873,7 @@ document.addEventListener("click",async e=>{
  const fpk=t.closest("[data-fpick]");if(fpk){const path=fpk.dataset.fpick;if(mpPath===path){mpClose();return}mpClose();const b=document.querySelector(`[data-fpick="${path}"]`);if(b)mpOpen(b,path);return}
  if(t.closest("[data-updgroup]")){const g=activeGroup();if(g){try{await db.doc("views/"+g.id).set({...strip(g),filter:normF(F),updatedAt:Date.now()});toast(`Updated "${g.name}"`)}catch(err){toast("Couldn't update Lead Group")}}return}
  if(t.closest("[data-export]")){exportCSV();return}
+ if(t.closest("[data-dropids]")){setF({ids:""});toast(activeGroup()?`Fixed list removed. Click Update "${activeGroup().name}" to keep it.`:"Fixed list removed");return}
  if(t.closest("[data-clear]")){$("q").value="";activeList="";setF(blankF());return}
  if(t.closest("[data-savelist]")){$("slName").value="";if(!filterOn()){toast("Search or set a filter first, then save it as a Lead Group");return}$("slDesc").textContent=`Saves the current search and filters (${filtered().length} leads match now). It's shared with your team, and new leads that match show up in it automatically.`;openOv("saveList");setTimeout(()=>$("slName").focus(),30);return}
  const li=t.closest("[data-list]");if(li){const v=views.find(x=>x.id===li.dataset.list);if(v){F=normF(v.filter);activeList=v.id}else{F=blankF();activeList=""}$("q").value=F.q||"";LS.set("filter",F);sel.clear();render();return}
@@ -1920,7 +1934,7 @@ document.addEventListener("input",e=>{const t=e.target;
  if(t.dataset.xn!==undefined)draftCF[+t.dataset.xn].n=t.value;
  if(t.dataset.xo!==undefined)draftCF[+t.dataset.xo].options=t.value.split(",").map(s=>s.trim()).filter(Boolean);
  if(t.dataset.frv!==undefined||t.dataset.frv2!==undefined){const two=t.dataset.frv2!==undefined,path=two?t.dataset.frv2:t.dataset.frv,val=t.value;clearTimeout(qt);
-  qt=setTimeout(()=>{const n=JSON.parse(JSON.stringify(F)),{r}=fPath(n,path);if(!r)return;r[two?"v2":"v"]=val;setFLight(n)},t.type==="date"?0:300)}
+  qt=setTimeout(()=>{const n=JSON.parse(JSON.stringify(F)),{r}=fPath(n,path);if(!r)return;r[two?"v2":"v"]=val;setFLight(n)},t.type==="date"||t.tagName==="SELECT"?0:300)}
 });
 document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.pgsize!==undefined){pageSize=+t.value||100;LS.set("pageSize",pageSize);listPage=0;render();return}
@@ -1945,7 +1959,7 @@ document.addEventListener("change",async e=>{const t=e.target;
   editF(n=>{const {r}=fPath(n,path);if(!r)return;r.f=d.k;r.op=FOPS[d.t][0][0];delete r.v2;r.v=d.t==="choice"?[]:d.t==="date"?"30":""});
   setTimeout(()=>{const b=document.querySelector(`[data-fpick="${path}"]`),i=document.querySelector(`[data-frv="${path}"]`);if(b)mpOpen(b,path);else if(i){i.focus();i.select&&i.select()}},0);return}
  if(t.dataset.fro!==undefined){const path=t.dataset.fro;editF(n=>{const {r}=fPath(n,path);if(!r)return;const d=fdef(r.f),k0=d&&vKind(d.t,r.op);r.op=t.value;const k1=d&&vKind(d.t,r.op);
-  if(k0!==k1&&!(k0==="one"&&k1==="range")&&!(k0==="date"&&k1==="dates")){r.v=d&&d.t==="choice"?[]:k1==="days"?"30":"";delete r.v2}});
+  if(k0!==k1&&!(k0==="one"&&k1==="range")&&!(k0==="date"&&k1==="dates")){r.v=d&&d.t==="choice"?[]:k1==="days"?"30":k1==="period"?"this-month":"";delete r.v2}});
   const i=document.querySelector(`[data-frv="${path}"]`);if(i&&!i.value)i.focus();return}
  if(t.dataset.st!==undefined){draftStages[+t.dataset.st].t=t.value;return}
  if(t.dataset.ft!==undefined){draftFields[+t.dataset.ft].type=t.value;render();return}
