@@ -23,14 +23,75 @@ class CloseHelpersTests(TestCase):
             c["negate"] = True
         return c
 
-    def test_one_status_is_live(self):
-        self.assertEqual(CI.status_only(self.q(self.status_cond("stat_a")), self.STATUSES), "Interested")
+    GROUP = "cf_group"
+    DEFS = {"cf_group": {"id": "cf_group", "name": "Group", "type": "text"},
+            "cf_trucks": {"id": "cf_trucks", "name": "# Trucks in Fleet", "type": "number"}}
 
-    def test_other_queries_are_fixed(self):
-        self.assertIsNone(CI.status_only(self.q(self.status_cond("stat_a", "stat_b")), self.STATUSES))
-        self.assertIsNone(CI.status_only(self.q(self.status_cond("stat_a", negate=True)), self.STATUSES))
-        self.assertIsNone(CI.status_only(self.q(self.status_cond("stat_a"), {"type": "text", "value": "tow"}), self.STATUSES))
-        self.assertIsNone(CI.status_only(None, self.STATUSES))
+    def cf_text(self, text, mode="beginning_of_words", negate=False):
+        c = {"type": "field_condition", "field": {"type": "custom_field", "custom_field_id": self.GROUP},
+             "condition": {"type": "text", "mode": mode, "value": text}}
+        if negate:
+            c["negate"] = True
+        return c
+
+    def conv(self, query):
+        return CI.close_filter(query, self.STATUSES, self.DEFS)
+
+    def test_statuses_are_live(self):
+        self.assertEqual(self.conv(self.q(self.status_cond("stat_a")))["rules"], [{"f": "status", "op": "any", "v": ["Interested"]}])
+        self.assertEqual(self.conv(self.q(self.status_cond("stat_a", "stat_b")))["rules"],
+                         [{"f": "status", "op": "any", "v": ["Interested", "Call Back"]}])
+        self.assertEqual(self.conv(self.q(self.status_cond("stat_a", negate=True)))["rules"], [{"f": "status", "op": "none", "v": ["Interested"]}])
+
+    def test_group_field_and_not(self):
+        f = self.conv(self.q(self.cf_text("wsaa 2026 attendee"), self.cf_text("do not send", negate=True)))
+        self.assertEqual(f["mode"], "and")
+        self.assertEqual(f["ids"], "")
+        self.assertEqual(f["rules"], [{"f": "c:close_group", "op": "bw", "v": "wsaa 2026 attendee"},
+                                      {"f": "c:close_group", "op": "nbw", "v": "do not send"}])
+
+    def test_or_and_negated_group(self):
+        either = {"type": "or", "queries": [self.cf_text("tow"), self.status_cond("stat_b")]}
+        self.assertEqual(self.conv(self.q(either))["mode"], "or")
+        neither = {"type": "and", "negate": True, "queries": [self.cf_text("tow"), self.status_cond("stat_b")]}
+        f = self.conv(self.q(neither))
+        self.assertEqual(f["mode"], "or")
+        self.assertEqual(f["rules"], [{"f": "c:close_group", "op": "nbw", "v": "tow"}, {"f": "status", "op": "none", "v": ["Call Back"]}])
+
+    def test_email_opens_and_dates(self):
+        opens = {"type": "field_condition", "field": {"type": "regular_field", "object_type": "lead", "field_name": "num_email_opens"},
+                 "condition": {"type": "number_range", "gt": 0}}
+        year = {"type": "field_condition", "field": {"type": "regular_field", "object_type": "lead", "field_name": "last_outgoing_email_date"},
+                "condition": {"type": "moment_range",
+                              "on_or_after": {"type": "start_end_of_predefined_relative_period", "range": "this-year", "which": "start"},
+                              "before": {"type": "start_end_of_predefined_relative_period", "range": "this-year", "which": "end"}}}
+        last30 = {"type": "field_condition", "field": {"type": "regular_field", "object_type": "lead", "field_name": "last_call_created"},
+                  "condition": {"type": "moment_range", "on_or_after": {"type": "offset", "direction": "past", "offset": {"days": 30}}}}
+        fixed = {"type": "field_condition", "field": {"type": "regular_field", "object_type": "lead", "field_name": "date_created"},
+                 "condition": {"type": "moment_range", "on_or_after": {"type": "fixed_local_date", "value": "2025-01-01", "which": "start"},
+                               "before": {"type": "fixed_local_date", "value": "2025-02-01", "which": "start"}}}
+        self.assertEqual(self.conv(self.q(opens, year, last30, fixed))["rules"], [
+            {"f": "emailOpened", "op": "nempty"},
+            {"f": "lastEmail", "op": "period", "v": "this-year"},
+            {"f": "lastCall", "op": "last", "v": "30"},
+            {"f": "createdAt", "op": "between", "v": "2025-01-01", "v2": "2025-01-31"}])
+
+    def test_name_and_number(self):
+        name = {"type": "field_condition", "field": {"type": "regular_field", "object_type": "lead", "field_name": "name"},
+                "condition": {"type": "text", "mode": "full_words", "value": "fuel"}}
+        trucks = {"type": "field_condition", "field": {"type": "custom_field", "custom_field_id": "cf_trucks"},
+                  "condition": {"type": "number_range", "gte": 5, "lt": 20}}
+        self.assertEqual(self.conv(self.q(name, trucks))["rules"], [
+            {"f": "name", "op": "fw", "v": "fuel"},
+            {"g": 1, "mode": "and", "rules": [{"f": "c:close_num_trucks_in_fleet", "op": "gte", "v": "5"},
+                                               {"f": "c:close_num_trucks_in_fleet", "op": "lt", "v": "20"}]}])
+
+    def test_unsupported_parts_stay_fixed(self):
+        related = {"type": "has_related", "related_object_type": "activity.created", "related_query": {}}
+        for q in [self.q(related), self.q(self.status_cond("stat_x")), self.q({"type": "text", "mode": "phrase", "value": "tow"}),
+                  self.q(), None]:
+            with self.assertRaises(CI.Unsupported):
+                self.conv(q)
 
     def test_lead_from_close(self):
         L = {"id": "lead_1", "display_name": "Acme Towing", "status_label": "Interested", "description": "big fleet",

@@ -99,29 +99,252 @@ def check_key(key):
 
 
 # ---------- what a Smart View becomes ----------
-def status_only(query, status_names):
-    """The status name when a Smart View's query is just "lead status is X"; otherwise None."""
-    found = []
+class Unsupported(Exception):
+    """A part of a Close Smart View search that CRM Ninja filters can't do yet."""
 
-    def walk(q):
-        if not isinstance(q, dict):
-            return False
-        t = q.get("type")
-        if t == "and":
-            return all(walk(x) for x in q.get("queries") or [])
-        if t == "object_type":
-            return q.get("object_type") == "lead"
-        if t == "field_condition":
-            f = q.get("field") or {}
-            c = q.get("condition") or {}
-            if f.get("field_name") == "status_id" and c.get("type") == "reference" and len(c.get("object_ids") or []) == 1 \
-                    and not q.get("negate"):
-                found.append(c["object_ids"][0])
-                return True
-        return False
-    if walk(query) and len(found) == 1 and found[0] in status_names:
-        return status_names[found[0]]
+
+# Close lead fields -> CRM Ninja filter fields (and their filter type)
+REGULAR_FIELDS = {
+    "display_name": ("name", "text"), "name": ("name", "text"), "description": ("desc", "text"), "url": ("url", "text"),
+    "date_created": ("createdAt", "date"), "date_updated": ("updatedAt", "date"),
+    "last_outgoing_email_date": ("lastEmail", "date"), "last_call_created": ("lastCall", "date"),
+    "last_communication_date": ("lastContact", "date"), "email_last_opened": ("emailOpened", "date"),
+}
+TEXT_MODES = {"beginning_of_words": ("bw", "nbw"), "full_words": ("fw", "nfw"), "phrase": ("contains", "ncontains"),
+              "exact_value": ("is", "isnot")}
+PERIODS = {"today", "yesterday", "this-week", "last-week", "this-month", "last-month", "this-quarter", "last-quarter",
+           "this-year", "last-year"}
+
+
+def _period(name):
+    p = str(name or "").replace("_", "-")
+    if p not in PERIODS:
+        raise Unsupported(f"date period {name}")
+    return p
+
+
+def _day(m, end=False):
+    """A fixed moment as YYYY-MM-DD, or None when it isn't a fixed date."""
+    t = (m or {}).get("type")
+    if t in ("fixed_local_date", "fixed_utc", "fixed_local"):
+        v = str(m.get("value") or "")[:10]
+        if re.match(r"^\d{4}-\d\d-\d\d$", v):
+            return v
     return None
+
+
+def _shift(day, n):
+    import datetime as dt
+    return (dt.date.fromisoformat(day) + dt.timedelta(days=n)).isoformat()
+
+
+def _offset_days(m):
+    """Days back for an "N days/weeks/months/years ago" moment, or None."""
+    if (m or {}).get("type") != "offset" or m.get("direction", "past") != "past":
+        return None
+    o = m.get("offset") or {}
+    if any(o.get(k) for k in ("hours", "minutes", "seconds")):
+        return None
+    return (o.get("days") or 0) + 7 * (o.get("weeks") or 0) + 30 * (o.get("months") or 0) + 365 * (o.get("years") or 0)
+
+
+def _date_rule(key, c, neg):
+    t = c.get("type")
+    if t == "predefined_relative_date_range":
+        return {"f": key, "op": "nperiod" if neg else "period", "v": _period(c.get("value"))}
+    if t == "fixed_date_range":
+        a, b = c.get("gte"), c.get("lt")
+        if a and b:
+            r = {"f": key, "op": "between", "v": a[:10], "v2": _shift(b[:10], -1)}
+        elif a:
+            r = {"f": key, "op": "after", "v": _shift(a[:10], -1)}
+        elif b:
+            r = {"f": key, "op": "before", "v": b[:10]}
+        else:
+            raise Unsupported("empty date range")
+        return _neg(r) if neg else r
+    if t != "moment_range":
+        raise Unsupported(f"date condition {t}")
+    a, b = c.get("on_or_after"), c.get("before")
+    # "this year", "last month"...: start and end of the same period
+    pa = (a or {}).get("type") == "start_end_of_predefined_relative_period"
+    pb = (b or {}).get("type") == "start_end_of_predefined_relative_period"
+    if pa or pb:
+        ra, rb = (a or {}).get("range"), (b or {}).get("range")
+        if pa and pb and ra == rb and a.get("which", "start") == "start" and b.get("which", "end") == "end":
+            return {"f": key, "op": "nperiod" if neg else "period", "v": _period(ra)}
+        raise Unsupported("date range across periods")
+    da, db = _offset_days(a) if a else None, _offset_days(b) if b else None
+    if a and not b and da is not None:
+        return {"f": key, "op": "notlast" if neg else "last", "v": str(da)}
+    if b and not a and db is not None and not neg:
+        return {"f": key, "op": "ago", "v": str(db)}
+    fa, fb = _day(a) if a else None, _day(b) if b else None
+    if (a and not fa) or (b and not fb) or not (fa or fb):
+        raise Unsupported("date range")
+    if fa and fb:
+        r = {"f": key, "op": "between", "v": fa, "v2": _shift(fb, -1)}
+    elif fa:
+        r = {"f": key, "op": "after", "v": _shift(fa, -1)}
+    else:
+        r = {"f": key, "op": "before", "v": fb}
+    return _neg(r) if neg else r
+
+
+def _neg(r):
+    """The opposite of a date or number rule that has no "not" operator of its own."""
+    return {"g": 1, "mode": "or", "rules": [{"f": r["f"], "op": "empty"}, *_flip(r)]}
+
+
+def _flip(r):
+    f, op, v, v2 = r["f"], r["op"], r.get("v"), r.get("v2")
+    if op == "between":
+        if v and len(v) == 10:  # dates
+            return [{"f": f, "op": "before", "v": v}, {"f": f, "op": "after", "v": v2}]
+        return [{"f": f, "op": "lt", "v": v}, {"f": f, "op": "gt", "v": v2}]
+    if op == "after":
+        return [{"f": f, "op": "before", "v": _shift(v, 1)}]
+    if op == "before":
+        return [{"f": f, "op": "after", "v": _shift(v, -1)}]
+    inv = {"gt": "lte", "gte": "lt", "lt": "gte", "lte": "gt", "eq": "ne"}
+    if op in inv:
+        return [{"f": f, "op": inv[op], "v": v}]
+    raise Unsupported(f"not {op}")
+
+
+def _num_rule(key, c, neg):
+    if c.get("type") == "number":
+        r = {"f": key, "op": "ne" if neg else "eq", "v": str(c.get("value"))}
+        return r
+    if c.get("type") != "number_range":
+        raise Unsupported(f"number condition {c.get('type')}")
+    lo = [(k, c[k]) for k in ("gt", "gte") if c.get(k) is not None]
+    hi = [(k, c[k]) for k in ("lt", "lte") if c.get(k) is not None]
+    parts = [{"f": key, "op": k, "v": str(v)} for k, v in lo + hi]
+    if not parts:
+        raise Unsupported("empty number range")
+    if neg:
+        flipped = [x for p in parts for x in _flip(p)]
+        return {"g": 1, "mode": "or", "rules": [{"f": key, "op": "empty"}, *flipped]}
+    return parts[0] if len(parts) == 1 else {"g": 1, "mode": "and", "rules": parts}
+
+
+def _field(fd, defs):
+    t = fd.get("type")
+    if t == "custom_field":
+        f = (defs or {}).get(fd.get("custom_field_id"))
+        if not f:
+            raise Unsupported("a custom field that isn't in Close anymore")
+        typ = {"number": "num", "date": "date", "select": "choice"}.get(_ftype(f), "text")
+        return "c:" + field_key(f.get("name")), typ
+    if t == "regular_field":
+        name = fd.get("field_name")
+        if name == "status_id":
+            return "status", "status"
+        if name == "num_email_opens":
+            return "emailOpened", "opens"
+        if name in REGULAR_FIELDS:
+            return REGULAR_FIELDS[name]
+        raise Unsupported(f"lead field {name}")
+    raise Unsupported(f"field type {t}")
+
+
+def _cond(q, neg, status_names, defs):
+    key, typ = _field(q.get("field") or {}, defs)
+    c = q.get("condition") or {}
+    ct = c.get("type")
+    if ct == "exists":
+        return {"f": key, "op": "empty" if neg else "nempty"}
+    if typ == "status":
+        if ct != "reference" or not c.get("object_ids"):
+            raise Unsupported(f"status condition {ct}")
+        names = []
+        for i in c["object_ids"]:
+            if i not in status_names:
+                raise Unsupported("a lead status that isn't in Close anymore")
+            if status_names[i] not in names:
+                names.append(status_names[i])
+        return {"f": "status", "op": "none" if neg else "any", "v": names}
+    if typ == "opens":
+        # CRM Ninja knows when an email was opened, not how many times: "more than 0 opens" = opened
+        if ct == "number_range":
+            if (c.get("gt") == 0 or c.get("gte") == 1) and not any(c.get(k) is not None for k in ("lt", "lte")):
+                return {"f": key, "op": "empty" if neg else "nempty"}
+            if (c.get("lt") == 1 or c.get("lte") == 0) and not any(c.get(k) is not None for k in ("gt", "gte")):
+                return {"f": key, "op": "nempty" if neg else "empty"}
+        raise Unsupported("a number of email opens other than \"opened\" / \"never opened\"")
+    if typ == "text":
+        if ct == "text":
+            ops = TEXT_MODES.get(c.get("mode"))
+            if not ops or not str(c.get("value") or "").strip():
+                raise Unsupported(f"text match {c.get('mode')}")
+            return {"f": key, "op": ops[1] if neg else ops[0], "v": str(c["value"])}
+        if ct in ("term", "multiple_text"):
+            vals = [str(v) for v in c.get("values") or [] if str(v).strip()]
+            if not vals:
+                raise Unsupported("empty value list")
+            op = TEXT_MODES.get(c.get("mode"), ("is", "isnot"))[1 if neg else 0]
+            rs = [{"f": key, "op": op, "v": v} for v in vals]
+            return rs[0] if len(rs) == 1 else {"g": 1, "mode": "and" if neg else "or", "rules": rs}
+        raise Unsupported(f"text condition {ct}")
+    if typ == "choice":
+        if ct in ("term", "text"):
+            vals = c.get("values") if ct == "term" else [c.get("value")]
+            vals = [str(v) for v in vals or [] if v not in (None, "")]
+            if vals:
+                return {"f": key, "op": "none" if neg else "any", "v": vals}
+        raise Unsupported(f"choice condition {ct}")
+    if typ == "num":
+        return _num_rule(key, c, neg)
+    if typ == "date":
+        return _date_rule(key, c, neg)
+    raise Unsupported(f"condition {ct}")
+
+
+def _conv(q, neg, status_names, defs):
+    """One Close query node -> a CRM Ninja rule or group, or None when it adds nothing (the "leads" part)."""
+    if not isinstance(q, dict):
+        raise Unsupported("an empty search")
+    if q.get("negate"):
+        neg = not neg
+    t = q.get("type")
+    if t == "negate":
+        return _conv(q.get("query"), not neg, status_names, defs)
+    if t == "object_type":
+        if q.get("object_type") != "lead" or neg:
+            raise Unsupported(f"object type {q.get('object_type')}")
+        return None
+    if t == "match_all" and not neg:
+        return None
+    if t in ("and", "or"):
+        mode = t if not neg else ("or" if t == "and" else "and")  # NOT (A and B) = NOT A or NOT B
+        rs = [r for r in (_conv(x, neg, status_names, defs) for x in q.get("queries") or []) if r is not None]
+        if not rs:
+            return None
+        if len(rs) == 1:
+            return rs[0]
+        return {"g": 1, "mode": mode, "rules": rs}
+    if t == "field_condition":
+        return _cond(q, neg, status_names, defs)
+    raise Unsupported({"has_related": "a condition on related records (contacts, activities, opportunities, imports)",
+                       "text": "a full-text search", "saved_search": "another Smart View",
+                       "any_of_saved_search": "other Smart Views", "id": "a list of picked leads",
+                       "in_status": "time spent in a status"}.get(t, f"search part {t}"))
+
+
+def close_filter(query, status_names, defs):
+    """A Close Smart View search as a live CRM Ninja Lead Group filter: {"q", "ids", "mode", "rules"}.
+    Raises Unsupported(reason) when a part of it can't be matched, so the caller can keep a fixed list instead."""
+    r = _conv(query, False, status_names, defs)
+    if r is None:
+        rules, mode = [], "and"
+    elif r.get("g"):
+        rules, mode = r["rules"], r["mode"]
+    else:
+        rules, mode = [r], "and"
+    if not rules:
+        raise Unsupported("a search with no conditions")
+    return {"q": "", "ids": "", "mode": mode, "rules": rules}
 
 
 # ---------- Close lead -> CRM Ninja lead ----------
@@ -398,7 +621,7 @@ def run(key, user_id, parts, view_ids, bring_leads):
     try:
         statuses = get_all(key, "/status/lead/")
         status_names = {s["id"]: s["label"] for s in statuses}
-        defs = close_fields(key) if ("fields" in parts or ("views" in parts and bring_leads)) else {}
+        defs = close_fields(key) if ("fields" in parts or "views" in parts) else {}
         if defs:
             progress(step="Custom fields")
             added, total = sync_field_defs(defs)
@@ -489,13 +712,14 @@ def run(key, user_id, parts, view_ids, bring_leads):
             for i, v in enumerate(views):
                 name = v.get("name") or "Smart View"
                 progress(step=f"Smart View {i + 1} of {len(views)}: {name}")
-                live = status_only(v.get("query"), status_names)
-                flt = {"q": "", "status": "", "ids": "", "stage": "", "owner": "", "tag": "", "source": "", "contacted": "", "task": "", "vmin": "", "vmax": ""}
-                note = ""
-                if live:
-                    flt["status"] = live
-                    note = f"live: Status is {live}"
-                else:
+                flt, note = None, ""
+                try:
+                    flt = close_filter(v.get("query"), status_names, defs)
+                    note = "live filter, same search as in Close"
+                except Unsupported as e:
+                    why = str(e)
+                if flt is None:
+                    flt = {"q": "", "ids": "", "mode": "and", "rules": []}
                     try:
                         cids = search_ids(key, v["id"], on_page=lambda n: progress(step=f"Smart View {i + 1} of {len(views)}: {name} ({n} leads)"))
                     except CloseError as e:
@@ -526,7 +750,7 @@ def run(key, user_id, parts, view_ids, bring_leads):
                                 added_leads += 1
                     rids = [by_close[c] for c in cids if c in by_close]
                     flt["ids"] = ",".join(rids)
-                    note = f"fixed list: {len(rids)} of {len(cids)} leads"
+                    note = f"fixed list of {len(rids)} leads, because the Close search uses {why}"
                 rec = existing_views.get(v["id"])
                 data = {"name": name, "visibility": "team", "filter": flt, "createdBy": user.pk if user else "",
                         "createdAt": int(time.time() * 1000), "closeId": v["id"], "order": 1000 + i}
@@ -575,10 +799,15 @@ def start(key, user, parts, view_ids, bring_leads):
 
 def list_views(key):
     statuses = {s["id"]: s["label"] for s in get_all(key, "/status/lead/")}
+    defs = close_fields(key)
     out = []
     for v in get_all(key, "/saved_search/"):
         if (v.get("type") or "lead") != "lead":
             continue
-        live = status_only(v.get("query"), statuses)
-        out.append({"id": v["id"], "name": v.get("name") or "", "live": live or ""})
+        try:
+            close_filter(v.get("query"), statuses, defs)
+            how = "live filter"
+        except Unsupported as e:
+            how = f"fixed list (uses {e})"
+        out.append({"id": v["id"], "name": v.get("name") or "", "how": how})
     return out
