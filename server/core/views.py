@@ -43,6 +43,7 @@ def email_js(request):
 
 
 APP_FILES = {"admin.js": ("admin.js", "no-store"), "phone.js": ("phone.js", "no-store"), "calendar.js": ("calendar.js", "no-store"),
+             "aiwriter.js": ("aiwriter.js", "no-store"),
              "twilio-voice.min.js": ("vendor/twilio-voice.min.js", "max-age=86400")}
 
 

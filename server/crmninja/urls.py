@@ -3,6 +3,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path, re_path
 from core import views
 from mail import views as mv
+from mail import aiviews as aw
 from core import adminapi as aa
 from phone import views as pv
 from cal import views as cv
@@ -149,6 +150,21 @@ urlpatterns = [
     path("api/mail/campaigns/<int:cid>/history", mv.campaign_history),
     path("api/mail/campaigns/<int:cid>/action", mv.campaign_action),
     path("api/mail/suppressions", mv.suppressions),
+    # AI email writer
+    path("api/aiw/settings", aw.writer_settings),
+    path("api/aiw/settings/test/<str:service>", aw.writer_test),
+    path("api/aiw/library", aw.library),
+    path("api/aiw/library/<int:iid>", aw.library_item),
+    path("api/aiw/images", aw.images),
+    path("api/aiw/research", aw.research),
+    path("api/aiw/generate", aw.generate),
+    path("api/aiw/drafts", aw.drafts),
+    path("api/aiw/drafts/<int:did>", aw.draft),
+    path("api/aiw/drafts/<int:did>/<str:action>", aw.draft_action),
+    path("api/aiw/plans", aw.plans),
+    path("api/aiw/plans/<int:pid>", aw.plan),
+    path("api/aiw/plans/<int:pid>/run", aw.plan_run),
+    path("e/l/<uuid:token>", aw.library_image),
     path("e/o/<uuid:token>.gif", mv.track_open),
     path("e/c/<uuid:token>", mv.track_click),
     path("e/u/<uuid:token>", mv.unsubscribe),

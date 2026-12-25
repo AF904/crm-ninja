@@ -475,6 +475,11 @@ def tick(sync_every=120):
     except Exception:
         log.exception("AI follow-up emails failed")
     try:
+        from . import aiwriter
+        aiwriter.tick()  # auto plans: write the next email and send it for review
+    except Exception:
+        log.exception("AI writer plans failed")
+    try:
         from cal import sync as cal_sync
         cal_sync.tick()  # calendar sync, appointment reminders
     except Exception:

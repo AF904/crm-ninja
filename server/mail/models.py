@@ -236,3 +236,125 @@ class MailSettings(models.Model):
     @classmethod
     def get(cls):
         return cls.objects.get_or_create(key="main")[0]
+
+
+# ---------- AI email writer ----------
+# Writes marketing emails with the team's own AI keys (OpenAI, Gemini, OpenRouter or Anthropic), from a library of
+# images, content, color themes and instructions, plus pictures and facts found on the web. Auto plans write a new email
+# on a topic every few days and send it to reviewers; once someone approves, it goes out as a blast.
+TEXT_SERVICES = [("openai", "OpenAI"), ("gemini", "Google Gemini"), ("openrouter", "OpenRouter"), ("anthropic", "Anthropic")]
+IMAGE_SERVICES = [("openverse", "Openverse (free, no key)"), ("pexels", "Pexels"), ("unsplash", "Unsplash"), ("none", "Off")]
+WEB_SERVICES = [("tavily", "Tavily"), ("brave", "Brave Search"), ("none", "Off")]
+KEY_SERVICES = ["openai", "gemini", "openrouter", "anthropic", "pexels", "unsplash", "tavily", "brave"]
+
+
+class WriterSettings(models.Model):
+    """Team-wide AI writer settings (admins). Keys are encrypted and never sent back to the browser."""
+    key = models.CharField(max_length=10, unique=True, default="main")
+    text_service = models.CharField(max_length=12, choices=TEXT_SERVICES, default="openai")
+    text_model = models.CharField(max_length=120, blank=True, help_text="Empty: the service's suggested model.")
+    image_service = models.CharField(max_length=12, choices=IMAGE_SERVICES, default="openverse")
+    web_service = models.CharField(max_length=12, choices=WEB_SERVICES, default="none")
+    keys_enc = models.JSONField(default=dict, blank=True, help_text="{service: encrypted key}")
+    key_checks = models.JSONField(default=dict, blank=True, help_text="{service: {at, error}} from the last Test")
+    brand_voice = models.TextField(blank=True, help_text="Who we are and how we sound. Added to every request.")
+    avoid = models.TextField(blank=True, help_text="Words, claims or topics the AI must never use.")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @classmethod
+    def load(cls):
+        return cls.objects.get_or_create(key="main")[0]
+
+    def get_key(self, service):
+        return decrypt((self.keys_enc or {}).get(service, ""))
+
+    def set_key(self, service, value):
+        keys = dict(self.keys_enc or {})
+        if value:
+            keys[service] = encrypt(value)
+        else:
+            keys.pop(service, None)
+        self.keys_enc = keys
+
+
+class LibraryItem(models.Model):
+    """Something the AI writer can use: an image, a piece of content, a color theme (background) or a set of instructions."""
+    KINDS = [("image", "Image"), ("content", "Content"), ("background", "Background"), ("instruction", "Instructions")]
+    kind = models.CharField(max_length=12, choices=KINDS, db_index=True)
+    title = models.CharField(max_length=200)
+    text = models.TextField(blank=True, help_text="Content or instructions; for an image, what it shows.")
+    url = models.URLField(max_length=1000, blank=True, help_text="Image address")
+    file = models.CharField(max_length=300, blank=True, help_text="Uploaded image, under MAIL_FILES_DIR/library/")
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    data = models.JSONField(default=dict, blank=True, help_text="Background colors: {bg, card, color, link}")
+    tags = models.CharField(max_length=300, blank=True)
+    source_url = models.URLField(max_length=1000, blank=True, help_text="Where it was found on the web")
+    credit = models.CharField(max_length=300, blank=True, help_text="Photo credit and license")
+    shared = models.BooleanField(default=True)
+    owner = models.ForeignKey(USER, null=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.title} ({self.kind})"
+
+
+class AutoPlan(models.Model):
+    """Writes a new email every few days on a topic (rotating through a list), for review before it goes out."""
+    STATUSES = [("active", "On"), ("paused", "Paused")]
+    name = models.CharField(max_length=150)
+    owner = models.ForeignKey(USER, null=True, on_delete=models.SET_NULL, related_name="+")
+    status = models.CharField(max_length=8, choices=STATUSES, default="active")
+    topics = models.TextField(blank=True, help_text="One topic per line; each new email takes the next one.")
+    topic_index = models.PositiveIntegerField(default=0)
+    brief = models.TextField(blank=True, help_text="What every email in this plan should do")
+    instruction_ids = models.JSONField(default=list, blank=True)
+    library_ids = models.JSONField(default=list, blank=True, help_text="Images and content to draw from")
+    background = models.ForeignKey(LibraryItem, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    template = models.ForeignKey(Template, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+                                 help_text="Follow this template's layout and tone")
+    use_web = models.BooleanField(default=False, help_text="Look up fresh facts on the web for each email")
+    every_days = models.PositiveSmallIntegerField(default=7)
+    at_hour = models.PositiveSmallIntegerField(default=9, help_text="Hour of the day the draft is written (0-23)")
+    next_run = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_run = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True)
+    audience = models.JSONField(default=dict, blank=True, help_text="{group, group_name, all_contacts}")
+    account = models.ForeignKey(MailAccount, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    reviewers = models.JSONField(default=list, blank=True, help_text="User ids who get the approval email")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.name
+
+
+class AIDraft(models.Model):
+    """An email the AI wrote. Proposed drafts wait for approval; approving one sends it as a blast."""
+    STATUSES = [("draft", "Draft"), ("proposed", "Waiting for approval"), ("approved", "Approved and sent"),
+                ("rejected", "Rejected"), ("failed", "Failed")]
+    plan = models.ForeignKey(AutoPlan, null=True, blank=True, on_delete=models.SET_NULL, related_name="drafts")
+    owner = models.ForeignKey(USER, null=True, on_delete=models.SET_NULL, related_name="+")
+    status = models.CharField(max_length=10, choices=STATUSES, default="draft", db_index=True)
+    topic = models.CharField(max_length=300, blank=True)
+    prompt = models.TextField(blank=True)
+    options = models.JSONField(default=dict, blank=True, help_text="What it was written from: library ids, template, background")
+    subject = models.CharField(max_length=300, blank=True)
+    subjects = models.JSONField(default=list, blank=True)
+    preheader = models.CharField(max_length=300, blank=True)
+    design = models.JSONField(default=dict, blank=True)
+    html = models.TextField(blank=True)
+    sources = models.JSONField(default=list, blank=True, help_text="[{title, url}] used for facts")
+    reviewers = models.JSONField(default=list, blank=True)
+    audience = models.JSONField(default=dict, blank=True)
+    account = models.ForeignKey(MailAccount, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    feedback = models.TextField(blank=True)
+    decided_by = models.ForeignKey(USER, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    decided_at = models.DateTimeField(null=True, blank=True)
+    campaign = models.ForeignKey(Campaign, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.subject or "(AI draft)"

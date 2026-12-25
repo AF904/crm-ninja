@@ -122,7 +122,12 @@ def meta(request):
                      "unread": counts, "settings": {"company": ms.company, "mailing_address": ms.mailing_address, "footer_html": ms.footer_html},
                      "canBlast": u.is_manager_role, "canWrite": can_write(u), "isAdmin": u.is_admin_role,
                      "public_url": render.public_url(), "now": ts(timezone.now()),
-                     "review": Message.objects.filter(aifollow.review_q(u)).count()})
+                     "review": Message.objects.filter(aifollow.review_q(u)).count(), "ai_approvals": approvals_count(u)})
+
+
+def approvals_count(u):
+    from .aiviews import approvals_count as n
+    return n(u)
 
 
 @api_view(["POST"])
@@ -860,9 +865,15 @@ def campaign_enroll(request, cid):
     c = Campaign.objects.filter(pk=cid).first()
     if not c or not (c.owner_id == u.id or u.is_admin_role):
         return deny("Not found", 404)
+    src = request.data.get("source") if isinstance(request.data.get("source"), dict) else None
+    added, skipped, nomail = enroll_leads(c, u, request.data.get("lead_ids") or [], bool(request.data.get("all_contacts")), src)
+    return Response({"added": added, "skipped": skipped, "no_email": nomail, "stats": camp_stats(c)})
+
+
+def enroll_leads(c, u, lead_ids, allc, src=None):
+    """Add these leads (the ones this person can see) to a campaign. Returns (added, skipped, without an email)."""
     vis = access.visible_lead_ids(u)
-    ids = [x for x in request.data.get("lead_ids") or [] if x in vis]
-    allc = bool(request.data.get("all_contacts"))
+    ids = [x for x in lead_ids if x in vis]
     items, nomail = [], 0
     for r in Record.objects.filter(collection="leads", rid__in=ids):
         cs = [x for x in (r.data or {}).get("contacts") or [] if (x.get("email") or "").strip()]
@@ -872,13 +883,12 @@ def campaign_enroll(request, cid):
         for ct in cs if allc else cs[:1]:
             items.append({"lead_id": r.rid, "email": ct["email"], "name": ct.get("name") or "", "contact": ct})
     later = c.send_mode == "schedule" and c.start_at and c.start_at > timezone.now()
-    src = request.data.get("source") if isinstance(request.data.get("source"), dict) else None
     for it in items:
         it["source"] = str((src or {}).get("name") or "")
     added, skipped = engine.enroll(c, items, start=c.start_at if later else timezone.now())
     if src and added:
         note_source(c, src, added, allc)
-    return Response({"added": added, "skipped": skipped, "no_email": nomail, "stats": camp_stats(c)})
+    return added, skipped, nomail
 
 
 @api_view(["POST"])

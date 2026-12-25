@@ -9,7 +9,7 @@ const saveLay=()=>{try{localStorage.setItem("crmninja.emLayout",JSON.stringify(L
 const S={pops:{},popZ:40,meta:null,tab:"inbox",folder:"inbox",account:"all",q:"",threads:[],total:0,key:null,thread:[],tpls:null,camps:null,camp:null,tpl:null,loadingList:false,listSig:"",poll:0,offset:0,accEdit:null,supp:null};
 const FOLDERS=[["inbox","Inbox","📥"],["review","To review","🤖"],["starred","Starred","★"],["snoozed","Snoozed","⏰"],["draft","Drafts","📝"],["scheduled","Scheduled","🕓"],["outbox","Outbox","📤"],["sent","Sent","✉"],["archive","Archive","🗄"],["trash","Trash","🗑"],["failed","Failed","⚠"]];
 const MERGE=[["contact.first_name","Contact first name"],["contact.name","Contact full name"],["contact.email","Contact email"],["contact.title","Contact title"],["lead.name","Company (lead) name"],["lead.url","Lead website"],["user.name","My name"],["user.first_name","My first name"],["user.email","My email"],["user.signature","My signature"],["company.name","Our company name"],["today","Today's date"],["unsubscribe_url","Unsubscribe link"]];
-const sub=()=>{const h=location.hash.slice(1).split("/");return["inbox","templates","campaigns","accounts"].includes(h[1])?h[1]:"inbox"};
+const sub=()=>{const h=location.hash.slice(1).split("/");return["inbox","templates","campaigns","ai","accounts"].includes(h[1])?h[1]:"inbox"};
 const fmt=d=>{if(!d)return"";const t=new Date(d),n=new Date();if(t.toDateString()===n.toDateString())return t.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
  if(Math.abs(n-t)<300*864e5)return t.toLocaleDateString([],{month:"short",day:"numeric"});return t.toLocaleDateString()};
 const full=d=>d?new Date(d).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
@@ -57,6 +57,7 @@ body.em-dragging,body.em-dragging *{user-select:none!important}body.em-dragging 
 .em-side button.f{display:flex;width:100%;justify-content:space-between;align-items:center;background:transparent;min-height:38px;padding:0 10px;font-weight:600;color:var(--mute);font-size:15px}
 .em-side button.f[aria-current=true]{background:var(--blue);color:#fff}
 .em-side .n{font-size:12px;background:var(--yel);color:#0b1433;border-radius:99px;padding:0 7px;font-weight:800}
+.em-tabs a .n{font-size:12px;background:var(--yel);color:#0b1433;border-radius:99px;padding:0 7px;font-weight:800}
 .em-side h4{margin:14px 6px 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
 .em-list{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
 .em-revbar{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--line);background:rgba(120,140,255,.08);font-size:14px}.em-lhead{padding:10px;border-bottom:1px solid var(--line);display:flex;gap:6px}
@@ -186,13 +187,17 @@ function mount(M){
  const tab=sub();
  if(M.querySelector("#em-root")&&S.tab===tab)return;
  S.tab=tab;
- M.innerHTML=`<div id="em-root"><div class="em-tabs">${[["inbox","Inbox"],["templates","Templates"],["campaigns","Drips & blasts"],["accounts","Accounts & settings"]].map(([k,n])=>`<a href="#email${k==="inbox"?"":"/"+k}" ${S.tab===k?'aria-current="page"':""}>${n}</a>`).join("")}<span class="sp"></span><button class="pri" data-ecompose>✏ Compose</button></div><div id="em-body"></div></div>`;
+ M.innerHTML=`<div id="em-root"><div class="em-tabs">${[["inbox","Inbox"],["templates","Templates"],["campaigns","Drips & blasts"],["ai","AI writer"],["accounts","Accounts & settings"]].map(([k,n])=>`<a href="#email${k==="inbox"?"":"/"+k}" ${S.tab===k?'aria-current="page"':""}>${n}${k==="ai"?`<span class="n" data-aicount ${S.meta&&S.meta.ai_approvals?"":"hidden"}>${S.meta&&S.meta.ai_approvals||""}</span>`:""}</a>`).join("")}<span class="sp"></span><button class="pri" data-ecompose>✏ Compose</button></div><div id="em-body"></div></div>`;
  if(!S.meta)loadMeta().then(()=>showTab());else showTab();
  clearInterval(S.poll);S.poll=setInterval(()=>{if(C.view!=="email"||document.hidden)return;if(S.tab==="inbox")refreshList();if(S.tab==="campaigns"&&S.camp&&S.camp.id&&!histId())loadCamp(S.camp.id,true)},20000);
 }
 function unmount(){document.body.classList.remove("v-email")}
 function showTab(){const B=$q("#em-body");if(!B)return;
- if(S.tab==="inbox")return drawInbox(B);if(S.tab==="templates")return drawTemplates(B);if(S.tab==="campaigns")return drawCampaigns(B);return drawAccounts(B)}
+ if(S.tab==="inbox")return drawInbox(B);if(S.tab==="templates")return drawTemplates(B);if(S.tab==="campaigns")return drawCampaigns(B);if(S.tab==="ai")return drawAI(B);return drawAccounts(B)}
+/* AI writer: its own file (aiwriter.js), loaded the first time the tab opens */
+function drawAI(B){if(window.AIWriter)return AIWriter.draw(B);B.innerHTML=`<p class="mute">Loading AI writer…</p>`;if(!$q("#aiw-js")){const es=document.createElement("script");es.id="aiw-js";es.src="/app/aiwriter.js";es.onload=()=>{if(S.tab==="ai"&&window.AIWriter)AIWriter.draw($q("#em-body"))};es.onerror=()=>{B.innerHTML=`<p class="mute">Couldn't load the AI writer. Reload the page.</p>`};document.head.appendChild(es)}}
+/* Open a design (an AI draft) in the template builder as a new, unsaved template */
+function openInEditor(t){S.tpls=null;const T={name:"",category:"",subject:"",shared:true,...t,design:JSON.parse(JSON.stringify(t.design))};if(sub()==="templates"){editTemplate(T);S.tpl.dirty=true;return}S.tpl={...T,mode:"design",sel:null,pv:"desktop",dirty:true};location.hash="#email/templates"}
 
 /* ---------- inbox ---------- */
 function drawInbox(B){
@@ -1047,5 +1052,5 @@ async function bulk(ids){if(!S.meta)await loadMeta();let camps=[];try{camps=(awa
   if(t.closest("[data-bone]")){ov.remove();const em=[];for(const l of C.leads.filter(x=>ids.includes(x.id))){const cs=C.contactsOf(l).filter(c=>c.email);(allC?cs:cs.slice(0,1)).forEach(c=>em.push(c.email))}compose({bcc:em,to:[]});setTimeout(()=>{$q("#cBccRow").style.display="grid";$q("#cBcc").value=em.join(", ")},50)}});
 }
 
-window.EmailUI={mount,unmount,compose:o=>compose(o),openEmail,bulk};
+window.EmailUI={mount,unmount,compose:o=>compose(o),openEmail,bulk,designHTML,openInEditor,groupLeads,get meta(){return S.meta},loadMeta};
 })();
