@@ -337,14 +337,19 @@ async function openAudit(id){
 
 /* ---------- data browser ---------- */
 /* ---------- import from Close ---------- */
-// The Close API key stays in this page only (not saved). Close: Settings > Developer > API keys.
-const CL=S.close={key:"",info:null,views:null,sel:new Set(),parts:new Set(["statuses","fields","templates","views"]),bring:false,job:null,timer:0,busy:false};
+// A Close API key that works is saved on the server, encrypted; the page only ever sees its last 4 characters.
+// Close: Settings > Developer > API keys.
+const CL=S.close={key:"",info:null,views:null,sel:new Set(),parts:new Set(["statuses","fields","templates","views"]),bring:true,job:null,timer:0,busy:false,saved:null};
+async function closeConnect(P,key){CL.busy=true;rClose(P);
+ try{const r=await api("POST","/api/admin/close/check",{key});CL.info=r;CL.views=r.views;CL.saved=r.key||CL.saved;CL.key="";if(!CL.sel.size)r.views.forEach(v=>CL.sel.add(v.id))}catch(err){CL.info=null;toast(err.message)}
+ CL.busy=false;rClose(P)}
 function rClose(P){
  const j=CL.job,running=j&&j.step&&!j.done;
  const vs=CL.views||[],live=vs.filter(v=>v.how?v.how==="live filter":v.live).length;
  P.innerHTML=`<div class="set" style="max-width:900px">
  <section class="box"><h3>Bring things over from Close</h3><p class="mute">Lead statuses, lead custom fields, email templates (with their attachments), text templates, and lead Smart Views as Lead Groups. Each Smart View becomes a Lead Group with the same search, so it keeps updating as leads change. A Smart View whose search uses something CRM Ninja can't filter on (like related contacts or imports) becomes a fixed list of its leads, and the list says why. Running it again updates what it brought before instead of making copies.</p>
-  <form id="clKey" class="btns" style="align-items:end"><label style="flex:1 1 320px">Close API key <span class="mute" style="font-size:12px">(Close: Settings › Developer › API keys. Used for this import only, not saved.)</span><input type="password" autocomplete="off" value="${esc(CL.key)}" placeholder="api_…" required></label><button class="pri" ${CL.busy?"disabled":""}>${CL.busy?"Checking…":CL.info?"Check again":"Connect"}</button></form>
+  <form id="clKey" class="btns" style="align-items:end"><label style="flex:1 1 320px">Close API key <span class="mute" style="font-size:12px">(Close: Settings › Developer › API keys. Saved encrypted once it works, so you don't paste it again.)</span><input type="password" autocomplete="off" value="${esc(CL.key)}" placeholder="${CL.saved&&CL.saved.saved?`Saved key ••••${esc(CL.saved.hint)} · paste a new one to replace it`:"api_…"}" ${CL.saved&&CL.saved.saved?"":"required"}></label><button class="pri" ${CL.busy?"disabled":""}>${CL.busy?"Checking…":CL.info?"Check again":"Connect"}</button>${CL.saved&&CL.saved.saved?`<button type="button" class="ghost" data-clforget ${CL.busy?"disabled":""}>Forget key</button>`:""}</form>
+  ${CL.saved&&CL.saved.saved?`<p class="mute" style="font-size:13px;margin-top:6px">Key ending in ••••${esc(CL.saved.hint)} is saved${CL.saved.by?` (by ${esc(CL.saved.by)}${CL.saved.at?`, ${ago(CL.saved.at)}`:""})`:""}. Forget key removes it from CRM Ninja; it keeps working in Close until you delete it there.</p>`:""}
   ${CL.info?`<p style="margin-top:8px">✓ Connected to <b>${esc(CL.info.org||"Close")}</b>${CL.info.name?` as ${esc(CL.info.name)}`:""}.</p>`:""}
  </section>
  ${CL.info?`<section class="box"><h3>What to bring</h3>
@@ -355,19 +360,21 @@ function rClose(P){
   ${CL.parts.has("views")?`<div style="margin:10px 0 0 26px"><p class="mute" style="font-size:13px">${vs.length} lead Smart Views · ${live} become live filters (same search as in Close) · ${vs.length-live} become fixed lists. Pick the ones you want.</p>
    <div class="btns" style="margin:6px 0"><button type="button" class="ghost sm" data-clall="1">Select all</button><button type="button" class="ghost sm" data-clall="0">Select none</button><span class="mute" style="font-size:13px;align-self:center">${CL.sel.size} selected</span></div>
    <div style="max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 10px">${vs.map(v=>`<label class="cb"><input type="checkbox" data-clview="${esc(v.id)}" ${CL.sel.has(v.id)?"checked":""}> ${esc(v.name)} <span class="mute" style="font-size:12px">${esc(v.how||(v.live?"live filter":"fixed list"))}</span></label>`).join("")||`<p class="mute">No lead Smart Views in Close.</p>`}</div>
-   <label class="cb" style="margin-top:10px"><input type="checkbox" data-clbring ${CL.bring?"checked":""}> Also bring over leads in these Smart Views that aren't in CRM Ninja yet <span class="mute" style="font-size:12px">(Close has many more leads than CRM Ninja. Without this, fixed lists only hold leads already here. A big Smart View can take a while and makes every lead list slower to load.)</span></label></div>`:""}
+   <label class="cb" style="margin-top:10px"><input type="checkbox" data-clbring ${CL.bring?"checked":""}> Also bring over leads in these Smart Views that aren't in CRM Ninja yet <span class="mute" style="font-size:12px">(Close has many more leads than CRM Ninja. Without this, a Lead Group only shows the leads already here. A big Smart View can take a while and makes every lead list slower to load.)</span></label></div>`:""}
   <div class="btns" style="margin-top:12px"><button class="pri" data-clgo ${running||!CL.parts.size||(CL.parts.has("views")&&!CL.sel.size&&CL.parts.size===1)?"disabled":""}>${running?"Importing…":"Start import"}</button></div>
  </section>`:""}
  ${j&&j.step?`<section class="box"><h3>${running?"Importing":"Last import"}</h3><p><b>${esc(j.step)}</b>${j.by?` <span class="mute">· started by ${esc(j.by)} ${ago(j.started)}</span>`:""}</p>${j.error?`<p class="err">⚠ ${esc(j.error)}</p>`:""}
   <div style="max-height:320px;overflow:auto;font-size:14px">${(j.log||[]).map(x=>`<div style="padding:3px 0;border-bottom:1px solid var(--line)">${esc(x)}</div>`).join("")}</div></section>`:""}
  </div>`;
- P.querySelector("#clKey").onsubmit=async e=>{e.preventDefault();CL.key=e.target.querySelector("input").value.trim();CL.busy=true;rClose(P);
-  try{const r=await api("POST","/api/admin/close/check",{key:CL.key});CL.info=r;CL.views=r.views;if(!CL.sel.size)r.views.forEach(v=>CL.sel.add(v.id))}catch(err){CL.info=null;toast(err.message)}CL.busy=false;rClose(P)};
+ P.querySelector("#clKey").onsubmit=e=>{e.preventDefault();closeConnect(P,e.target.querySelector("input").value.trim())};
  P.onchange=e=>{const t=e.target;if(t.dataset.clpart){t.checked?CL.parts.add(t.dataset.clpart):CL.parts.delete(t.dataset.clpart);rClose(P)}else if(t.dataset.clview){t.checked?CL.sel.add(t.dataset.clview):CL.sel.delete(t.dataset.clview);rClose(P)}else if(t.dataset.clbring!==undefined){CL.bring=t.checked}};
  P.onclick=async e=>{const t=e.target.closest("button");if(!t)return;
+  if(t.dataset.clforget!==undefined){if(!confirm("Forget the saved Close API key? You'll paste it again next time."))return;
+   try{CL.saved=await api("DELETE","/api/admin/close/key");CL.info=null;CL.views=null;toast("Close API key forgotten")}catch(err){toast(err.message)}rClose(P);return}
   if(t.dataset.clall){CL.sel=new Set(t.dataset.clall==="1"?vs.map(v=>v.id):[]);rClose(P);return}
   if(t.dataset.clgo!==undefined){try{await api("POST","/api/admin/close/import",{key:CL.key,parts:[...CL.parts],views:[...CL.sel],bring_leads:CL.bring});toast("Import started");pollClose(P)}catch(err){toast(err.message)}}};
  if(!CL.job||running)pollClose(P,!CL.job);
+ if(CL.saved===null){CL.saved=false;api("GET","/api/admin/close/key").then(k=>{CL.saved=k;if(k.saved&&!CL.info&&!CL.busy&&document.body.contains(P))closeConnect(P,"");else rClose(P)}).catch(()=>{})}
 }
 async function pollClose(P,once){clearTimeout(CL.timer);try{CL.job=await api("GET","/api/admin/close/import")}catch(e){return}
  if(S.tab!=="close"||!document.body.contains(P))return;rClose(P);

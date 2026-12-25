@@ -244,11 +244,15 @@ class CloseImportApiTests(TestCase):
         and leaves the ones already here alone."""
         Record.objects.create(collection="leads", rid="r1", data={"name": "Here already", "closeId": "lead_1"})
         defs = {"cf_grp": {"id": "cf_grp", "name": "Group", "type": "text"}}
+        # the shape Close's API sends: the structured search in s_query, "query" only as text
         views = [{"id": "save_grp", "name": "Google Scrape", "type": "lead",
-                  "query": {"type": "and", "queries": [{"type": "field_condition",
-                                                        "field": {"type": "custom_field", "custom_field_id": "cf_grp"},
-                                                        "condition": {"type": "text", "mode": "beginning_of_words",
-                                                                      "value": "merchantServiceGoogle"}}]}}]
+                  "query": 'custom.Group:"merchantServiceGoogle"',
+                  "s_query": {"query": {"type": "and", "queries": [
+                      {"type": "object_type", "object_type": "lead"},
+                      {"type": "field_condition",
+                       "field": {"type": "custom_field", "custom_field_id": "cf_grp"},
+                       "condition": {"type": "text", "mode": "beginning_of_words", "value": "merchantServiceGoogle"}}]},
+                      "sort": [], "results_limit": None}}]
         asked = []
 
         def get_all(key, path, limit=100):
@@ -281,6 +285,85 @@ class CloseImportApiTests(TestCase):
                 mock.patch.object(CI, "_req", side_effect=req):
             CI.run("key", self.admin.pk, ["views"], [], False)
         self.assertEqual(asked, [])
+
+
+class CloseKeyTests(TestCase):
+    """The Close API key is saved encrypted once it works, used when none is pasted, and can be forgotten."""
+
+    def setUp(self):
+        self.admin = User.objects.create_user("boss", password="x", role="admin")
+        self.c = APIClient()
+        self.c.force_authenticate(self.admin)
+
+    def test_save_use_forget(self):
+        from core.models import Config
+        self.assertEqual(self.c.get("/api/admin/close/key").data, {"saved": False})
+        with mock.patch.object(CI, "check_key", return_value={"org": "Zero Fee"}) as ck, \
+                mock.patch.object(CI, "list_views", return_value=[]):
+            r = self.c.post("/api/admin/close/check", {"key": "api_secret1234"}, format="json")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.data["key"]["hint"], "1234")
+            self.assertNotIn("api_secret1234", str(Config.objects.get(key="closekey").data))  # stored encrypted
+            self.assertNotIn("api_secret1234", str(self.c.get("/api/admin/close/key").data))
+            # no key pasted: the saved one is used
+            self.assertEqual(self.c.post("/api/admin/close/check", {}, format="json").status_code, 200)
+            self.assertEqual(ck.call_args[0][0], "api_secret1234")
+        with mock.patch.object(CI, "start") as st:
+            self.assertEqual(self.c.post("/api/admin/close/import", {"parts": ["views"], "views": ["save_1"]}, format="json").status_code, 200)
+            self.assertEqual(st.call_args[0][0], "api_secret1234")
+        self.assertEqual(self.c.delete("/api/admin/close/key").data, {"saved": False})
+        self.assertFalse(Config.objects.filter(key="closekey").exists())
+        r = self.c.post("/api/admin/close/check", {}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_bad_key_is_not_saved(self):
+        from core.models import Config
+        with mock.patch.object(CI, "check_key", side_effect=CI.CloseError("Close didn't accept that API key.")):
+            self.c.post("/api/admin/close/check", {"key": "nope"}, format="json")
+        self.assertFalse(Config.objects.filter(key="closekey").exists())
+
+    def test_reps_cannot_see_or_forget(self):
+        rep = User.objects.create_user("rep", password="x", role="rep")
+        c = APIClient()
+        c.force_authenticate(rep)
+        self.assertEqual(c.get("/api/admin/close/key").status_code, 403)
+        self.assertEqual(c.delete("/api/admin/close/key").status_code, 403)
+
+
+class CloseBigSmartViewTests(TestCase):
+    def test_reads_past_closes_paging_limit(self):
+        """A Smart View bigger than one Close search can page through is read in windows, every lead once."""
+        leads = [{"id": f"lead_{i}", "date_created": f"2025-01-{i + 1:02d}T00:00:00+00:00"} for i in range(13)]
+        calls = []
+
+        def req(key, method, path, body=None, raw=False):
+            calls.append(body)
+            rows = leads
+            for q in body["query"]["queries"]:
+                if q["type"] == "field_condition":
+                    since = q["condition"]["on_or_after"]["value"]
+                    rows = [x for x in rows if x["date_created"] >= since]
+            if body.get("sort"):
+                rows = sorted(rows, key=lambda x: x["date_created"])
+            else:
+                rows = list(reversed(rows))  # Close's own order: not by date
+            at = int(body.get("cursor") or 0)
+            page = rows[at:at + 2]
+            return {"data": page, "cursor": str(at + 2) if at + 2 < len(rows) else None}
+
+        with mock.patch.object(CI, "SEARCH_WINDOW", 4), mock.patch.object(CI, "_req", side_effect=req):
+            ids = CI.search_ids("key", "save_big")
+        self.assertEqual(sorted(ids), sorted(x["id"] for x in leads))
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(any(b.get("sort") for b in calls))
+
+    def test_small_view_is_one_plain_search(self):
+        def req(key, method, path, body=None, raw=False):
+            self.assertNotIn("sort", body)
+            return {"data": [{"id": "lead_1"}, {"id": "lead_2"}], "cursor": None}
+
+        with mock.patch.object(CI, "_req", side_effect=req):
+            self.assertEqual(CI.search_ids("key", "save_small"), ["lead_1", "lead_2"])
 
 
 class SmsTemplateTests(TestCase):

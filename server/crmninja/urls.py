@@ -28,6 +28,7 @@ urlpatterns = [
     path("api/admin/audit", views.admin_audit),
     path("api/admin/close/check", views.close_check),
     path("api/admin/close/import", views.close_import),
+    path("api/admin/close/key", views.close_key),
     path("app/email.js", views.email_js),
     path("app/<str:name>", views.app_file),
     # Admin screen

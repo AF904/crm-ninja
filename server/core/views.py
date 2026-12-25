@@ -423,18 +423,36 @@ def _label(r):
 # ---------- Import from Close ----------
 @api_view(["POST"])
 def close_check(request):
-    """Check a Close API key and list its lead Smart Views. The key is not stored."""
+    """Check a Close API key and list its lead Smart Views. A key that works is saved, encrypted, so it doesn't
+    have to be pasted again; with no key given, the saved one is used."""
     from . import closeimport as CI
     if not request.user.is_admin_role:
         return Response({"detail": "Only Owners and Admins can import from Close."}, status=403)
-    key = (request.data.get("key") or "").strip()
+    given = (request.data.get("key") or "").strip()
+    key = given or CI.saved_key()
     if not key:
         return Response({"detail": "Paste your Close API key."}, status=400)
     try:
         who = CI.check_key(key)
-        return Response({**who, "views": CI.list_views(key)})
+        views = CI.list_views(key)
     except CI.CloseError as e:
         return Response({"detail": str(e)}, status=400)
+    if given and given != CI.saved_key():
+        CI.save_key(given, request.user)
+        audit(request, "update", "closekey", "saved", None, {"hint": given[-4:]})
+    return Response({**who, "views": views, "key": CI.key_info()})
+
+
+@api_view(["GET", "DELETE"])
+def close_key(request):
+    """The saved Close API key: GET says whether there is one (never the key itself), DELETE forgets it."""
+    from . import closeimport as CI
+    if not request.user.is_admin_role:
+        return Response({"detail": "Only Owners and Admins can import from Close."}, status=403)
+    if request.method == "DELETE":
+        if CI.forget_key():
+            audit(request, "delete", "closekey", "saved", None, None)
+    return Response(CI.key_info())
 
 
 @api_view(["GET", "POST"])
@@ -445,7 +463,7 @@ def close_import(request):
     if request.method == "GET":
         return Response(CI.job_row().data or {})
     d = request.data
-    key = (d.get("key") or "").strip()
+    key = (d.get("key") or "").strip() or CI.saved_key()
     parts = [p for p in d.get("parts") or [] if p in ("statuses", "fields", "templates", "views")]
     if not key or not parts:
         return Response({"detail": "Paste your Close API key and pick what to bring over."}, status=400)

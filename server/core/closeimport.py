@@ -74,22 +74,52 @@ def get_all(key, path, limit=100):
         skip += len(data)
 
 
+SEARCH_WINDOW = 9000  # Close stops paging one search after about 10,000 results
+
+
 def search_ids(key, saved_search_id, on_page=None):
-    """IDs of the leads in a Smart View."""
-    ids, cursor = [], None
+    """IDs of the leads in a Smart View. Close stops paging a search after about 10,000 results, so a bigger
+    Smart View is read oldest first in windows: each window starts again from the creation date of the last
+    lead seen, and leads seen twice at the edges are dropped."""
+    created = {"type": "regular_field", "object_type": "lead", "field_name": "date_created"}
+    ids, seen = [], set()
+    windowed, since = False, None
     while True:
-        body = {"query": {"type": "and", "queries": [{"type": "object_type", "object_type": "lead"},
-                                                     {"type": "saved_search", "saved_search_id": saved_search_id}]},
-                "_fields": {"lead": ["id"]}, "_limit": 200}
-        if cursor:
-            body["cursor"] = cursor
-        j = _req(key, "POST", "/data/search/", body)
-        ids += [x["id"] for x in j.get("data") or []]
-        if on_page:
-            on_page(len(ids))
-        cursor = j.get("cursor")
-        if not cursor or not j.get("data"):
+        cursor, got, last, new = None, 0, None, 0
+        while True:
+            queries = [{"type": "object_type", "object_type": "lead"},
+                       {"type": "saved_search", "saved_search_id": saved_search_id}]
+            if since:
+                queries.append({"type": "field_condition", "field": created,
+                                "condition": {"type": "moment_range", "on_or_after": {"type": "fixed_utc", "value": since}}})
+            body = {"query": {"type": "and", "queries": queries}, "_fields": {"lead": ["id", "date_created"]}, "_limit": 200}
+            if windowed:
+                body["sort"] = [{"direction": "asc", "field": created}]
+            if cursor:
+                body["cursor"] = cursor
+            j = _req(key, "POST", "/data/search/", body)
+            data = j.get("data") or []
+            for x in data:
+                last = x.get("date_created") or last
+                if x["id"] not in seen:
+                    seen.add(x["id"])
+                    ids.append(x["id"])
+                    new += 1
+            got += len(data)
+            if on_page:
+                on_page(len(ids))
+            cursor = j.get("cursor")
+            if not cursor or not data:
+                return ids
+            if got >= SEARCH_WINDOW:
+                break
+        if not windowed:
+            windowed = True  # too big for one search: start over, oldest first, in windows
+            continue
+        if not new or not last or last == since:
+            log(f"Smart View {saved_search_id}: stopped at {len(ids)} leads (more than {SEARCH_WINDOW} leads made at the same moment).")
             return ids
+        since = last
 
 
 def check_key(key):
@@ -332,6 +362,16 @@ def _conv(q, neg, status_names, defs):
                        "in_status": "time spent in a status"}.get(t, f"search part {t}"))
 
 
+def view_query(v):
+    """A Close Smart View's structured search. Close's API keeps it in "s_query" ({"query": ..., "sort": ...,
+    "results_limit": ...}); "query" there is only the plain-text form of the same search."""
+    sq = v.get("s_query")
+    if isinstance(sq, dict):
+        return sq.get("query") if isinstance(sq.get("query"), dict) and "type" not in sq else sq
+    q = v.get("query")
+    return q if isinstance(q, dict) else None
+
+
 def close_filter(query, status_names, defs):
     """A Close Smart View search as a live CRM Ninja Lead Group filter: {"q", "ids", "mode", "rules"}.
     Raises Unsupported(reason) when a part of it can't be matched, so the caller can keep a fixed list instead."""
@@ -564,6 +604,40 @@ _lock = threading.Lock()
 _running = {"on": False}
 
 
+# ---------- saved Close API key (encrypted, like mailbox passwords) ----------
+def _key_row():
+    from .models import Config
+    return Config.objects.filter(key="closekey").first()
+
+
+def saved_key():
+    """The saved Close API key, or "" when there is none (or it can't be read after a secret key change)."""
+    from mail.crypto import decrypt
+    row = _key_row()
+    return decrypt((row.data or {}).get("enc", "")) if row else ""
+
+
+def key_info():
+    """What the Admin screen may show about the saved key: never the key itself."""
+    row = _key_row()
+    d = (row.data or {}) if row else {}
+    if not d.get("enc") or not saved_key():
+        return {"saved": False}
+    return {"saved": True, "hint": d.get("hint", ""), "by": d.get("by", ""), "at": d.get("at", "")}
+
+
+def save_key(key, user):
+    from mail.crypto import encrypt
+    from .models import Config
+    Config.objects.update_or_create(key="closekey", defaults={"data": {
+        "enc": encrypt(key), "hint": key[-4:], "by": getattr(user, "display_name", "") or "", "at": timezone.now().isoformat()}})
+
+
+def forget_key():
+    from .models import Config
+    return Config.objects.filter(key="closekey").delete()[0] > 0
+
+
 def job_row():
     from .models import Config
     row, _ = Config.objects.get_or_create(key="closeimport", defaults={"data": {}})
@@ -740,7 +814,7 @@ def run(key, user_id, parts, view_ids, bring_leads):
                 progress(step=label)
                 flt, note = None, ""
                 try:
-                    flt = close_filter(v.get("query"), status_names, defs)
+                    flt = close_filter(view_query(v), status_names, defs)
                     note = "live filter, same search as in Close"
                 except Unsupported as e:
                     why = str(e)
@@ -824,7 +898,7 @@ def list_views(key):
         if (v.get("type") or "lead") != "lead":
             continue
         try:
-            close_filter(v.get("query"), statuses, defs)
+            close_filter(view_query(v), statuses, defs)
             how = "live filter"
         except Unsupported as e:
             how = f"fixed list (uses {e})"
