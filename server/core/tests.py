@@ -1,6 +1,7 @@
 """Round 1: lead Status, Import from Close (helpers), text templates, email attachments."""
 import os
 import tempfile
+import urllib.parse
 from unittest import mock
 
 from django.test import TestCase, override_settings
@@ -209,7 +210,7 @@ class CloseImportApiTests(TestCase):
         Record.objects.create(collection="leads", rid="r1", data={"name": "Here already", "closeId": "lead_1"})
         statuses = [{"id": "stat_a", "label": "Interested"}]
         views = [{"id": "save_live", "name": "Interested ones", "type": "lead",
-                  "query": {"type": "and", "queries": [{"type": "field_condition", "field": {"field_name": "status_id"},
+                  "query": {"type": "and", "queries": [{"type": "field_condition", "field": {"type": "regular_field", "field_name": "status_id"},
                                                         "condition": {"type": "reference", "object_ids": ["stat_a"]}}]}},
                  {"id": "save_fixed", "name": "Tow show", "type": "lead", "query": {"type": "text"}}]
 
@@ -227,7 +228,7 @@ class CloseImportApiTests(TestCase):
         job = CI.job_row().data
         self.assertTrue(job["ok"], job)
         groups = {r.data["name"]: r.data for r in Record.objects.filter(collection="views")}
-        self.assertEqual(groups["Interested ones"]["filter"]["status"], "Interested")
+        self.assertEqual(groups["Interested ones"]["filter"]["rules"], [{"f": "status", "op": "any", "v": ["Interested"]}])
         new = Record.objects.get(collection="leads", data__closeId="lead_2")
         self.assertEqual(set(groups["Tow show"]["filter"]["ids"].split(",")), {"r1", new.rid})
         # running again updates instead of copying
@@ -237,6 +238,49 @@ class CloseImportApiTests(TestCase):
             CI.run("key", self.admin.pk, ["views"], [], True)
         self.assertEqual(Record.objects.filter(collection="views").count(), 2)
         self.assertEqual(Record.objects.filter(collection="leads").count(), 2)
+
+    def test_live_view_brings_missing_leads(self):
+        """A Smart View kept as a live filter still brings over its leads that aren't in CRM Ninja yet,
+        and leaves the ones already here alone."""
+        Record.objects.create(collection="leads", rid="r1", data={"name": "Here already", "closeId": "lead_1"})
+        defs = {"cf_grp": {"id": "cf_grp", "name": "Group", "type": "text"}}
+        views = [{"id": "save_grp", "name": "Google Scrape", "type": "lead",
+                  "query": {"type": "and", "queries": [{"type": "field_condition",
+                                                        "field": {"type": "custom_field", "custom_field_id": "cf_grp"},
+                                                        "condition": {"type": "text", "mode": "beginning_of_words",
+                                                                      "value": "merchantServiceGoogle"}}]}}]
+        asked = []
+
+        def get_all(key, path, limit=100):
+            return views if path.startswith("/saved_search") else []
+
+        def req(key, method, path, body=None, raw=False):
+            asked.append(urllib.parse.parse_qs(urllib.parse.urlparse(path).query)["id__in"][0])
+            return {"data": [{"id": "lead_2", "display_name": "New one", "contacts": [],
+                              "custom.cf_grp": "MerchantServiceGoogleScrape"}]}
+
+        with mock.patch.object(CI, "get_all", side_effect=get_all), \
+                mock.patch.object(CI, "close_fields", return_value=defs), \
+                mock.patch.object(CI, "search_ids", return_value=["lead_1", "lead_2"]), \
+                mock.patch.object(CI, "_req", side_effect=req):
+            CI.run("key", self.admin.pk, ["views"], [], True)
+        job = CI.job_row().data
+        self.assertTrue(job["ok"], job)
+        self.assertEqual(asked, ["lead_2"])  # only the missing lead is fetched
+        group = Record.objects.get(collection="views").data
+        self.assertEqual(group["filter"]["ids"], "")  # still a live filter, not a fixed list
+        self.assertTrue(group["filter"]["rules"])
+        new = Record.objects.get(collection="leads", data__closeId="lead_2")
+        self.assertEqual(list(new.data["custom"].values()), ["MerchantServiceGoogleScrape"])
+        self.assertEqual(job["summary"]["leads_added"], 1)
+        # without "bring leads" nothing is fetched
+        asked.clear()
+        with mock.patch.object(CI, "get_all", side_effect=get_all), \
+                mock.patch.object(CI, "close_fields", return_value=defs), \
+                mock.patch.object(CI, "search_ids", return_value=["lead_1", "lead_3"]), \
+                mock.patch.object(CI, "_req", side_effect=req):
+            CI.run("key", self.admin.pk, ["views"], [], False)
+        self.assertEqual(asked, [])
 
 
 class SmsTemplateTests(TestCase):

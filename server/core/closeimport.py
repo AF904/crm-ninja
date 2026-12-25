@@ -2,7 +2,7 @@
 their values filled in on leads brought over before), email and text templates (with
 attachments), and lead Smart Views as Lead Groups. A Smart View that only picks one lead status becomes a
 live Lead Group (a Status filter); any other becomes a fixed list of its leads. Leads in a Smart View that
-aren't in CRM Ninja yet can be brought over at the same time.
+aren't in CRM Ninja yet can be brought over at the same time, for live groups as well as fixed lists.
 
 Runs in a background thread; progress is kept in Config(key="closeimport").data so the Admin screen can show it."""
 import base64
@@ -707,47 +707,65 @@ def run(key, user_id, parts, view_ids, bring_leads):
                 cid = (r.data or {}).get("closeId")
                 if cid:
                     existing_views[cid] = r
-            added_leads = updated_leads = 0
+            counts = {"added": 0, "updated": 0}
             refreshed = set()
+
+            def bring(want, label):
+                """Bring the Close leads in `want` over: new ones are added; ones imported before get any
+                phones, emails, contacts or custom values they're missing."""
+                for j in range(0, len(want), 100):
+                    chunk = want[j:j + 100]
+                    progress(step=f"{label}, bringing leads {j + len(chunk)} of {len(want)}")
+                    j2 = _req(key, "GET", "/lead/?" + urllib.parse.urlencode({"id__in": ",".join(chunk), "_limit": 100}))
+                    for L in j2.get("data") or []:
+                        refreshed.add(L["id"])
+                        if L["id"] in by_close:
+                            rec = Record.objects.filter(collection="leads", rid=by_close[L["id"]]).first()
+                            if rec:
+                                d = dict(rec.data or {})
+                                if merge_contacts(d, L) | fill_custom(d, L, defs):
+                                    d["updatedAt"] = int(time.time() * 1000)
+                                    rec.data = d
+                                    rec.save(update_fields=["data", "updated_at"])
+                                    counts["updated"] += 1
+                            continue
+                        rid = uuid.uuid4().hex
+                        Record.objects.create(collection="leads", rid=rid, data=lead_from_close(L, defs), created_by=user)
+                        by_close[L["id"]] = rid
+                        counts["added"] += 1
+
             for i, v in enumerate(views):
                 name = v.get("name") or "Smart View"
-                progress(step=f"Smart View {i + 1} of {len(views)}: {name}")
+                label = f"Smart View {i + 1} of {len(views)}: {name}"
+                progress(step=label)
                 flt, note = None, ""
                 try:
                     flt = close_filter(v.get("query"), status_names, defs)
                     note = "live filter, same search as in Close"
                 except Unsupported as e:
                     why = str(e)
+                if flt is not None and bring_leads:
+                    # A live filter only searches leads already in CRM Ninja: bring over the view's leads that aren't.
+                    try:
+                        cids = search_ids(key, v["id"], on_page=lambda n: progress(step=f"{label} ({n} leads)"))
+                    except CloseError as e:
+                        log(f"Smart View {name}: couldn't list its leads in Close to bring missing ones ({e}).")
+                        cids = []
+                    missing = [c for c in cids if c not in by_close]
+                    if missing:
+                        before = counts["added"]
+                        bring(missing, label)
+                        note += f"; brought over {counts['added'] - before} of its {len(cids)} leads that weren't in CRM Ninja yet"
                 if flt is None:
                     flt = {"q": "", "ids": "", "mode": "and", "rules": []}
                     try:
-                        cids = search_ids(key, v["id"], on_page=lambda n: progress(step=f"Smart View {i + 1} of {len(views)}: {name} ({n} leads)"))
+                        cids = search_ids(key, v["id"], on_page=lambda n: progress(step=f"{label} ({n} leads)"))
                     except CloseError as e:
                         log(f"Skipped Smart View {name}: {e}")
                         continue
-                    # new leads are added; leads imported before get any phones, emails or contacts they're missing
                     want = [c for c in cids if c not in by_close or c not in refreshed]
                     if want and bring_leads:
-                        for j in range(0, len(want), 100):
-                            chunk = want[j:j + 100]
-                            progress(step=f"Smart View {i + 1} of {len(views)}: {name}, bringing leads {j + len(chunk)} of {len(want)}")
-                            j2 = _req(key, "GET", "/lead/?" + urllib.parse.urlencode({"id__in": ",".join(chunk), "_limit": 100}))
-                            for L in j2.get("data") or []:
-                                refreshed.add(L["id"])
-                                if L["id"] in by_close:
-                                    rec = Record.objects.filter(collection="leads", rid=by_close[L["id"]]).first()
-                                    if rec:
-                                        d = dict(rec.data or {})
-                                        if merge_contacts(d, L) | fill_custom(d, L, defs):
-                                            d["updatedAt"] = int(time.time() * 1000)
-                                            rec.data = d
-                                            rec.save(update_fields=["data", "updated_at"])
-                                            updated_leads += 1
-                                    continue
-                                rid = uuid.uuid4().hex
-                                Record.objects.create(collection="leads", rid=rid, data=lead_from_close(L, defs), created_by=user)
-                                by_close[L["id"]] = rid
-                                added_leads += 1
+                        bring(want, label)
                     rids = [by_close[c] for c in cids if c in by_close]
                     flt["ids"] = ",".join(rids)
                     note = f"fixed list of {len(rids)} leads, because the Close search uses {why}"
@@ -762,6 +780,7 @@ def run(key, user_id, parts, view_ids, bring_leads):
                     Record.objects.create(collection="views", rid=uuid.uuid4().hex, data=data, created_by=user)
                 log(f"Lead Group {name}: {note}.")
             summary["views"] = len(views)
+            added_leads, updated_leads = counts["added"], counts["updated"]
             summary["leads_added"] = added_leads
             if added_leads:
                 log(f"Brought over {added_leads} leads from Close.")
