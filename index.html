@@ -850,7 +850,7 @@ async function loadPending(){
  loadingImp=false;render();
 }
 
-function fBtnsHTML(){const g=activeGroup();return `${filterOn()?`<button class="ghost sm" data-clear>Clear filters</button>`:""}${g&&groupDirty()?`<button class="sm pri" data-updgroup>Update "${esc(g.name)}"</button>`:""}<button class="sm" data-savelist>Save as Lead Group</button>`}
+function fBtnsHTML(){const g=activeGroup();return `${filterOn()?`<button class="ghost sm" data-clear>Clear filters</button>`:""}${g?`<button class="sm${groupDirty()?" pri":""}" data-updgroup title="Save the current filters to &quot;${esc(g.name)}&quot;">Save</button><button class="sm" data-savelist title="Save the current filters as a new Lead Group">Save As…</button>`:`<button class="sm" data-savelist>Save as Lead Group</button>`}`}
 function filterBar(){
  const g=activeGroup();
  return `<div class="fbar" role="group" aria-label="Filters">
@@ -1871,9 +1871,9 @@ document.addEventListener("click",async e=>{
  const frx=t.closest("[data-frx]");if(frx){const path=frx.dataset.frx;mpClose(false);editF(n=>{const {arr,i}=fPath(n,path);if(arr)arr.splice(i,1)});return}
  const fmo=t.closest("[data-fmode]");if(fmo){const pre=fmo.dataset.fmode;editF(n=>{const lv=fLevel(n,pre);if(lv)lv.mode=lv.mode==="or"?"and":"or"});return}
  const fpk=t.closest("[data-fpick]");if(fpk){const path=fpk.dataset.fpick;if(mpPath===path){mpClose();return}mpClose();const b=document.querySelector(`[data-fpick="${path}"]`);if(b)mpOpen(b,path);return}
- if(t.closest("[data-updgroup]")){const g=activeGroup();if(g){try{await db.doc("views/"+g.id).set({...strip(g),filter:normF(F),updatedAt:Date.now()});toast(`Updated "${g.name}"`)}catch(err){toast("Couldn't update Lead Group")}}return}
+ if(t.closest("[data-updgroup]")){const g=activeGroup();if(g){try{await db.doc("views/"+g.id).set({...strip(g),filter:normF(F),updatedAt:Date.now()});toast(`Saved "${g.name}"`)}catch(err){toast("Couldn't update Lead Group")}}return}
  if(t.closest("[data-export]")){exportCSV();return}
- if(t.closest("[data-dropids]")){setF({ids:""});toast(activeGroup()?`Fixed list removed. Click Update "${activeGroup().name}" to keep it.`:"Fixed list removed");return}
+ if(t.closest("[data-dropids]")){setF({ids:""});toast(activeGroup()?`Fixed list removed. Click Save to keep it in "${activeGroup().name}".`:"Fixed list removed");return}
  if(t.closest("[data-clear]")){$("q").value="";activeList="";setF(blankF());return}
  if(t.closest("[data-savelist]")){$("slName").value="";if(!filterOn()){toast("Search or set a filter first, then save it as a Lead Group");return}$("slDesc").textContent=`Saves the current search and filters (${filtered().length} leads match now). It's shared with your team, and new leads that match show up in it automatically.`;openOv("saveList");setTimeout(()=>$("slName").focus(),30);return}
  const li=t.closest("[data-list]");if(li){const v=views.find(x=>x.id===li.dataset.list);if(v){F=normF(v.filter);activeList=v.id}else{F=blankF();activeList=""}$("q").value=F.q||"";LS.set("filter",F);sel.clear();render();return}
