@@ -632,8 +632,20 @@ def template(request, tid):
 
 
 # ---------- campaigns ----------
+def next_send(c):
+    """Who starting this campaign emails: the people it hasn't reached yet, or, once it has reached everyone, the whole
+    list again. People who replied, bounced, unsubscribed or were removed are never in it. Returns (enrollments, resend)."""
+    e = Enrollment.objects.filter(campaign=c)
+    left = e.filter(status="active") | e.filter(status="stopped", note=engine.STOP_NOTE)
+    if left.exists():
+        return left, False
+    return e.filter(status="done"), True
+
+
 def camp_stats(c):
     e = Enrollment.objects.filter(campaign=c)
+    nxt, _ = next_send(c)
+    will_get = nxt.exclude(email__in=Suppression.objects.values("email")).count()
     msgs = Message.objects.filter(campaign=c)
     sent = msgs.filter(folder__in=["sent", "archive", "inbox"]).count()
     st = {s: 0 for s, _ in Enrollment.STATUSES}
@@ -642,7 +654,7 @@ def camp_stats(c):
     opened = msgs.filter(opens__gt=0).values("enrollment").distinct().count()
     clicked = msgs.filter(clicks__gt=0).values("enrollment").distinct().count()
     last = msgs.filter(sent_at__isnull=False).order_by("-sent_at").values_list("sent_at", flat=True).first()
-    return {"recipients": e.count(), "sent": sent, "last_sent": ts(last), "queued": msgs.filter(folder__in=["outbox", "scheduled"]).count(),
+    return {"recipients": e.count(), "will_get": will_get, "sent": sent, "last_sent": ts(last), "queued": msgs.filter(folder__in=["outbox", "scheduled"]).count(),
             "failed": msgs.filter(folder="failed").count(), "opened": opened, "clicked": clicked, **st}
 
 
@@ -910,6 +922,14 @@ def campaign_action(request, cid):
         if not c.account_id and not MailAccount.objects.filter(user=c.owner).exists():
             return deny("Pick an account to send from.", 400)
         now = timezone.now()
+        # Starting a campaign that already went to everyone sends it to the whole list again (the same lists get
+        # emailed many times). One still partway through just carries on. People who replied, bounced,
+        # unsubscribed or were removed stay out.
+        nxt, resend = next_send(c)
+        if not nxt.exists():
+            return deny("Nobody in this campaign can be emailed: they replied, bounced, unsubscribed or were removed.", 400)
+        if resend:
+            nxt.update(status="active", step=0, note="", next_at=now)
         if c.send_mode == "now":
             # Send once, right away: ignore start, stop, days, hours and the hourly cap.
             c.status = "running"

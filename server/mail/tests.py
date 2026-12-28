@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from aicalls.models import AICall, AISettings
 from core.models import Record, Team, User
 from mail import aifollow
-from mail.models import MailAccount, Message, Template
+from mail.models import MailAccount, Message, Suppression, Template
 from phone import dialer as D
 from phone.models import Call, DialerCampaign, DialerLead, PhoneProvider
 
@@ -406,6 +406,28 @@ class CampaignScheduleTests(TestCase):
         engine.process_campaigns()
         c.refresh_from_db()
         self.assertEqual(c.status, "done")
+
+    def test_send_now_again_sends_to_the_whole_list_again(self):
+        from mail import engine
+        c = self.make(send_mode="now")
+        self.start(c)
+        with mock.patch("mail.engine.providers.send", return_value="<id@x>"):
+            engine.tick(sync_every=10 ** 9)
+        engine.process_campaigns()
+        c.refresh_from_db()
+        self.assertEqual(c.status, "done")
+        c.enrollments.filter(email="p0@example.com").update(status="replied")
+        Suppression.objects.create(email="p1@example.com", reason="manual")
+        stats = self.c.get(f"/api/mail/campaigns/{c.pk}").json()["stats"]
+        self.assertEqual((stats["recipients"], stats["will_get"]), (5, 3))  # the popup's count
+        # Pressing it again used to say "sending" and send nothing. Now it goes to the list again.
+        r = self.start(c)
+        self.assertEqual(r.status_code, 200, r.content)
+        with mock.patch("mail.engine.providers.send", return_value="<id2@x>") as send:
+            engine.tick(sync_every=10 ** 9)
+        self.assertEqual(send.call_count, 3)  # the one who replied and the one on the do-not-email list are left out
+        again = Message.objects.filter(campaign=c, folder="sent").order_by("-id").first()
+        self.assertFalse(again.in_reply_to)  # a fresh email, not a reply in the old thread
 
     def test_schedule_mode_still_keeps_to_its_window(self):
         from mail import engine

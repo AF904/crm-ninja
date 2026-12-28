@@ -256,7 +256,7 @@ def queue_step(campaign, enr):
     subject, html, msg.files = render_step(campaign, step, enr, lead, acct, msg.token)
     # Follow-ups go in the same thread as the first email, like a person replying to themselves.
     prev = Message.objects.filter(enrollment=enr, folder="sent").order_by("sent_at").first()
-    if prev and step.get("same_thread", True):
+    if prev and enr.step > 0 and step.get("same_thread", True):  # step 0 again is a resend: a new email of its own
         msg.in_reply_to, msg.references, msg.thread_key = prev.message_id, prev.message_id, prev.thread_key
         if not (step.get("subject") or "").strip() and enr.step > 0:
             subject = prev.subject if prev.subject.lower().startswith("re:") else "Re: " + prev.subject
