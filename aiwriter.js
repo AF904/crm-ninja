@@ -26,7 +26,16 @@ function fill(h){const s=meta().settings||{},S={"contact.first_name":"Alex","con
  "user.signature":"<i style='color:#6a7090'>Your signature</i>","company.name":s.company||"Your company","today":new Date().toLocaleDateString([],{month:"long",day:"numeric",year:"numeric"})};
  return String(h||"").replace(/\{\{\s*([\w.]+)\s*(?:\|\s*([^}]*?))?\s*\}\}/g,(m,k,fb)=>S[k]!=null?S[k]:(fb||""))}
 const doc=h=>`<!doctype html><html><head><meta charset="utf-8"><base target="_blank"></head><body style="margin:0">${fill(h)}</body></html>`;
-function groupCount(id){if(!id)return null;const L=E.groupLeads(id);return{leads:L.length,emails:L.filter(l=>C.contactsOf(l).some(c=>c.email)).length,ids:L.map(l=>l.id)}}
+/* a Lead Group's size: counted by the server (kept a minute); null until known, then the count lines are filled in */
+const _gcA={};
+function groupCount(id){if(!id)return null;let e=_gcA[id];
+ if(!e||(!e.busy&&Date.now()-e.at>6e4)){e=_gcA[id]=e||{at:0,v:null};e.busy=true;
+  C.groupStats([id]).then(r=>{const x=r[id];e.v=x?{leads:x.n,emails:x.m}:null;e.at=Date.now();
+   for(const s of ["#awRCount","#awPCount"]){const el=$q(s),g=$q(s==="#awRCount"?"#awRGroup":"#awPGroup");if(el&&e.v&&(!g||g.value===id))el.textContent=`${e.v.leads} leads, ${e.v.emails} with an email`}})
+  .catch(()=>{e.at=Date.now()}).finally(()=>{e.busy=false})}
+ return e.v}
+/* the same with every lead id, worked out now (for sending) */
+async function groupCountNow(id){const r=(await C.groupStats([id]))[id];if(!r)return null;return{leads:r.n,emails:r.m,ids:await C.idsWhere(C.groupFilter(id))}}
 
 document.head.insertAdjacentHTML("beforeend",`<style id="aiw-css">
 #aiw .aw-nav{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
@@ -205,7 +214,7 @@ function reviewForm(){const g=($q("#awRGroup")||{}).value||"",gname=g?(groups().
   reviewers:$$("[data-awrev]").filter(x=>x.checked).map(x=>x.dataset.awrev)}}
 async function approve(){const f=reviewForm(),d=A.draft;
  if(!f.audience.group){toast("Choose a Lead Group");return}
- const gc=groupCount(f.audience.group);if(!gc||!gc.emails){toast("No one in that Lead Group has an email");return}
+ let gc;try{gc=await groupCountNow(f.audience.group)}catch(err){toast("Couldn't count that Lead Group: "+err.message);return}if(!gc||!gc.emails){toast("No one in that Lead Group has an email");return}
  if(!confirm(`Send "${f.subject}" now to ${gc.emails} lead${gc.emails===1?"":"s"} in ${f.audience.group_name}?\n\nIt goes out as a blast right away. People on the do-not-email list are skipped.`))return;
  const b=$q("[data-awapprove]");b.disabled=true;b.textContent="Sending…";
  try{const r=await api("POST",`/api/aiw/drafts/${d.id}/approve`,{...f,lead_ids:gc.ids});A.draft=r;A.drafts=null;

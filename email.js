@@ -15,11 +15,11 @@ const fmt=d=>{if(!d)return"";const t=new Date(d),n=new Date();if(t.toDateString(
 const full=d=>d?new Date(d).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
 const who=s=>{s=String(s||"");const m=s.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>/);return m?(m[1].trim()||m[2]):s};
 const addrOf=s=>{s=String(s||"");const m=s.match(/<([^>]+)>/);return(m?m[1]:s).trim().toLowerCase()};
-const leadName=id=>{const l=C.leads.find(x=>x.id===id);return l?l.name:""};
+const leadName=id=>{if(C.leadName)return C.leadName(id);const l=C.leads.find(x=>x.id===id);return l?l.name:""};
 const acctById=id=>(S.meta&&S.meta.accounts||[]).find(a=>a.id===id);
 const stName=s=>s==="done"?"finished":s;
 const isoLocal=d=>{const z=new Date(d.getTime()-d.getTimezoneOffset()*6e4);return z.toISOString().slice(0,16)};
-const allEmails=()=>{const out=new Map();for(const l of C.leads)for(const c of C.contactsOf(l))if(c.email)out.set(c.email.toLowerCase(),`${c.name?c.name+" ":""}<${c.email}> · ${l.name}`);return out};
+const allEmails=(L)=>{const out=new Map();for(const l of L||C.leads||[])for(const c of C.contactsOf(l))if(c.email)out.set(c.email.toLowerCase(),`${c.name?c.name+" ":""}<${c.email}> · ${l.name}`);return out};
 
 /* ---------- styles ---------- */
 document.head.insertAdjacentHTML("beforeend",`<style id="em-css">
@@ -283,6 +283,13 @@ document.addEventListener("change",e=>{const t=e.target;if(t.matches&&t.matches(
 document.addEventListener("click",e=>{const d=e.target.closest&&e.target.closest("[data-cfdel],[data-tfdel]");if(!d)return;
  if(d.dataset.cfdel!==undefined&&CP){CP.files.splice(+d.dataset.cfdel,1);drawFiles()}else if(d.dataset.tfdel!==undefined&&S.tpl){S.tpl.files.splice(+d.dataset.tfdel,1);S.tpl.dirty=true;drawTplFiles()}});
 function drawTplFiles(){const el=$q("#tFiles");if(el&&S.tpl)el.innerHTML=fileChips(S.tpl.files,"data-tfdel")||`<span class="mute" style="font-size:13px">No attachments. Files added here go out with every email that uses this template.</span>`}
+/* full version: the page holds only some leads, so typing in To / Cc / Bcc also searches the server and adds those
+   leads' addresses to the suggestions */
+let _adT=0,_adSeq=0;
+document.addEventListener("input",e=>{const t=e.target;if(!C.serverLeads||!t||!["cTo","cCc","cBcc"].includes(t.id))return;
+ const q=t.value.split(/[,;]/).pop().trim();if(q.length<2)return;clearTimeout(_adT);const n=++_adSeq;
+ _adT=setTimeout(()=>C.findLeads(q,30).then(L=>{const d=$q("#emAddr");if(!d||n!==_adSeq)return;const have=new Set([...d.options].map(o=>o.value.toLowerCase()));
+  for(const [em,lab] of allEmails(L))if(!have.has(em)){const o=document.createElement("option");o.value=em;o.textContent=lab;d.prepend(o)}}).catch(()=>{}),250)});
 function closeCompose(){const w=$q("#em-comp");if(w)w.remove();const d=$q("#emAddr");if(d)d.remove();CP=null}
 function toolbar(p){return `<div class="tbar2" role="toolbar" aria-label="Formatting"><button data-cmd="bold" title="Bold"><b>B</b></button><button data-cmd="italic" title="Italic"><i>I</i></button><button data-cmd="underline" title="Underline"><u>U</u></button><button data-cmd="insertUnorderedList" title="Bullets">• List</button><button data-cmd="insertOrderedList" title="Numbers">1. List</button><button data-cmd="createLink" title="Link">🔗 Link</button><button data-cmd="insertImage" title="Image from a web address">🖼 Image</button><button data-cmd="removeFormat" title="Clear formatting">Clear</button><select data-cmerge aria-label="Insert merge field"><option value="">{{ }} Merge field…</option>${MERGE.map(([k,n])=>`<option value="${k}">${esc(n)}</option>`).join("")}</select>${p==="s"?INS_BTN:""}${p==="c"?`<div class="tpick"><button type="button" class="ghost tpick-btn" data-ctplbtn aria-haspopup="listbox" aria-expanded="false" title="Insert a template">📄 Template… ▾</button><div class="tpick-pop" hidden><input type="search" data-ctplq placeholder="Search templates by name or subject…" aria-label="Search templates" autocomplete="off"><div class="tpick-list" role="listbox" aria-label="Templates, newest first" data-ctpllist></div></div></div>`:""}</div>`}
 // Template picker in Compose: searchable, newest first.
@@ -435,7 +442,8 @@ function pickTime(anchor,title,run){const items=laterTimes().map(([l,d])=>({labe
  items.push({html:`<div style="padding:6px;display:grid;gap:6px;border-top:1px solid var(--line);margin-top:4px"><label>${esc(title)}<input type="datetime-local" id="emDT" value="${isoLocal(new Date(Date.now()+36e5))}"></label><button class="pri sm" id="emDTgo">Set</button></div>`});
  const m=menu(anchor,items);$q("#emDTgo",m).addEventListener("click",()=>{const v=$q("#emDT",m).value;if(!v)return;closeMenu();run(new Date(v))})}
 function pickLead(anchor,run){const items=[{html:`<div style="padding:6px;display:grid;gap:6px;width:300px"><input type="search" id="emLq" placeholder="Search leads…" aria-label="Search leads"><div id="emLr" style="max-height:260px;overflow:auto"></div><button class="ghost sm" id="emLnone">Unlink</button></div>`}];
- const m=menu(anchor,items),draw=q=>{q=q.toLowerCase();$q("#emLr",m).innerHTML=C.leads.filter(l=>!q||l.name.toLowerCase().includes(q)||C.contactsOf(l).some(c=>(c.email||"").toLowerCase().includes(q)||(c.name||"").toLowerCase().includes(q))).slice(0,30).map(l=>`<button role="menuitem" data-lid="${esc(l.id)}">${esc(l.name)}</button>`).join("")||`<p class="mute" style="padding:6px">No leads match.</p>`};
+ let seq=0,dt=0;const m=menu(anchor,items),show=L=>{$q("#emLr",m).innerHTML=L.map(l=>`<button role="menuitem" data-lid="${esc(l.id)}">${esc(l.name)}</button>`).join("")||`<p class="mute" style="padding:6px">No leads match.</p>`},
+  draw=q=>{const n=++seq;clearTimeout(dt);dt=setTimeout(()=>C.findLeads(q.trim(),30).then(L=>{if(n===seq)show(L)}).catch(()=>{}),C.serverLeads?200:0)};
  draw("");$q("#emLq",m).addEventListener("input",e=>draw(e.target.value));$q("#emLr",m).addEventListener("click",e=>{const b=e.target.closest("[data-lid]");if(b){closeMenu();run(b.dataset.lid)}});$q("#emLnone",m).addEventListener("click",()=>{closeMenu();run("")})}
 
 /* ---------- thread actions ---------- */
@@ -705,7 +713,10 @@ function stepPreviews(only){const c=S.camp;
 function drawCampStats(){const c=S.camp,el=$q("#cmStats");if(!el||!c.stats)return;const s=c.stats,p=(a,b)=>b?Math.round(a/b*100)+"%":"–";
  el.innerHTML=`<div class="kp"><div><b>${s.recipients}</b><small>recipients</small></div><div><b>${s.sent}</b><small>sent${s.queued?` · ${s.queued} queued`:""}</small></div><div><b>${p(s.opened,s.sent)}</b><small>opened (${s.opened})</small></div><div><b>${p(s.clicked,s.sent)}</b><small>clicked (${s.clicked})</small></div><div><b>${s.replied}</b><small>replied</small></div><div><b>${s.unsubscribed}</b><small>unsubscribed</small></div><div><b>${s.bounced}</b><small>bounced</small></div>${s.failed?`<div><b style="color:#ff8c78">${s.failed}</b><small>failed</small></div>`:""}</div>`}
 // Lead Group picker: " (120 leads, 98 emails)" after each name. Emails = leads with an email address (one email each).
-function gCount(v){const L=groupLeads(v),n=L.length,m=L.filter(l=>C.contactsOf(l).some(c=>c.email)).length;return ` (${n.toLocaleString()} lead${n===1?"":"s"}, ${m.toLocaleString()} email${m===1?"":"s"})`}
+const gcText=(n,m)=>` (${n.toLocaleString()} lead${n===1?"":"s"}, ${m.toLocaleString()} email${m===1?"":"s"})`;
+// counted by the server in the full version: the names show first and the numbers are added when they arrive
+function gCount(v){return ""}
+function fillGCounts(sel){if(!sel)return;const opts=[...sel.options].filter(o=>o.value);C.groupStats(opts.map(o=>o.value)).then(r=>{for(const o of opts){const x=r[o.value];if(x&&!o.dataset.n){o.dataset.n=1;o.textContent+=gcText(x.n,x.m)}}}).catch(()=>{})}
 // Which Lead Groups this campaign goes to (recorded each time leads are added).
 function audLine(c){const G=((c.audience||{}).groups||[]),n=(c.recipients||[]).length;
  if(!G.length)return n?`<div class="help" style="margin-bottom:10px"><b>Sending to:</b> ${n} recipient${n===1?"":"s"} <small class="mute">(added before the Lead Group was recorded)</small></div>`:"";
@@ -717,7 +728,7 @@ function groupRmText(c,name){const k=(c.group_counts||{})[name]||{people:0,sent:
 function drawRecips(){const c=S.camp,el=$q("#cmRecips");if(!el)return;const ro=!c.can_edit;
  const groups=C.views.filter(v=>v&&v.filter);
  el.innerHTML=`${audLine(c)}${ro?"":`<div class="box" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:10px"><label style="flex:1 1 240px">Add leads from<select id="cmGroup" data-search><option value="">Choose a Lead Group…</option><option value="__all">All leads I can see${gCount("__all")}</option><option value="__filter">What the Leads screen is showing now${gCount("__filter")}</option>${groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}${gCount(g.id)}</option>`).join("")}</select></label><label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="cmAllC"> Every contact with an email (not just the first)</label><button class="pri" data-cadd>Add</button><span class="mute" id="cmGcount" style="font-size:14px"></span></div>`}
- ${c.recipients&&c.recipients.length?`<div class="scroll" style="max-height:480px;overflow:auto"><table class="ctab"><thead><tr><th>Lead</th><th>Email</th><th>Status</th><th>${c.kind==="drip"?"Emails sent":""}</th><th>${c.kind==="drip"?"Next email":""}</th><th>Opens</th><th>Clicks</th><th></th></tr></thead><tbody>${c.recipients.map(r=>`<tr><td>${r.lead_id?`<a href="${C.leadHref(r.lead_id)}" style="color:var(--ink)">${esc(leadName(r.lead_id)||r.name)}</a>`:esc(r.name)}</td><td>${esc(r.email)}</td><td><span class="st ${r.status==="active"?"running":r.status==="done"||r.status==="replied"?"done":r.status==="skipped"||r.status==="stopped"?"draft":"cancelled"}">${esc(r.status)}</span>${r.note&&r.note!==r.status?`<br><small class="mute">${esc(r.note)}</small>`:""}</td><td>${c.kind==="drip"?r.step+" of "+c.steps.length:""}</td><td>${c.kind==="drip"&&r.status==="active"&&r.next_at?esc(full(r.next_at)):""}</td><td>${r.opens||""}</td><td>${r.clicks||""}</td><td>${!ro&&r.status==="active"?`<button class="ghost sm" data-emcrm="${r.id}">Remove</button>`:""}</td></tr>`).join("")}</tbody></table></div>`:`<p class="mute">No one added yet.</p>`}`}
+ ${c.recipients&&c.recipients.length?`<div class="scroll" style="max-height:480px;overflow:auto"><table class="ctab"><thead><tr><th>Lead</th><th>Email</th><th>Status</th><th>${c.kind==="drip"?"Emails sent":""}</th><th>${c.kind==="drip"?"Next email":""}</th><th>Opens</th><th>Clicks</th><th></th></tr></thead><tbody>${c.recipients.map(r=>`<tr><td>${r.lead_id?`<a href="${C.leadHref(r.lead_id)}" style="color:var(--ink)">${esc(leadName(r.lead_id)||r.name)}</a>`:esc(r.name)}</td><td>${esc(r.email)}</td><td><span class="st ${r.status==="active"?"running":r.status==="done"||r.status==="replied"?"done":r.status==="skipped"||r.status==="stopped"?"draft":"cancelled"}">${esc(r.status)}</span>${r.note&&r.note!==r.status?`<br><small class="mute">${esc(r.note)}</small>`:""}</td><td>${c.kind==="drip"?r.step+" of "+c.steps.length:""}</td><td>${c.kind==="drip"&&r.status==="active"&&r.next_at?esc(full(r.next_at)):""}</td><td>${r.opens||""}</td><td>${r.clicks||""}</td><td>${!ro&&r.status==="active"?`<button class="ghost sm" data-emcrm="${r.id}">Remove</button>`:""}</td></tr>`).join("")}</tbody></table></div>`:`<p class="mute">No one added yet.</p>`}`;fillGCounts($q("#cmGroup"))}
 function readCamp(){const c=S.camp;if(!$q("#cmName"))return c;
  c.name=$q("#cmName").value.trim()||c.name;c.account=$q("#cmAcct").value?+$q("#cmAcct").value:null;const sv=$q("#cmStart").value;c.start_at=sv?new Date(sv).toISOString():null;const pv=$q("#cmStopAt").value;c.stop_at=pv?new Date(pv).toISOString():null;
  c.per_hour=+$q("#cmRate").value||60;c.send_from_hour=+$q("#cmFrom").value;c.send_to_hour=+$q("#cmTo").value;
@@ -728,7 +739,8 @@ function readCamp(){const c=S.camp;if(!$q("#cmName"))return c;
  return c}
 async function saveCamp(quiet){const c=readCamp();if(!(await settleCopies(c))){drawSteps();return false}const body={name:c.name,kind:c.kind,account:c.account,start_at:c.start_at,stop_at:c.stop_at,send_mode:c.send_mode||"schedule",per_hour:c.per_hour,send_days:c.send_days,send_from_hour:c.send_from_hour,send_to_hour:c.send_to_hour,stop_on_reply:c.stop_on_reply,track_opens:c.track_opens,track_clicks:c.track_clicks,steps:c.steps.map(({copyDirty,...x})=>x)};
  try{const r=c.id?await api("PUT","/api/mail/campaigns/"+c.id,body):await api("POST","/api/mail/campaigns",body);c.id=r.id;c.dirty=false;c.stats=r.stats;if(!quiet)toast("Saved");return true}catch(e){toast(e.message||"Couldn't save");return false}}
-function groupLeads(v){const L=C.leads;if(v==="__all")return L;if(v==="__filter")return C.filtered();const g=C.views.find(x=>x.id===v);return g?L.filter(l=>C.matches(l,g.filter)):[]}
+// every lead in a Lead Group ("__all", "__filter" or a group id); asks the server in the full version
+async function groupLeads(v){const f=C.groupFilter(v);return f?C.leadsWhere(f):[]}
 async function addRecipients(ids,allC,source){const c=S.camp;if(!c.id&&!(await saveCamp(true)))return;
  try{const r=await api("POST",`/api/mail/campaigns/${c.id}/enroll`,{lead_ids:ids,all_contacts:allC,source:source||null});toast(`Added ${r.added}${r.skipped?`, skipped ${r.skipped} (already in or on the do-not-email list)`:""}${r.no_email?`, ${r.no_email} lead${r.no_email>1?"s have":" has"} no email`:""}`);await loadCamp(c.id)}catch(e){toast(e.message||"Couldn't add")}}
 
@@ -954,7 +966,7 @@ document.addEventListener("click",async e=>{const t=e.target;
  if(x=g("[data-spv]")){readCamp();const s=S.camp.steps[+x.dataset.spv],T=s.template_id&&(S.tpls||[]).find(z=>z.id===+s.template_id);const lid=(S.camp.recipients||[]).map(r=>r.lead_id).find(Boolean)||"";
   const r=await api("POST","/api/mail/preview",{html:s.html||(T&&T.html)||"",subject:s.subject||(T&&T.subject)||"",lead_id:lid,account:S.camp.account,bulk:true,...sfBody(s)});
   const w=window.open("","_blank","width=760,height=820");if(w){w.document.write(`<title>${esc(r.subject)}</title><div style="font:15px Arial;padding:10px;background:#eef;border-bottom:1px solid #ccd"><b>Subject:</b> ${esc(r.subject)}${lid?` <small>(filled in for ${esc(leadName(lid))})</small>`:" <small>(sample lead)</small>"}</div>${r.html}`);w.document.close()}else toast("Allow pop-ups to see the preview");return}
- if(g("[data-cadd]")){const v=$q("#cmGroup").value;if(!v){toast("Choose a Lead Group");return}const L=groupLeads(v);if(!L.length){toast("That group has no leads");return}
+ if(g("[data-cadd]")){const v=$q("#cmGroup").value;if(!v){toast("Choose a Lead Group");return}let L;try{L=await groupLeads(v)}catch(err){toast("Couldn't load that Lead Group: "+err.message);return}if(!L.length){toast("That group has no leads");return}
   if(L.length>200&&!confirm(`Add ${L.length} leads?`))return;const sel=$q("#cmGroup"),nm=v==="__all"?"All leads I can see":v==="__filter"?"What the Leads screen was showing":((C.views.find(z=>z.id===v)||{}).name||sel.options[sel.selectedIndex].text);
   await addRecipients(L.map(l=>l.id),$q("#cmAllC").checked,{id:v,name:nm});return}
  if(x=g("[data-cgx]")){const nm=x.dataset.name;if(!confirm(groupRmText(S.camp,nm)))return;
@@ -998,7 +1010,7 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.matches("[data-ssig],[data-sfoot]")&&S.camp){const i=+(t.dataset.ssig??t.dataset.sfoot),k=t.matches("[data-ssig]")?"ssig":"sfoot";readCamp();S.camp.dirty=true;refreshSF(i);const n=$q(`[data-${k}="${i}"]`);if(n)n.focus();stepPreviews(i);return}
  if(t.id==="cmAcct"&&S.camp){readCamp();S.camp.dirty=true;drawFromInfo();drawSteps();return}
  if(t.id==="cmAcctLock"&&S.camp){readCamp();setPref("blastFrom",t.checked?(S.camp.account||"own"):null);drawFromInfo();toast(t.checked?(S.camp.account?"New blasts will send from "+((acctById(S.camp.account)||{}).email||"this address"):"New blasts will send from each lead owner's own mailbox"):"New blasts go back to each lead owner's own mailbox");return}
- if(t.id==="cmGroup"){const L=t.value?groupLeads(t.value):[];$q("#cmGcount").textContent=t.value?`${L.length} lead${L.length===1?"":"s"}, ${L.filter(l=>C.contactsOf(l).some(c=>c.email)).length} with an email`:"";return}
+ if(t.id==="cmGroup"){const v=t.value;if(!v){$q("#cmGcount").textContent="";return}$q("#cmGcount").textContent="Counting…";const r=(await C.groupStats([v]).catch(()=>({})))[v];if($q("#cmGroup")&&$q("#cmGroup").value===v)$q("#cmGcount").textContent=r?`${r.n} lead${r.n===1?"":"s"}, ${r.m} with an email`:"";return}
  if(t.closest("#cmSteps,.grid2")&&S.camp)S.camp.dirty=true;
 });
 document.addEventListener("input",e=>{const t=e.target;

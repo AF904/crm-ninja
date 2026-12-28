@@ -431,7 +431,7 @@ async function startCalling(body,count,what){
   <div class="btns">${resumeBox?`<button class="pri" value="resume">▶ Resume where I left off</button><button value="restart">↺ Start from the beginning</button>`:`<button class="pri" value="start">📞 Start calling</button>`}<button type="button" class="ghost" data-phclose>Cancel</button></div></form>`);
  $q("#qs").onsubmit=async e=>{e.preventDefault();const f=e.target,how=(e.submitter&&e.submitter.value)||(resumeBox?"resume":"start"),bs=[...f.querySelectorAll("button[value]")];bs.forEach(x=>x.disabled=true);
   const rem=f.remember.checked;setPlaceOn(rem);const every=!!(f.every&&f.every.checked);if(f.every)localStorage.setItem("crm.callAllNumbers",every?"1":"0");
-  try{const items=body.calls?await callItems(body.calls):leadItems(body.leadIds||[],every);
+  try{if(!body.calls&&C.leadsOf)await C.leadsOf(body.leadIds||[]);const items=body.calls?await callItems(body.calls):leadItems(body.leadIds||[],every);
    if(!items.length){toast("None of these have a phone number.");bs.forEach(x=>x.disabled=false);return}
    const resume=how==="resume"&&saved;if(!resume||!rem)clearPlace(key);
    const prev=resume?{...saved.done}:{};
@@ -582,7 +582,7 @@ function pickDisp(k){const f=$q("#dl-dispf");if(f){S.dnotes=f.notes.value;if(f.c
  const d=((S.agent&&S.agent.campaign.dispositions)||[]).find(x=>x.k===k)||{};
  if(S.agent.state==="wrap"&&!d.callback){dispose();return}paintDial()}
 /* The lead of the call, open in full beside the dialer (the CRM's own lead panel). */
-const leadKnown=id=>(C.leads||[]).some(l=>l.id===id);
+const leadKnown=id=>C.serverLeads||(C.leads||[]).some(l=>l.id===id);
 function syncLead(a){const on=C.view==="dialer"&&a.state&&a.state!=="offline";document.body.classList.toggle("dl-embed",!!on);
  if(!on){if(S.shownLead&&C.cur&&C.cur.id===S.shownLead)C.closeLead();S.shownLead="";return}
  const top=document.querySelector(".top");document.body.style.setProperty("--dl-top",Math.max(0,top?top.getBoundingClientRect().bottom:0)+"px");
@@ -935,7 +935,8 @@ function bindPage(r){if(r._b)return;r._b=1;
   if(t.closest("[data-dlcadd]")){const picked=$$("[data-cg]").filter(x=>S.cgSel&&S.cgSel.has(x.dataset.cg)).map(x=>x.dataset.cg);
    if(!picked.length){toast("Tick at least one Lead Group");return}
    const seen=new Set();let total=0;
-   const groups=picked.map(g=>{const v=C.views.find(x=>x.id===g),vf=v&&v.filter||{};const ids=C.leads.filter(l=>g==="all"||(v&&C.matches(l,vf))).map(l=>l.id);ids.forEach(i=>{if(!seen.has(i)){seen.add(i);total++}});return {id:g,name:v?v.name:"All leads",leadIds:ids}});
+   let groups;try{groups=await Promise.all(picked.map(async g=>{const v=C.views.find(x=>x.id===g);const ids=g==="all"||v?await C.idsWhere(g==="all"?{}:v.filter||{}):[];return {id:g,name:v?v.name:"All leads",leadIds:ids}}))}catch(err){toast("Couldn't load those Lead Groups: "+err.message);return}
+   groups.forEach(G=>G.leadIds.forEach(i=>{if(!seen.has(i)){seen.add(i);total++}}));
    if(!total){toast(picked.length>1?"Those Lead Groups have no leads":"That Lead Group has no leads");return}
    const rep=$q("#crep").checked;
    if(!confirm(`Add ${total} lead${total===1?"":"s"} from ${groups.length} Lead Group${groups.length===1?"":"s"}${rep?" and replace the queue":""}?\n\n${groups.map(g=>"• "+g.name).join("\n")}`))return;

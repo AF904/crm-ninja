@@ -436,7 +436,10 @@ const strip=o=>{const d={...o};delete d.id;delete d._t;return d};
 const hid=id=>String(id).replace(/[^A-Za-z0-9-]/g,"-");
 const leadHref=id=>"#lead-"+hid(id);
 let wantOpen=null;
-function tryOpen(){if(!wantOpen||!ready.l)return;const l=leads.find(x=>hid(x.id)===wantOpen);wantOpen=null;if(l)openLead(l.id);else{toast("That lead wasn't found");location.hash="#"+view}}
+function tryOpen(){if(!wantOpen||!ready.l)return;const w=wantOpen,l=leads.find(x=>hid(x.id)===w);wantOpen=null;if(l){openLead(l.id);return}
+ /* full version: the lead may not be loaded yet (a link, a reload); its id is the hash unless it had odd characters */
+ const miss=()=>{toast("That lead wasn't found");location.hash="#"+view};
+ if(SLon)SL.ask("query",{filter:{hid:w},limit:1}).then(()=>{if(location.hash.slice(1)!=="lead-"+w)return;const x=leads.find(y=>hid(y.id)===w);if(x)openLead(x.id);else miss()}).catch(miss);else miss()}
 const LS={get(k,d){try{const v=localStorage.getItem("crmninja."+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem("crmninja."+k,JSON.stringify(v))}catch(e){}}};
 
 let isAdmin=true,role="owner",serverMode=false,meInfo=null,db=null,user=null,dl=null,me=null,names={},people=[],pending=null,loadingImp=false;
@@ -501,15 +504,17 @@ async function resolveNames(ids){
 async function loadPeople(){if(!user)return;try{const hits=await user.search("");people=hits||[];for(const h of people)names[h.id]=h.name||names[h.id]||"Teammate"}catch(e){}}
 /* speed: these lists are worked out once per data change, not once per table row */
 let _ownK=null,_ownP=null,_ownS=null;
-function ownerIds(){if(_ownK!==leads||_ownP!==people){_ownK=leads;_ownP=people;const ids=new Set(people.map(p=>p.id));if(me)ids.add(me);leads.forEach(l=>l.owner&&ids.add(l.owner));_ownS=[...ids]}return _ownS}
+function ownerIds(){const S=SLon?slSum():null,src=SLon?S:leads;if(_ownK!==src||_ownP!==people){_ownK=src;_ownP=people;const ids=new Set(people.map(p=>p.id));if(me)ids.add(me);
+  if(SLon)(S?S.people:[]).forEach(o=>ids.add(o));else leads.forEach(l=>l.owner&&ids.add(l.owner));_ownS=[...ids]}return _ownS}
 let _otK=null,_otM=new Map();
 function openTaskIndex(){if(_otK!==tasks){_otK=tasks;_otM=new Map();for(const t of tasks){if(t.done||!t.leadId)continue;let a=_otM.get(t.leadId);if(!a)_otM.set(t.leadId,a=[]);a.push(t)}for(const a of _otM.values())a.sort((x,y)=>(x.due||"9").localeCompare(y.due||"9"))}return _otM}
 function ownerOpts(selv,blank){const ids=ownerIds();
  return (blank?`<option value="">${blank}</option>`:"")+`<option value="">Unassigned</option>`+ids.map(i=>`<option value="${esc(i)}" ${i===selv?"selected":""}>${esc((i===me&&user?"Me – ":"")+nm(i))}</option>`).join("")}
 const stageOpts=(selv,blank)=>(blank?`<option value="">${blank}</option>`:"")+stages().map(s=>`<option value="${esc(s.k)}" ${s.k===selv?"selected":""}>${esc(s.n)}</option>`).join("");
 let _tgK=null,_tgV=[],_srK=null,_srV=[];
-const allTags=()=>{if(_tgK!==leads){_tgK=leads;_tgV=[...new Set(leads.flatMap(l=>l.tags||[]))].sort((a,b)=>a.localeCompare(b))}return _tgV};
-const allSources=()=>{if(_srK!==leads){_srK=leads;_srV=[...new Set(leads.map(l=>l.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b))}return _srV};
+/* full version: from the server's summary of every lead (the page only has some of them) */
+const allTags=()=>{const S=SLon?slSum():null,k=SLon?S:leads;if(_tgK!==k){_tgK=k;_tgV=(SLon?(S?S.tags:[]):[...new Set(leads.flatMap(l=>l.tags||[]))]).slice().sort((a,b)=>a.localeCompare(b))}return _tgV};
+const allSources=()=>{const S=SLon?slSum():null,k=SLon?S:leads;if(_srK!==k){_srK=k;_srV=(SLon?(S?S.sources:[]):[...new Set(leads.map(l=>l.source).filter(Boolean))]).slice().sort((a,b)=>a.localeCompare(b))}return _srV};
 const openTasksFor=id=>(openTaskIndex().get(id)||[]).slice();
 function lastContact(l){let m=l.lastContact||0;return m}
 /* last call, last sent email and last email open per lead, worked out from the timeline once per data change */
@@ -535,7 +540,11 @@ function scanFields(L){const R={lead:{},cust:{},con:{},ccust:{}};
  for(const g in R)for(const k in R[g])R[g][k]=kind(k,R[g][k]);return R}
 let _fiK=null,_fiV={lead:{},cust:{},con:{},ccust:{}},_fiVer=0,_fiT=0,_fiSig="";
 function rescanFields(draw){_fiK=leads;const v=scanFields(leads),sig=JSON.stringify(v);if(sig!==_fiSig){_fiSig=sig;_fiV=v;_fiVer++;if(draw)render()}}
-function fieldIndex(){if(_fiK!==leads){
+/* full version: the server keeps the list of keys (/api/leads/fields), asked again each minute */
+let _fiSrv={at:0,busy:false};
+function fieldIndex(){if(SLon){if(Date.now()-_fiSrv.at>6e4&&!_fiSrv.busy){_fiSrv.busy=true;api("GET","/api/leads/fields").then(v=>{const n={lead:v.lead||{},cust:v.cust||{},con:v.con||{},ccust:v.ccust||{}},sig=JSON.stringify(n);
+   if(sig!==_fiSig){_fiSig=sig;_fiV=n;_fiVer++;render()}}).catch(()=>{}).finally(()=>{_fiSrv.busy=false;_fiSrv.at=Date.now()})}return _fiV}
+ if(_fiK!==leads){
   /* first load and big imports: now; ordinary edits: a moment later, off the typing path */
   if(!_fiK||!_fiK.length||Math.abs(_fiK.length-leads.length)>200)rescanFields(false);else if(!_fiT)_fiT=setTimeout(()=>{_fiT=0;rescanFields(true)},2000)}
  return _fiV}
@@ -790,7 +799,12 @@ addEventListener("resize",()=>mpClose());addEventListener("scroll",e=>{const p=$
 
 /* stats */
 let _stK=[];
-function stats(){const sk=[leads,tasks,cfg,today()];if(sameKey(_stK,sk))return;_stK=sk;
+function stats(){
+ if(SLon){const S=slSum(),t=today(),sk=[S,tasks,t];if(sameKey(_stK,sk))return;_stK=sk;
+  $("sOpen").textContent=S?money(S.open.value):"…";$("sLeads").textContent=S?S.open.n:"…";$("sWon").textContent=S?money(S.wonMonth):"…";
+  $("sDue").textContent=tasks.filter(x=>!x.done&&x.due&&x.due<=t).length;
+  $("tagList").innerHTML=allTags().map(t=>`<option value="${esc(t)}">`).join("");$("srcList").innerHTML=allSources().map(t=>`<option value="${esc(t)}">`).join("");return}
+ const sk=[leads,tasks,cfg,today()];if(sameKey(_stK,sk))return;_stK=sk;
  const open=leads.filter(isOpen);
  $("sOpen").textContent=money(open.reduce((s,l)=>s+(+l.value||0),0));
  $("sLeads").textContent=open.length;
@@ -828,18 +842,20 @@ function _render(){
  if(view==="phone"||view==="dialer"){if(window.PhoneUI)PhoneUI.mount(M,view);else M.innerHTML=serverMode?`<p class="mute">Loading phone…</p>`:`<div class="box" style="padding:24px"><h2>Phone and dialer need the full version</h2><p class="mute">Run CRM Ninja with Docker (the full version) to connect Twilio or voip.ms.</p></div>`;return}
  if(view==="calendar"){if(window.CalUI)CalUI.mount(M);else M.innerHTML=serverMode?`<p class="mute">Loading calendar…</p>`:`<div class="box" style="padding:24px"><h2>The calendar needs the full version</h2></div>`;return}
  if(view==="email"){if(window.EmailUI)EmailUI.mount(M);else M.innerHTML=serverMode?`<p class="mute">Loading email…</p>`:`<div class="box" style="padding:24px"><h2>Email needs the full version</h2><p class="mute">Run CRM Ninja with Docker (the full version) to connect mailboxes, send drips and blasts, and build templates.</p></div>`;return}
- if(!leads.length){M.innerHTML=`${impBanner()}<div class="welcome"><h2>Start your pipeline</h2><p>Add a lead by hand, or import a list from Close or a spreadsheet. Everyone you share this with sees the same leads.</p><div><button class="pri" data-new>+ Add a lead</button><button class="ghost" data-import>Import CSV</button></div></div>`;return}
+ if(SLon?(slSum()&&!slSum().total):!leads.length){M.innerHTML=`${impBanner()}<div class="welcome"><h2>Start your pipeline</h2><p>Add a lead by hand, or import a list from Close or a spreadsheet. Everyone you share this with sees the same leads.</p><div><button class="pri" data-new>+ Add a lead</button><button class="ghost" data-import>Import CSV</button></div></div>`;return}
  if(view==="pipeline")renderBoard(M);else renderList(M);
  if(pending&&!pendingDone())M.insertAdjacentHTML("afterbegin",impBanner());
 }
-const pendingDone=()=>pending&&Object.keys(pending.leads).every(id=>leads.some(l=>l.id===id));
-function impBanner(){if(!pending||pendingDone())return"";const left=Object.keys(pending.leads).filter(id=>!leads.some(l=>l.id===id)).length;
+const pendingDone=()=>pending&&!SLon&&Object.keys(pending.leads).every(id=>leads.some(l=>l.id===id));
+function impBanner(){if(!pending||pendingDone())return"";const left=SLon?Object.keys(pending.leads).length:Object.keys(pending.leads).filter(id=>!leads.some(l=>l.id===id)).length;
  return `<div class="box" style="margin-bottom:12px;border:2px solid var(--yel);display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1 1 260px"><b>${left} leads from ${esc(pending.source||"import")} are ready to load</b><div class="mute" style="font-size:14px">Includes contacts, every field and custom field${pending.tasks?", tasks, activity and Lead Groups":""}, and sets up matching stages. Anything already here is skipped.</div></div><button class="pri" data-loadimp ${loadingImp?"disabled":""}>${loadingImp?"Loading…":"Load them now"}</button></div>`}
 async function loadPending(){
  if(!pending||loadingImp)return;loadingImp=true;render();
  try{const pc=pending.cfg||{};const cur0=cfg||{};
   const mergeF=(a,b)=>{const m=new Map((a||[]).map(f=>[f.k,f]));(b||[]).forEach(f=>{if(!m.has(f.k))m.set(f.k,f)});return[...m.values()]};
-  const hasLeads=leads.length>0;
+  const hasLeads=SLon?!!(slSum()&&slSum().total):leads.length>0;
+  /* full version: which of the file's leads are here already (the page holds only some) */
+  if(SLon)await SL.ensure(Object.keys(pending.leads));
   const next={...cur0,stages:hasLeads&&cur0.stages?mergeF(cur0.stages,pc.stages):(pc.stages||stages()),fields:mergeF(cur0.fields,pc.fields),contactFields:mergeF(cur0.contactFields,pc.contactFields)};
   await db.doc("config/main").set(next);cfg=next;
   const ids=Object.keys(pending.leads).filter(id=>!leads.some(l=>l.id===id));let n=0;
@@ -863,15 +879,20 @@ function filterBar(){
  </div>`;
 }
 
-const BOARD_MAX=150;
+const BOARD_MAX=150;let _lastBoard=null,_lastList=null;
 function renderBoard(M){
- const L=filtered(),t=today(),byS=new Map();
- for(const l of L){const k=stg(l.stage).k;let a=byS.get(k);if(!a)byS.set(k,a=[]);a.push(l)}
- for(const a of byS.values())a.sort((a1,b1)=>(b1.updatedAt||0)-(a1.updatedAt||0));
+ const t=today(),byS=new Map(),tot={};
+ if(SLon){/* full version: the server sends each stage's count, value and most recently updated leads */
+  const e=SL.get("board",{filter:F,per:BOARD_MAX}),B=e.val||_lastBoard;
+  if(!B){M.innerHTML=filterBar()+`<p class="mute" style="padding:20px">${e.err?"Couldn't load the pipeline: "+esc(e.err.message):"Loading the pipeline…"}</p>`;return}
+  if(e.val)_lastBoard=e.val;
+  for(const [k,st] of Object.entries(B.stages||{})){byS.set(k,(st.rows||[]).map(r=>leadById(r.id)).filter(Boolean));tot[k]={n:st.n,v:st.value}}}
+ else{for(const l of filtered()){const k=stg(l.stage).k;let a=byS.get(k);if(!a)byS.set(k,a=[]);a.push(l)}
+  for(const [k,a] of byS){a.sort((a1,b1)=>(b1.updatedAt||0)-(a1.updatedAt||0));tot[k]={n:a.length,v:a.reduce((x,l)=>x+(+l.value||0),0)}}}
  navIds=stages().flatMap(s=>(byS.get(s.k)||[]).map(l=>l.id));
- M.innerHTML=filterBar()+`<div class="board">${stages().map(s=>{const cs=byS.get(s.k)||[];
-  return `<section class="col" data-stage="${esc(s.k)}" style="--c:${esc(s.c)}"><h2>${esc(s.n)}<small>${cs.length} · ${money(cs.reduce((a,l)=>a+(+l.value||0),0))}</small></h2>
-  ${cs.slice(0,BOARD_MAX).map(l=>{const nt=openTasksFor(l.id)[0],p=primary(l);return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a><div class="meta"><span>${esc(p.name||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span><span>${(l.tags||[]).slice(0,2).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}${cs.length>BOARD_MAX?`<div class="empty">Showing the ${BOARD_MAX} most recently updated of ${cs.length.toLocaleString()}. Use the filters or the Leads table to find the rest.</div>`:""}</section>`}).join("")}</div>`;
+ M.innerHTML=filterBar()+`<div class="board">${stages().map(s=>{const cs=byS.get(s.k)||[],T=tot[s.k]||{n:0,v:0};
+  return `<section class="col" data-stage="${esc(s.k)}" style="--c:${esc(s.c)}"><h2>${esc(s.n)}<small>${T.n} · ${money(T.v)}</small></h2>
+  ${cs.slice(0,BOARD_MAX).map(l=>{const nt=openTasksFor(l.id)[0],p=primary(l);return `<div class="card" draggable="true" tabindex="0" data-id="${esc(l.id)}"><a class="lnk" href="${leadHref(l.id)}">${esc(l.name)}</a><div class="meta"><span>${esc(p.name||"")}</span><span>${l.value?money(l.value):""}</span></div>${nt?`<div class="meta"><span class="due">${nt.due&&nt.due<t?"Overdue: ":""}${esc(nt.text)}${nt.due?" · "+fmtDue(nt.due):""}</span></div>`:""}<div class="meta"><span>${esc(nm(l.owner))}</span><span>${(l.tags||[]).slice(0,2).map(x=>`<span class="pill">${esc(x)}</span>`).join("")}</span></div></div>`}).join("")||`<div class="empty">Drop leads here</div>`}${T.n>BOARD_MAX?`<div class="empty">Showing the ${BOARD_MAX} most recently updated of ${T.n.toLocaleString()}. Use the filters or the Leads table to find the rest.</div>`:""}</section>`}).join("")}</div>`;
 }
 
 /* per-user preferences: saved on the server in the full version, in this browser otherwise */
@@ -952,24 +973,29 @@ function syncGSel(){document.querySelectorAll(".lists [data-gck]").forEach(c=>{c
  const b=document.querySelector(".lists [data-gbar]");if(b)b.innerHTML=gBarHTML(gHidden());
  const a=document.querySelector(".lists [data-gall]");if(a){const ids=gShownIds(),n=ids.filter(id=>gSel.has(id)).length;a.checked=!!ids.length&&n===ids.length;a.indeterminate=n>0&&n<ids.length}}
 function renderList(M){_rowGen++;
- const {L,visSel,pages,P}=listState();
+ const ls=listState(),{L,visSel,pages,P}=ls;
  const gH=gHidden(),all=starredFirst(orderedViews()),list=all.filter(v=>!gH.has(v.id)),hidL=all.filter(v=>gH.has(v.id)),gS=gStars(),gq=gQ.trim().toLowerCase(),gHit=v=>!gq||(v.name||"").toLowerCase().includes(gq);resolveNames(all.map(v=>v.createdBy));gSel=new Set([...gSel].filter(id=>views.some(v=>v.id===id)));
  const gRow=v=>gRowHTML(v,gS,gHit),nStar=list.filter(v=>gS.has(v.id)).length,selH=[...gSel].filter(id=>gH.has(id)).length,selV=gSel.size-selH,hidOpen=gHidOpen||(!!gq&&hidL.some(gHit));
  M.innerHTML=`<div class="lwrap"><aside class="lists"><div class="ghead"><h3>Lead Groups</h3>${list.length>1?`<select data-gsort data-search aria-label="Sort Lead Groups"><option value="">Sort…</option><option value="az">Name A–Z</option><option value="za">Name Z–A</option><option value="owner">Owner</option><option value="cnew">Created date: newest first</option><option value="cold">Created date: oldest first</option><option value="enew">Edited date: newest first</option><option value="eold">Edited date: oldest first</option></select>`:""}</div>
   ${all.length>1?`<input type="search" class="gq" data-gq value="${esc(gQ)}" placeholder="Search Lead Groups…" aria-label="Search Lead Groups" autocomplete="off">`:""}
   ${all.length?`<div class="gopts"><label class="gshow"><input type="checkbox" data-gall ${(()=>{const ids=[...list,...(hidOpen?hidL:[])].filter(gHit).map(v=>v.id),n=ids.filter(id=>gSel.has(id)).length;return ids.length&&n===ids.length?"checked":""})()} aria-label="Select all Lead Groups shown" title="Check every Lead Group shown (to hide or unhide them)"> Select all</label><label class="gshow"><input type="checkbox" data-gshow ${gShowOwner?"checked":""}> Show owner</label></div>`:""}
   <div data-gbar>${gBarHTML(gH)}</div>
-  <button class="li" data-list="" aria-pressed="${!activeList&&!filterOn()}"><span>All leads</span><span>${leads.length}</span></button>
+  <button class="li" data-list="" aria-pressed="${!activeList&&!filterOn()}"><span>All leads</span><span>${SLon?(slSum()?slSum().total:"…"):leads.length}</span></button>
   ${list.map((v,i)=>(nStar&&i===nStar&&i<list.length?`<div class="gsep" aria-hidden="true" ${gq?"hidden":""}></div>`:"")+gRow(v)).join("")}
   ${hidL.length?`<button type="button" class="ghtog" data-ghtoggle aria-expanded="${hidOpen}"><span>${hidOpen?"▾":"▸"} Hidden</span><span>${hidL.length}</span></button><div class="ghlist" data-ghlist ${hidOpen?"":"hidden"}>${hidL.map(gRow).join("")}</div>`:""}
   ${all.length>1?`<p class="empty" data-gnone ${all.some(gHit)?"hidden":""}>No Lead Groups match “<span>${esc(gQ.trim())}</span>”</p>`:""}
   ${all.length?"":`<p class="empty">Search or filter the leads, then click "Save as Lead Group" to keep that view for the whole team.</p>`}
- </aside><div>${filterBar()}<div data-lbody>${listBodyHTML(L,visSel,pages,P)}</div></div></div>`;
+ </aside><div>${filterBar()}<div data-lbody>${listBodyHTML(L,visSel,pages,P,null,ls)}</div></div></div>`;
 }
-function listState(){const L=sortedLeads();
+function listState(){const pk=JSON.stringify([activeList,F,sortK,sortD]);if(pk!==pageKey){pageKey=pk;listPage=0}
+ if(SLon){/* full version: one page at a time from the server; until the next page arrives the last one stays */
+  const e=SL.get("query",{filter:F,sort:sortK,dir:sortD,offset:listPage*pageSize,limit:pageSize}),j=e.val||_lastList;if(e.val)_lastList=e.val;
+  const n=j?j.total:0,pages=Math.max(1,Math.ceil(n/pageSize));if(e.val&&listPage>=pages&&listPage>0){listPage=pages-1;return listState()}
+  const P=j?j.rows.map(r=>leadById(r.id)).filter(Boolean):[];navIds=P.map(l=>l.id);
+  return {L:{length:n},visSel:[...sel].map(id=>({id})),pages,P,loading:!j,err:!j&&e.err}}
+ const L=sortedLeads();
  navIds=L.map(l=>l.id);
  const visSel=L.filter(l=>sel.has(l.id));
- const pk=JSON.stringify([activeList,F,sortK,sortD]);if(pk!==pageKey){pageKey=pk;listPage=0}
  const pages=Math.max(1,Math.ceil(L.length/pageSize));if(listPage>=pages)listPage=pages-1;
  return {L,visSel,pages,P:L.slice(listPage*pageSize,(listPage+1)*pageSize)}}
 function rowsHTML(R){const C=curCols(),m=colMeta();return R.map(l=>`<tr class="row" data-id="${esc(l.id)}"><td><input type="checkbox" data-sel="${esc(l.id)}" ${sel.has(l.id)?"checked":""} aria-label="Select ${esc(l.name)}"></td>${C.map(c=>`<td${c.k==="name"?` class="nm"`:""} data-l="${esc(m[c.k].n)}">${cellHTML(l,c.k)}</td>`).join("")}<td><a class="ebtn" href="${leadHref(l.id)}" aria-label="Edit ${esc(l.name)}">Edit</a></td></tr>`).join("")}
@@ -979,8 +1005,8 @@ function rowsHTML(R){const C=curCols(),m=colMeta();return R.map(l=>`<tr class="r
 const FIRST_ROWS=100,ROW_BATCH=100;let _rowGen=0;
 function moreRows(rest,gen,wait){if(!rest.length)return;setTimeout(()=>{if(gen!==_rowGen)return;const tb=document.querySelector("[data-lbody] .ltab tbody");if(!tb)return;
  tb.insertAdjacentHTML("beforeend",rowsHTML(rest.slice(0,ROW_BATCH)));moreRows(rest.slice(ROW_BATCH),gen,0)},wait)}
-function listBodyHTML(L,visSel,pages,P,first){
- return `<div class="tbar"><span class="cnt">${L.length} lead${L.length===1?"":"s"}${filterOn()?" match":""}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${leads.length>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button>${L.length&&canBulk()?`<button class="sm" data-bulkedit title="Change one field on ${visSel.length?"the checked leads":"every lead shown"}">✎ Bulk edit (${(visSel.length||L.length).toLocaleString()}${visSel.length?" checked":""})</button>`:""}${serverMode&&window.PhoneUI&&L.length?`<button class="sm pri" data-qcall title="Call these leads one after another, in this order">📞 Start calling${visSel.length?` (${visSel.length} selected)`:""}</button>`:""}<span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
+function listBodyHTML(L,visSel,pages,P,first,st){st=st||{};const total=SLon?((slSum()||{}).total||0):leads.length;
+ return `<div class="tbar"><span class="cnt">${st.loading?"Loading…":`${L.length.toLocaleString()} lead${L.length===1?"":"s"}${filterOn()?" match":""}`}</span>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export CSV</button>`:""}${total>1?`<button class="ghost sm" data-dups>Find duplicates</button>`:""}<button class="ghost sm" data-import>Import</button>${L.length&&canBulk()?`<button class="sm" data-bulkedit title="Change one field on ${visSel.length?"the checked leads":"every lead shown"}">✎ Bulk edit (${(visSel.length||L.length).toLocaleString()}${visSel.length?" checked":""})</button>`:""}${serverMode&&window.PhoneUI&&L.length?`<button class="sm pri" data-qcall title="Call these leads one after another, in this order">📞 Start calling${visSel.length?` (${visSel.length} selected)`:""}</button>`:""}<span class="colwrap"><button class="sm" data-colpop aria-expanded="${colPop}">Columns ▾</button>${colPop?colPopHTML():""}</span></div>
  ${visSel.length?`<div class="bulk"><b>${visSel.length} selected</b>
   <select id="bStage" aria-label="Move to stage">${stageOpts("","Move to stage…")}</select>
   <select id="bOwner" aria-label="Assign owner">${ownerOpts("__","Assign to…").replace('<option value="">Unassigned</option>','<option value="_none">Unassigned</option>')}</select>
@@ -989,13 +1015,13 @@ function listBodyHTML(L,visSel,pages,P,first){
  ${(()=>{const C=curCols(),m=colMeta(),tw=44+90+C.reduce((s2,c)=>s2+c.w,0);return `<div class="scroll"><table class="stack ltab" style="width:${tw}px;min-width:100%"><colgroup><col style="width:44px">${C.map(c=>`<col data-colw="${esc(c.k)}" style="width:${c.w}px">`).join("")}<col style="width:90px"></colgroup><thead><tr><th><input type="checkbox" data-all aria-label="Select all" ${L.length&&visSel.length===L.length?"checked":""}></th>${C.map(c=>`<th draggable="true" data-col="${esc(c.k)}" title="Click to sort · drag to move · drag the right edge to resize"><button data-sort="${esc(c.k)}" aria-sort="${sortK===c.k?(sortD>0?"ascending":"descending"):"none"}">${esc(m[c.k].n)}<span class="si${sortK===c.k?" on":""}" aria-hidden="true">${sortK===c.k?(sortD>0?"▲":"▼"):"⇅"}</span></button><span class="crz" data-crz="${esc(c.k)}" aria-hidden="true"></span></th>`).join("")}<th></th></tr></thead>`})()}
  <tbody>${rowsHTML(first==null?P:P.slice(0,first))}</tbody></table></div>
  ${pagerHTML(L.length,pages)}
- ${L.length?"":`<p class="empty">No leads match these filters.</p>`}`;
+ ${L.length?"":st.err?`<p class="empty">Couldn't load the leads: ${esc(st.err.message)}</p>`:st.loading?`<p class="empty">Loading…</p>`:`<p class="empty">No leads match these filters.</p>`}`;
 }
 /* speed: typing in a filter box or the search box redraws only the lead table, its count and the filter buttons.
    The sidebar, the filter bar and the box being typed in stay as they are (a full redraw rebuilt the whole page on every pause). */
 function renderListBody(){const B=document.querySelector("[data-lbody]");if(view!=="leads"||!B){render();return}
  const sc=B.querySelector(".scroll"),sl=sc?sc.scrollLeft:0;
- stats();const {L,visSel,pages,P}=listState(),gen=++_rowGen;B.innerHTML=listBodyHTML(L,visSel,pages,P,FIRST_ROWS);moreRows(P.slice(FIRST_ROWS),gen,700);
+ stats();const ls=listState(),{L,visSel,pages,P}=ls,gen=++_rowGen;B.innerHTML=listBodyHTML(L,visSel,pages,P,FIRST_ROWS,ls);moreRows(P.slice(FIRST_ROWS),gen,700);
  const s2=B.querySelector(".scroll");if(s2)s2.scrollLeft=sl;
  const fb=document.querySelector("[data-fbtns]");if(fb)fb.innerHTML=fBtnsHTML();
  const fq=document.querySelector("[data-fq]");if(fq)fq.innerHTML=F.q?`<span class="lab">Search: “${esc(F.q)}”</span>`:"";
@@ -1016,7 +1042,12 @@ function pagerHTML(n,pages){if(n<=100&&pageSize>=100)return"";const a=listPage*p
    A count is only redone when something it depends on changes: activity only for search / call / email filters, tasks only for task filters. */
 let _gcM=new Map(),_gcPend=new Map(),_gcCur=null,_gcJob=0,_gcKeyOf=new Map();
 const gcDeps=f=>{const s=JSON.stringify(normF(f));return{a:!!f.q||/"f":"(lastCall|lastEmail|emailOpened)"/.test(s),t:/"f":"(task|nextDue)"/.test(s)}};
-function groupCount(v){const f={...blankF(),...v.filter},k=JSON.stringify(f);_gcKeyOf.set(v.id,k);const e=_gcM.get(k);
+function groupCount(v){
+ if(SLon){/* full version: the server counts them, eight Lead Groups per request so the first numbers come quickly */
+  const vs=orderedViews();let i=vs.findIndex(x=>x.id===v.id);const part=i<0?[v]:vs.slice(Math.floor(i/8)*8,Math.floor(i/8)*8+8);
+  const e=SL.get("counts",{filters:Object.fromEntries(part.map(x=>[x.id,{...blankF(),...x.filter}]))}),c=e.val&&e.val.counts[v.id];
+  if(c!=null)_gcM.set("srv:"+v.id,c);return c!=null?c:(_gcM.has("srv:"+v.id)?_gcM.get("srv:"+v.id):"…")}
+ const f={...blankF(),...v.filter},k=JSON.stringify(f);_gcKeyOf.set(v.id,k);const e=_gcM.get(k);
  const fresh=e&&e.L===leads&&(!e.d.a||e.A===actRev)&&(!e.d.t||e.T===tasks)&&e.min===Math.floor(Date.now()/6e4);
  if(!fresh&&!_gcPend.has(k)&&!(_gcCur&&_gcCur.k===k)){_gcPend.set(k,f);if(!_gcJob)_gcJob=setTimeout(gcRun,60)}
  return e?e.n:"…"}
@@ -1054,15 +1085,23 @@ function repActs(){if(!serverMode)return acts;
  return _rep.days===repDays&&_rep.rows?_rep.rows:null}
 function renderReports(M){
  const RA=repActs();if(!RA){M.innerHTML=`<p class="mute" style="padding:20px">Loading reports…</p>`;return}
- const since=Date.now()-repDays*864e5,inP=t=>(t||0)>=since,owners=[...new Set([...leads.map(l=>l.owner||""),...RA.map(a=>a.by||"")])];
- const pa=RA.filter(a=>inP(a.at)),won=leads.filter(l=>stg(l.stage).t==="won"&&inP(l.wonAt)),newL=leads.filter(l=>inP(l.createdAt)),doneT=tasks.filter(t=>t.done&&inP(t.doneAt));
- const byType=k=>pa.filter(a=>a.type===k).length,maxSt=Math.max(1,...stages().map(s=>leads.filter(l=>stg(l.stage).k===s.k).length));
- const rows=owners.map(o=>{const L=leads.filter(l=>(l.owner||"")===o),A=pa.filter(a=>(a.by||"")===o);return{o,open:L.filter(isOpen).length,val:L.filter(isOpen).reduce((s,l)=>s+(+l.value||0),0),calls:A.filter(a=>a.type==="call").length,msgs:A.filter(a=>a.type==="email"||a.type==="sms").length,notes:A.filter(a=>a.type==="note"||a.type==="meeting").length,tasks:doneT.filter(t=>(t.owner||"")===o).length,won:won.filter(l=>(l.owner||"")===o).reduce((s,l)=>s+(+l.value||0),0)}}).filter(r=>r.open||r.calls||r.msgs||r.notes||r.tasks||r.won).sort((a,b)=>b.calls+b.msgs-a.calls-a.msgs||b.open-a.open);
+ const since=Date.now()-repDays*864e5,inP=t=>(t||0)>=since;
+ /* lead numbers: worked out by the server in the full version (SLon), from the loaded leads otherwise */
+ let LS_;if(SLon){const S=slSum(Math.floor(since/36e5)*36e5);if(!S){M.innerHTML=`<p class="mute" style="padding:20px">Loading reports…</p>`;return}
+  LS_={owners:Object.keys(S.owners),newN:S.newLeads,wonN:S.won.n,wonV:S.won.value,st:k=>S.stages[k]||{n:0,value:0},ow:o=>S.owners[o]||{open:0,val:0,won:0}}}
+ else{const won=leads.filter(l=>stg(l.stage).t==="won"&&inP(l.wonAt));
+  LS_={owners:leads.map(l=>l.owner||""),newN:leads.filter(l=>inP(l.createdAt)).length,wonN:won.length,wonV:won.reduce((s,l)=>s+(+l.value||0),0),
+   st:k=>{const L=leads.filter(l=>stg(l.stage).k===k);return{n:L.length,value:L.reduce((s2,l)=>s2+(+l.value||0),0)}},
+   ow:o=>{const L=leads.filter(l=>(l.owner||"")===o),O=L.filter(isOpen);return{open:O.length,val:O.reduce((s,l)=>s+(+l.value||0),0),won:won.filter(l=>(l.owner||"")===o).reduce((s,l)=>s+(+l.value||0),0)}}}}
+ const owners=[...new Set([...LS_.owners,...RA.map(a=>a.by||"")])];
+ const pa=RA.filter(a=>inP(a.at)),doneT=tasks.filter(t=>t.done&&inP(t.doneAt));
+ const byType=k=>pa.filter(a=>a.type===k).length,maxSt=Math.max(1,...stages().map(s=>LS_.st(s.k).n));
+ const rows=owners.map(o=>{const W=LS_.ow(o),A=pa.filter(a=>(a.by||"")===o);return{o,open:W.open,val:W.val,calls:A.filter(a=>a.type==="call").length,msgs:A.filter(a=>a.type==="email"||a.type==="sms").length,notes:A.filter(a=>a.type==="note"||a.type==="meeting").length,tasks:doneT.filter(t=>(t.owner||"")===o).length,won:W.won}}).filter(r=>r.open||r.calls||r.msgs||r.notes||r.tasks||r.won).sort((a,b)=>b.calls+b.msgs-a.calls-a.msgs||b.open-a.open);
  const days=Math.min(repDays,30),perDay=[...Array(days)].map((_,i)=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-(days-1-i));const e=d.getTime()+864e5;return{d,n:RA.filter(a=>a.at>=d.getTime()&&a.at<e&&a.type!=="stage").length}}),maxD=Math.max(1,...perDay.map(x=>x.n));
  const outs={};pa.filter(a=>a.type==="call").forEach(a=>{const k=a.outcome||"No outcome";outs[k]=(outs[k]||0)+1});const maxO=Math.max(1,...Object.values(outs));
  M.innerHTML=`<div class="seg">${[7,30,90,365].map(d=>`<button data-rdays="${d}" aria-pressed="${repDays===d}">Last ${d===365?"12 months":d+" days"}</button>`).join("")}</div>
- <div class="kpis"><div class="box"><b>${newL.length}</b><small>new leads</small></div><div class="box"><b>${byType("call")}</b><small>calls logged</small></div><div class="box"><b>${byType("email")+byType("sms")}</b><small>emails and texts</small></div><div class="box"><b>${doneT.length}</b><small>tasks completed</small></div><div class="box"><b>${money(won.reduce((s,l)=>s+(+l.value||0),0))}</b><small>won (${won.length} deal${won.length===1?"":"s"})</small></div></div>
- <div class="rgrid"><section class="box"><h3>Pipeline by stage</h3><p class="mute" style="font-size:14px">All leads today</p><div class="bars">${stages().map(st=>{const L=leads.filter(l=>stg(l.stage).k===st.k);return `<div class="bar"><span>${esc(st.n)}</span><i style="--c:${esc(st.c)};width:${L.length/maxSt*100}%"></i><span>${L.length} · ${money(L.reduce((s2,l)=>s2+(+l.value||0),0))}</span></div>`}).join("")}</div></section>
+ <div class="kpis"><div class="box"><b>${LS_.newN}</b><small>new leads</small></div><div class="box"><b>${byType("call")}</b><small>calls logged</small></div><div class="box"><b>${byType("email")+byType("sms")}</b><small>emails and texts</small></div><div class="box"><b>${doneT.length}</b><small>tasks completed</small></div><div class="box"><b>${money(LS_.wonV)}</b><small>won (${LS_.wonN} deal${LS_.wonN===1?"":"s"})</small></div></div>
+ <div class="rgrid"><section class="box"><h3>Pipeline by stage</h3><p class="mute" style="font-size:14px">All leads today</p><div class="bars">${stages().map(st=>{const X=LS_.st(st.k);return `<div class="bar"><span>${esc(st.n)}</span><i style="--c:${esc(st.c)};width:${X.n/maxSt*100}%"></i><span>${X.n} · ${money(X.value)}</span></div>`}).join("")}</div></section>
  <section class="box"><h3>Activity per day</h3><p class="mute" style="font-size:14px">Calls, emails, texts, meetings and notes${repDays>30?" (last 30 days)":""}</p><div style="display:flex;align-items:flex-end;gap:3px;height:140px">${perDay.map(x=>`<div title="${x.d.toLocaleDateString()}: ${x.n}" style="flex:1;background:var(--teal);border-radius:4px 4px 0 0;height:${Math.max(2,x.n/maxD*100)}%"></div>`).join("")}</div><div class="mute" style="display:flex;justify-content:space-between;font-size:12px;margin-top:4px"><span>${perDay[0].d.toLocaleDateString([], {month:"short",day:"numeric"})}</span><span>Today</span></div></section>
  <section class="box"><h3>Call outcomes</h3><div class="bars">${Object.entries(outs).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<div class="bar"><span>${esc(k)}</span><i style="--c:var(--yel);width:${n/maxO*100}%"></i><span>${n}</span></div>`).join("")||`<p class="empty">No calls logged in this period.</p>`}</div></section></div>
  <section class="box" style="margin-top:16px"><h3>By rep</h3><div class="scroll"><table class="stack"><thead><tr><th>Rep</th><th>Open leads</th><th>Open value</th><th>Calls</th><th>Emails & texts</th><th>Notes & meetings</th><th>Tasks done</th><th>Won</th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="Rep"><b>${esc(nm(r.o))}</b></td><td data-l="Open leads">${r.open}</td><td data-l="Open value">${money(r.val)}</td><td data-l="Calls">${r.calls}</td><td data-l="Emails & texts">${r.msgs}</td><td data-l="Notes & meetings">${r.notes}</td><td data-l="Tasks done">${r.tasks}</td><td data-l="Won">${money(r.won)}</td></tr>`).join("")}</tbody></table></div>${rows.length?"":`<p class="empty">No activity in this period.</p>`}</section>`;
@@ -1101,7 +1140,7 @@ function renderUsers(M){
 
 /* settings */
 let draftStages=null,draftFields=null,draftCF=null;
-function fieldEditor(list,p,saved){const used=k=>p==="f"?leads.filter(l=>(l.custom||{})[k]!==undefined&&(l.custom||{})[k]!=="").length:leads.filter(l=>contactsOf(l).some(c=>(c.custom||{})[k]!==undefined&&(c.custom||{})[k]!=="")).length;
+function fieldEditor(list,p,saved){const S=SLon?slSum():null;const used=k=>SLon?(S?(S.used[p==="f"?"lead":"contact"][k]||0):0):p==="f"?leads.filter(l=>(l.custom||{})[k]!==undefined&&(l.custom||{})[k]!=="").length:leads.filter(l=>contactsOf(l).some(c=>(c.custom||{})[k]!==undefined&&(c.custom||{})[k]!=="")).length;
  return list.map((f,i)=>{const isSaved=saved.some(x=>x.k===f.k),n=isSaved?used(f.k):0;return `<div class="frow${f.hidden?" fhid":""}"><div class="srow"><input type="text" value="${esc(f.n)}" data-${p}n="${i}" aria-label="Field name" placeholder="Field name"><select data-${p}t="${i}" aria-label="Type"><option value="text" ${f.type==="text"?"selected":""}>Text</option><option value="number" ${f.type==="number"?"selected":""}>Number</option><option value="date" ${f.type==="date"?"selected":""}>Date</option><option value="select" ${f.type==="select"?"selected":""}>Dropdown</option></select>${isSaved?`<button class="sm danger" data-${p}del="${esc(f.k)}" ${isAdmin?"":"disabled title=\"Admins only\""}>Delete…</button>`:`<button class="sm ghost" data-${p}rm="${i}" aria-label="Remove new field">✕</button>`}</div>
  ${f.type==="select"?`<input type="text" value="${esc((f.options||[]).join(", "))}" data-${p}o="${i}" placeholder="Options, comma separated" aria-label="Options" style="margin-bottom:6px">`:""}
  <div class="fopts"><label><input type="checkbox" data-${p}h="${i}" ${f.hidden?"checked":""}> Hidden</label><label><input type="checkbox" data-${p}e="${i}" ${f.hideEmpty?"checked":""}> Hide when empty</label>
@@ -1110,7 +1149,7 @@ function fieldEditor(list,p,saved){const used=k=>p==="f"?leads.filter(l=>(l.cust
 /* Lead statuses manager: search, rename, reorder (A–Z or up/down), add, and remove with the leads moved to another status.
    Changes are a draft until Save. o = the name the leads have now (empty for a new status). */
 let draftSt=null,stQ="",stAsk=-1;
-function stCounts(){const m=new Map();for(const l of leads){const s=statusOf(l);if(s)m.set(s,(m.get(s)||0)+1)}return m}
+function stCounts(){if(SLon){const S=slSum();return new Map(Object.entries(S?S.statuses:{}))}const m=new Map();for(const l of leads){const s=statusOf(l);if(s)m.set(s,(m.get(s)||0)+1)}return m}
 function stInit(){const c=stCounts(),have=new Set(statuses()),L=statuses().map(n=>({n,o:n}));
  for(const s of [...c.keys()].sort((a,b)=>a.localeCompare(b)))if(!have.has(s))L.push({n:s,o:s,orphan:true});return L}
 const stLive=()=>draftSt.filter(r=>!r.del);
@@ -1124,7 +1163,7 @@ function stPlan(){const map=new Map(),keep=[],seen=new Set();let bad="";
   if(!seen.has(n.toLowerCase())){seen.add(n.toLowerCase());keep.push(n)}}
  const canon=v=>v&&(keep.find(x=>x.toLowerCase()===v.toLowerCase())||"");
  for(const r of draftSt){if(!r.o)continue;const to=r.del?canon(stDest(r)):canon((r.n||"").trim());if(to!==r.o)map.set(r.o,to)}
- const moving=leads.filter(l=>map.has(statusOf(l))).length;return{map,keep,moving,bad}}
+ const moving=SLon?[...map.keys()].reduce((n,k)=>n+(stCounts().get(k)||0),0):leads.filter(l=>map.has(statusOf(l))).length;return{map,keep,moving,bad}}
 let stBase="";const stSig=L=>JSON.stringify(L.map(r=>[r.n,r.o,!!r.del]));
 function statusManagerHTML(){
  // an untouched draft follows the saved list (settings or leads may load or change after the page opens)
@@ -1148,7 +1187,9 @@ async function saveStatuses(){const P=stPlan();if(P.bad){toast(P.bad);return}if(
  if(P.moving&&!confirm(`Save statuses and change the status on ${P.moving.toLocaleString()} lead${P.moving===1?"":"s"}?`))return;
  const btn=document.querySelector("[data-stsave]");if(btn)btn.disabled=true;
  try{await db.doc("config/main").set({...(cfg||{}),statuses:P.keep});cfg={...(cfg||{}),statuses:P.keep}}catch(e){toast("Couldn't save statuses");if(btn)btn.disabled=false;return}
- let n=0,fail=0;const L=leads.filter(l=>P.map.has(statusOf(l)));
+ let n=0,fail=0,L;
+ if(SLon){try{L=await SL.all({rules:[{f:"status",op:"any",v:[...P.map.keys()]}]},(a,b)=>$("msg").textContent=`Loading leads: ${a} of ${b}…`)}catch(e){toast("Couldn't load the leads to update");if(btn)btn.disabled=false;return}}
+ else L=leads.filter(l=>P.map.has(statusOf(l)));
  for(const l of L){const d={...strip(l),status:P.map.get(statusOf(l)),custom:{...(l.custom||{})},updatedAt:Date.now()};delete d.custom.close_status;
   try{await putLead(l.id,d);n++}catch(e){fail++}if(L.length>20&&(n+fail)%10===0)$("msg").textContent=`Updating statuses: ${n+fail} of ${L.length}…`}
  /* Lead Groups and the current filter follow renamed statuses; a removed status becomes "No status" */
@@ -1161,7 +1202,7 @@ function renderSettings(M){
  if(!draftStages)draftStages=stages().map(s=>({...s}));
  if(!draftFields)draftFields=fields().map(f=>({...f}));
  if(!draftCF)draftCF=cfields().map(f=>({...f}));
- const cnt=k=>leads.filter(l=>stg(l.stage).k===k).length;
+ const S=SLon?slSum():null,cnt=k=>SLon?(S&&S.stages[k]?S.stages[k].n:0):leads.filter(l=>stg(l.stage).k===k).length;
  M.innerHTML=`<div class="set">
  <section class="box"><h3>Pipeline stages</h3><p class="mute">Rename, recolour, reorder or add stages. "Won" and "Lost" types count as closed. A stage with leads in it can't be removed until they're moved.</p>
   ${draftStages.map((s,i)=>`<div class="srow"><input type="text" value="${esc(s.n)}" data-sn="${i}" aria-label="Stage name"><input type="color" value="${esc(s.c)}" data-sc="${i}" aria-label="Colour"><select data-st="${i}" aria-label="Type"><option value="open" ${s.t==="open"?"selected":""}>Open</option><option value="won" ${s.t==="won"?"selected":""}>Won</option><option value="lost" ${s.t==="lost"?"selected":""}>Lost</option></select><button class="sm ghost" data-sup="${i}" aria-label="Move up" ${i?"":"disabled"}>↑</button><button class="sm ghost" data-sdn="${i}" aria-label="Move down" ${i<draftStages.length-1?"":"disabled"}>↓</button><button class="sm danger" data-sdel="${i}" ${cnt(s.k)||draftStages.length<2?"disabled":""} title="${cnt(s.k)} leads">✕</button></div>`).join("")}
@@ -1179,7 +1220,7 @@ function renderSettings(M){
  <section class="box"><h3>Lead Groups</h3><p class="mute">Lead Groups are saved searches and filters shared with the team. Create them from the Leads or Pipeline page with "Save as Lead Group".</p>
   ${views.map(v=>`<div class="srow"><input type="text" value="${esc(v.name)}" data-vn="${esc(v.id)}" aria-label="Lead Group name"><button class="sm" data-vren="${esc(v.id)}">Rename</button><button class="sm danger" data-vdel="${esc(v.id)}">Delete</button></div>`).join("")||`<p class="empty">No Lead Groups yet.</p>`}
  </section>
- <section class="box"><h3>Data</h3><p class="mute">${leads.length} leads · ${tasks.length} tasks · ${serverMode?leads.reduce((s,l)=>s+actCount(l),0):acts.length} activities${user?"":" · local mode: saved in this browser only"}</p>
+ <section class="box"><h3>Data</h3><p class="mute">${SLon?(S?S.total.toLocaleString():"…"):leads.length} leads · ${tasks.length} tasks · ${SLon?(S?S.acts.toLocaleString():"…"):serverMode?leads.reduce((s,l)=>s+actCount(l),0):acts.length} activities${user?"":" · local mode: saved in this browser only"}</p>
   <div class="btns"><button class="ghost sm" data-import>Import CSV</button>${dl||!user||serverMode?`<button class="ghost sm" data-export>Export all leads</button>`:""}${dl||!user||serverMode?`<button class="ghost sm" data-backup>Download full backup</button>`:""}<label class="ghost sm" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;border:1px solid var(--line);border-radius:10px;padding:0 12px;min-height:36px;color:var(--ink);font-weight:600">Restore / load JSON<input type="file" accept=".json,application/json" data-restore style="display:none"></label></div>
   <p class="mute" style="font-size:13px;margin-top:8px">Backup includes leads, contacts, tasks, activity, Lead Groups and settings. Restoring adds anything not already here.</p>
  </section></div>`;
@@ -1217,13 +1258,19 @@ function readContacts(){return [...document.querySelectorAll("#fContacts .crow")
 let showAllNow=false,actF="all",navIds=[],formDirty=false;
 /* speed: the ids of all leads, worked out once per data change */
 let _lsK=null,_lsS=new Set();const leadIdSet=()=>{if(_lsK!==leads){_lsK=leads;_lsS=new Set(leads.map(l=>l.id))}return _lsS};
+/* the checked leads, in list order where known (in the full version some may not be loaded: checked by "select all") */
+const selIds=()=>SLon?[...sel]:filtered().filter(l=>sel.has(l.id)).map(l=>l.id);
 /* next / previous lead, in the order the Leads table or Pipeline last showed them */
-function navList(){const have=leadIdSet(),ids=navIds.filter(id=>have.has(id));return ids.length?ids:filtered().map(l=>l.id)}
+function navList(){
+ /* full version: in the Leads table, every matching lead's id (asked once per list), so next / previous crosses pages */
+ if(SLon){if(view==="board")return navIds;const e=SL.get("query",{filter:F,sort:sortK,dir:sortD,limit:0,ids:true});return e.val&&e.val.ids?e.val.ids:navIds}
+ const have=leadIdSet(),ids=navIds.filter(id=>have.has(id));return ids.length?ids:filtered().map(l=>l.id)}
 function drawNav(){const L=navList(),i=cur?L.indexOf(cur.id):-1;$("dNav").style.display=cur&&L.length>1&&i>=0?"":"none";
  if(i<0)return;$("dPos").textContent=`${(i+1).toLocaleString()} of ${L.length.toLocaleString()}`;$("dPrev").disabled=i===0;$("dNext").disabled=i===L.length-1}
 function stepLead(d){if(!cur)return;const L=navList(),i=L.indexOf(cur.id),n=L[i+d];if(i<0||!n)return;
  if(formDirty&&!confirm("You have unsaved changes on this lead. Leave without saving?"))return;
- try{history.replaceState(null,"",leadHref(n))}catch(e){}openLead(n)}
+ try{history.replaceState(null,"",leadHref(n))}catch(e){}
+ if(SLon&&!leadById(n)){SL.ensure([n]).then(()=>openLead(n)).catch(()=>toast("That lead didn't load"));return}openLead(n)}
 const RANKS={viewer:0,rep:1,manager:2,admin:3,owner:3},NEEDS={"":0,everyone:0,manager:2,admin:3};
 const myRank=()=>serverMode?(RANKS[role]??1):3;
 const canSeeF=f=>myRank()>=(NEEDS[f.view||""]||0);
@@ -1363,7 +1410,7 @@ function toast(m,undo){$("tMsg").textContent=m;undoFn=undo||null;$("tUndo").styl
 $("tUndo").onclick=()=>{if(undoFn)undoFn();$("toast").classList.remove("show")};
 
 async function deleteLeads(ids){
- const saved=[];
+ const saved=[];if(SLon){try{await SL.ensure(ids)}catch(e){toast("Couldn't delete: the leads didn't load");return}}
  if(serverMode){try{await loadActs(ids)}catch(e){toast("Couldn't delete: the leads' activity didn't load");return}}
  for(const id of ids){const l=leads.find(x=>x.id===id);if(!l)continue;const T=tasks.filter(t=>t.leadId===id),A=acts.filter(a=>a.leadId===id);saved.push({l,T,A});
   try{await db.doc("leads/"+id).delete();for(const t of T)await db.doc("tasks/"+t.id).delete();for(const a of A)await db.doc("activities/"+a.id).delete()}catch(e){toast("Couldn't delete some leads");break}}
@@ -1371,7 +1418,7 @@ async function deleteLeads(ids){
  toast(`Deleted ${saved.length} lead${saved.length===1?"":"s"}`,async()=>{for(const {l,T,A} of saved){await db.doc("leads/"+l.id).set(strip(l));for(const t of T)await db.doc("tasks/"+t.id).set(strip(t));for(const a of A)await db.doc("activities/"+a.id).set(strip(a))}});
 }
 async function toggleTask(id,done){const t=tasks.find(x=>x.id===id);if(!t)return;try{await db.doc("tasks/"+id).set({...strip(t),done,doneAt:done?Date.now():0})}catch(e){toast("Couldn't update task")}}
-async function bulk(fn,label){const ids=filtered().filter(l=>sel.has(l.id)).map(l=>l.id);let n=0;for(const id of ids){try{await fn(id);n++}catch(e){}if(ids.length>20&&n%10===0)$("msg").textContent=`${label}: ${n} of ${ids.length}…`}$("msg").textContent="";toast(`${label}: ${n} lead${n===1?"":"s"}`)}
+async function bulk(fn,label){const ids=selIds();if(SLon)await SL.ensure(ids);let n=0;for(const id of ids){try{await fn(id);n++}catch(e){}if(ids.length>20&&n%10===0)$("msg").textContent=`${label}: ${n} of ${ids.length}…`}$("msg").textContent="";toast(`${label}: ${n} lead${n===1?"":"s"}`)}
 /* Bulk edit: change one field on many leads, like Close's "Edit leads".
    Works on the checked leads, or when none are checked on every lead the search, filters or Lead Group shows.
    Each lead is saved through the normal lead save, so access rules and the audit log apply to every change. */
@@ -1409,7 +1456,11 @@ let _lbK=null,_lbM=new Map();const leadById=id=>{if(_lbK!==leads){_lbK=leads;_lb
    after the first then builds on the saved copy instead of the older one and doesn't put old values back. */
 const beSaved=new Map();
 const leadNow=id=>{const l=leadById(id),v=beSaved.get(id);if(v&&(!l||(v.updatedAt||0)>=(l.updatedAt||0)))return v;if(v)beSaved.delete(id);return l};
-function openBulk(){const all=filtered(),s=all.filter(l=>sel.has(l.id));const g=activeGroup();
+async function openBulk(){let all,s;const g=activeGroup();
+ if(SLon){/* full version: the leads it changes are loaded first (500 at a time) */
+  toast("Loading the leads…");try{const ids=sel.size?selIds():await SL.ids(F);const L=await SL.ensure(ids,(a,b)=>$("msg").textContent=`Loading leads: ${a.toLocaleString()} of ${b.toLocaleString()}…`);
+   all=L;s=sel.size?L:[]}catch(e){toast("Couldn't load the leads: "+e.message);return}finally{$("msg").textContent=""}}
+ else{all=filtered();s=all.filter(l=>sel.has(l.id))}
  BE={ids:(s.length?s:all).map(l=>l.id),why:s.length?`the ${s.length.toLocaleString()} checked lead${s.length===1?"":"s"}`:filterOn()||g?`the ${all.length.toLocaleString()} lead${all.length===1?"":"s"} ${g&&!groupDirty()?`in "${g.name}"`:"that match your search and filters"}`:`all ${all.length.toLocaleString()} leads`,
   f:"",act:"set",v:"",blank:false,ask:false};beDraw();openOv("bulkOv");setTimeout(()=>{const f=$("beF");if(f){f.focus();spOpen(f)}},30)}
 function beSpec(){const d=beFields().find(x=>x.k===BE.f);return d?{...BE,t:d.t,d}:null}
@@ -1570,7 +1621,7 @@ $("iBack").onclick=()=>impStep(1);
 $("iBack2").onclick=()=>{$("iGo").disabled=false;impStep(2)};
 
 /* Turn the file into one lead per real-world place, then compare with the CRM. Nothing is saved here. */
-function impBuild(map){
+function impBuild(map,have){have=have||leads;
  const ownerByName=new Map([...Object.entries(names)].map(([i,n])=>[String(n).toLowerCase(),i]));
  const stageByName=new Map(stages().flatMap(s=>[[s.n.toLowerCase(),s.k],[s.k,s.k]]));
  const st={rows:0,noName:0,dropped:0,addrPartial:0},recs=[];
@@ -1629,7 +1680,7 @@ function impBuild(map){
    cnt=count();const seen=new Map();same.forEach(g=>{if(cnt.get(g.name)>1){const n=(seen.get(g.name)||0)+1;seen.set(g.name,n);g.name+=` #${n}`}})}}
  // Compare with leads already in the CRM, using the same place rules.
  const ex={loc:new Map(),nn:new Map(),exact:new Map(),email:new Map(),pz:new Map()},add=(m,k,v)=>{if(!k)return;if(!m.has(k))m.set(k,[]);m.get(k).push(v)};
- for(const l of leads){const A=l.street||l.zip?{street:l.street||"",zip:l.zip||""}:parseAddress(l.address);
+ for(const l of have){const A=l.street||l.zip?{street:l.street||"",zip:l.zip||""}:parseAddress(l.address);
   const info={l,loc:locOf(A),z:z5(A.zip),ph:new Set(contactsOf(l).flatMap(c=>[c.phone,...(c.otherPhones||[])]).map(normPhone).filter(Boolean))};
   add(ex.loc,info.loc,info);add(ex.nn,nnImp(l.name),info);add(ex.exact,(l.name||"").trim().toLowerCase(),info);
   contactsOf(l).forEach(c=>[c.email,...(c.otherEmails||[])].filter(Boolean).forEach(e=>add(ex.email,e.toLowerCase(),info)));
@@ -1645,10 +1696,12 @@ function impBuild(map){
   g.match=m?m.l:null}
  return {groups,st,dup:$("iDup").value}}
 
-$("iReview").onclick=()=>{
+$("iReview").onclick=async()=>{
  const map=[...document.querySelectorAll("[data-map]")].map(s=>s.value);
  if(!map.includes("name")&&!map.includes("c.name")&&!map.includes("c.email")){toast("Match at least a company name, contact name or email");return}
- const P=iPlan=impBuild(map),G=P.groups,st=P.st;
+ /* full version: compared against every lead on the server (names, addresses, emails, phones only) */
+ let have=leads;if(SLon){$("iReview").disabled=true;toast("Checking for leads already in the CRM…");try{have=JSON.parse(await SL.slimList())}catch(e){toast("Couldn't check for leads already in the CRM");return}finally{$("iReview").disabled=false}}
+ const P=iPlan=impBuild(map,have),G=P.groups,st=P.st;
  const found=G.filter(g=>g.match).length,isNew=G.length-found,combined=G.reduce((s,g)=>s+(g.rows>1?g.rows-1:0),0);
  const withE=G.filter(g=>g.emails.size),nE=withE.reduce((s,g)=>s+g.emails.size,0);
  const act=g=>!g.match?"New":P.dup==="skip"?"Skip (already in CRM)":P.dup==="merge"?"Add to existing lead":"New (duplicate)";
@@ -1679,6 +1732,10 @@ $("iMin").onclick=()=>closeOv("imp");
 $("impPillShow").onclick=()=>{openOv("imp");impStep(3);impPillUpdate()};
 $("iGo").onclick=async()=>{const P=iPlan;if(!P||(impRun&&impRun.running))return;
  const tag=$("iTag").value.trim(),now=Date.now(),G=P.groups;
+ /* full version: the matches were short copies; adding to them needs the whole lead */
+ if(SLon&&P.dup==="merge"){const ids=G.filter(g=>g.match).map(g=>g.match.id);if(ids.length){$("iGo").disabled=true;
+   try{const full=new Map((await SL.ensure(ids,(a,b)=>$("iProg").textContent=`Loading leads to update: ${a} of ${b}…`)).map(l=>[l.id,l]));G.forEach(g=>{if(g.match)g.match=full.get(g.match.id)||null})}
+   catch(e){toast("Couldn't load the leads to update");$("iGo").disabled=false;return}}}
  const R=impRun={running:true,total:G.length,done:0,n:0,merged:0,skipped:0,failed:0,stopped:false};
  $("iGo").disabled=true;$("iBack2").style.display="none";$("iMin").style.display="";impPillUpdate();
  const save=async(path,data)=>{for(let t=0;;t++){try{return await db.doc(path).set(data)}catch(e){if(t>=2)throw e;await new Promise(r=>setTimeout(r,1500*(t+1)))}}};
@@ -1702,7 +1759,9 @@ $("iGo").onclick=async()=>{const P=iPlan;if(!P||(impRun&&impRun.running))return;
  toast(R.stopped?"Import stopped: couldn't save. You may only have view access.":R.failed?`${msg}. ${R.failed} couldn't be saved; import the same file again to add them.`:msg);location.hash="#leads";
 };
 async function exportCSV(){
- const L=view==="settings"?leads:filtered(),fs=fields(),max=Math.max(1,...L.map(l=>contactsOf(l).length));
+ let L;if(SLon){toast("Preparing export…");try{L=await SL.all(view==="settings"?{}:F,(a,b)=>$("msg").textContent=`Loading leads: ${a.toLocaleString()} of ${b.toLocaleString()}…`)}catch(e){toast("Export failed: "+e.message);return}finally{$("msg").textContent=""}}
+ else L=view==="settings"?leads:filtered();
+ const fs=fields(),max=Math.max(1,...L.map(l=>contactsOf(l).length));
  const cf=cfields();const head=["Company","Stage","Value","Owner","Source","Tags","About","Website","Address","Street","City","State","Zip","Last contact","Last call date","Last email date","Email opened","Created","Edited",...fs.map(f=>f.n)];const iso=t=>t?new Date(t).toISOString().slice(0,10):"";for(let i=1;i<=max;i++)head.push(`Contact ${i} name`,`Contact ${i} title`,`Contact ${i} phone`,`Contact ${i} email`,`Contact ${i} other phones`,`Contact ${i} other emails`,...cf.map(f=>`Contact ${i} ${f.n}`));
  const rows=L.map(l=>{const r=[l.name,stg(l.stage).n,l.value||"",l.owner?nm(l.owner):"",l.source||"",(l.tags||[]).join("; "),l.desc||"",l.url||"",l.address||"",l.street||"",l.city||"",l.state||"",l.zip||"",iso(l.lastContact),iso(touches(l.id).call),iso(touches(l.id).email),iso(touches(l.id).open),iso(l.createdAt),iso(l.updatedAt),...fs.map(f=>(l.custom||{})[f.k]??"")];const cs=contactsOf(l);for(let i=0;i<max;i++){const c=cs[i]||{};r.push(c.name||"",c.title||"",c.phone||"",c.email||"",(c.otherPhones||[]).join("; "),(c.otherEmails||[]).join("; "),...cf.map(f=>(c.custom||{})[f.k]??""))}return r});
  const csv=[head,...rows].map(r=>r.map(csvCell).join(",")).join("\r\n"),filename=`crm-ninja-leads-${today()}.csv`;
@@ -1713,20 +1772,20 @@ async function exportCSV(){
 /* duplicates */
 const normName=n=>String(n||"").toLowerCase().replace(/&/g," and ").replace(/\b(inc|llc|ltd|corp|co|company|the)\b/g," ").replace(/[^a-z0-9]+/g,"");
 const normPhone=p=>{const d=String(p||"").replace(/\D/g,"");return d.length>=10?d.slice(-10):""};
-function findDups(){const keyMap=new Map(),parent={};const find=x=>parent[x]===x?x:(parent[x]=find(parent[x]));const union=(a,b)=>{parent[find(a)]=find(b)};
+function findDups(list){list=list||leads;const keyMap=new Map(),parent={};const find=x=>parent[x]===x?x:(parent[x]=find(parent[x]));const union=(a,b)=>{parent[find(a)]=find(b)};
  const ignored=new Set(LS.get("dupIgnore",[]));
- for(const l of leads){parent[l.id]=l.id;const keys=[];const n=normName(l.name);if(n.length>=4)keys.push("n:"+n);
+ for(const l of list){parent[l.id]=l.id;const keys=[];const n=normName(l.name);if(n.length>=4)keys.push("n:"+n);
   for(const c of contactsOf(l)){if(c.email)keys.push("e:"+c.email.toLowerCase().trim());[c.phone,...(c.otherPhones||[])].map(normPhone).filter(Boolean).forEach(p=>keys.push("p:"+p))}
   for(const k of keys){if(keyMap.has(k))union(l.id,keyMap.get(k));else keyMap.set(k,l.id)}}
- const groups={};for(const l of leads){(groups[find(l.id)]=groups[find(l.id)]||[]).push(l)}
+ const groups={};for(const l of list){(groups[find(l.id)]=groups[find(l.id)]||[]).push(l)}
  return Object.values(groups).filter(g=>g.length>1&&!ignored.has(g.map(l=>l.id).sort().join("|")))}
-function renderDups(){const G=findDups();
+function renderDups(G){G=G||findDups();
  $("dupBody").innerHTML=G.length?`<p class="mute">${G.length} group${G.length===1?"":"s"} of leads share a name, email or phone. Pick the lead to keep. Contacts, tags, tasks, notes and empty fields from the others are moved onto it, then the others are deleted.</p>`+G.map((g,i)=>{const keep=g.slice().sort((a,b)=>contactsOf(b).length-contactsOf(a).length||(b.updatedAt||0)-(a.updatedAt||0))[0].id;
   return `<div class="dupg" data-dg="${i}">${g.map(l=>{const p=primary(l);return `<label><input type="radio" name="dg${i}" value="${esc(l.id)}" ${l.id===keep?"checked":""}><span><b>${esc(l.name)}</b> · ${esc(stg(l.stage).n)} · ${esc(nm(l.owner))}<br><span class="mute">${esc([p.name,p.phone,p.email].filter(Boolean).join(" · ")||"No contact")} · ${contactsOf(l).length} contact${contactsOf(l).length===1?"":"s"} · ${actCount(l)} activities</span></span></label>`}).join("")}
   <div class="btns" style="margin-top:6px"><button class="pri sm" data-merge="${i}">Merge into selected</button><button class="ghost sm" data-dupskip="${i}">Not duplicates</button></div></div>`}).join(""):`<p>No duplicates found. Leads are compared by company name, contact email and phone number.</p>`;
  return G}
 let dupGroups=[];
-async function mergeLeads(keepId,ids){const keep=leads.find(l=>l.id===keepId);if(!keep)return;const others=ids.filter(i=>i!==keepId).map(i=>leads.find(l=>l.id===i)).filter(Boolean);
+async function mergeLeads(keepId,ids){if(SLon)await SL.ensure(ids);const keep=leads.find(l=>l.id===keepId);if(!keep)return;const others=ids.filter(i=>i!==keepId).map(i=>leads.find(l=>l.id===i)).filter(Boolean);
  const d=strip(keep),seen=new Set(contactsOf(keep).map(c=>(c.email||normPhone(c.phone)||c.name||"").toLowerCase()));d.contacts=contactsOf(keep).slice();d.custom={...(keep.custom||{})};d.tags=[...(keep.tags||[])];
  for(const o of others){for(const c of contactsOf(o)){const k=(c.email||normPhone(c.phone)||c.name||"").toLowerCase();if(!k||!seen.has(k)){d.contacts.push(c);if(k)seen.add(k)}}
   for(const [k,v] of Object.entries(o.custom||{}))if(!hasV(d.custom[k])&&hasV(v))d.custom[k]=v;
@@ -1814,7 +1873,9 @@ $("slForm").addEventListener("submit",async e=>{e.preventDefault();const name=$(
 
 document.addEventListener("click",async e=>{
  const t=e.target;
- if(t.closest("[data-qcall]")){const ids=sel.size?navIds.filter(id=>sel.has(id)):navIds;const g=activeGroup(),listName=sel.size?`${ids.length} selected leads`:(g?g.name:"All leads")+(filterOn()&&!(g&&!groupDirty())?" (filtered)":"");
+ if(t.closest("[data-qcall]")){let ids=sel.size?navIds.filter(id=>sel.has(id)):navIds;
+   /* full version: navIds is only the page on screen; the dialer gets the first 1,000 of the whole list */
+   if(SLon){try{ids=sel.size?selIds():await SL.ids(F);await SL.ensure(ids.slice(0,1000))}catch(err){toast("Couldn't load the leads: "+err.message);return}}const g=activeGroup(),listName=sel.size?`${ids.length} selected leads`:(g?g.name:"All leads")+(filterOn()&&!(g&&!groupDirty())?" (filtered)":"");
    const listKey=sel.size?"sel:"+ids.slice().sort().join(","):"leads:"+JSON.stringify([activeList,F,sortK,sortD]);
    PhoneUI.startCalling({leadIds:ids.slice(0,1000),listKey,listName},ids.length,sel.size?"selected leads":"leads");return}
  const pg=t.closest("[data-pg]");if(pg){const d=pg.dataset.pg;listPage=d==="first"?0:d==="prev"?Math.max(0,listPage-1):d==="next"?listPage+1:1e9;render();const sc=document.querySelector(".scroll");if(sc){sc.scrollTop=0;sc.scrollIntoView({block:"start"})}return}
@@ -1824,11 +1885,11 @@ document.addEventListener("click",async e=>{
   const L=tl.dataset.lid?leads.find(x=>x.id===tl.dataset.lid):cur?(leads.find(x=>x.id===cur.id)||cur):null;const c=!tl.dataset.lid&&cur&&ci>=0?contactsOf(L)[ci]:null;
   const o={to:num,leadId:L?L.id:"",leadName:L?L.name:"",contact:tl.dataset.cname||(c?c.name:"")};if(tl.getAttribute("href").startsWith("sms:"))PhoneUI.text(o);else PhoneUI.call(o);return}}
  if(t.closest("a.tel[data-lid]"))return;
- if(t.closest("[data-bdial]")&&window.PhoneUI){PhoneUI.bulkDialer(filtered().filter(l=>sel.has(l.id)).map(l=>l.id));return}
- if(t.closest("[data-bsms]")&&window.PhoneUI){PhoneUI.bulkText(filtered().filter(l=>sel.has(l.id)).map(l=>l.id));return}
+ if(t.closest("[data-bdial]")&&window.PhoneUI){const ids=selIds();if(SLon)await SL.ensure(ids);PhoneUI.bulkDialer(ids);return}
+ if(t.closest("[data-bsms]")&&window.PhoneUI){const ids=selIds();if(SLon)await SL.ensure(ids);PhoneUI.bulkText(ids);return}
  const cop=t.closest("[data-callopen]");if(cop&&window.PhoneUI){PhoneUI.openCall(+cop.dataset.callopen);return}
  if(serverMode&&window.EmailUI){const ml=t.closest('#drawer a[href^="mailto:"]');if(ml){e.preventDefault();EmailUI.compose({to:[ml.getAttribute("href").slice(7)],leadId:cur?cur.id:""});return}}
- if(t.closest("[data-bemail]")&&window.EmailUI){EmailUI.bulk(filtered().filter(l=>sel.has(l.id)).map(l=>l.id));return}
+ if(t.closest("[data-bemail]")&&window.EmailUI){const ids=selIds();if(SLon)await SL.ensure(ids);EmailUI.bulk(ids);return}
  const lg=t.closest("[data-log]");if(lg){$("aType").value=lg.dataset.log;setTimeout(()=>$("aText").focus(),300);return}
  const crm=t.closest("[data-crm]");if(crm){crm.closest(".crow").remove();markDirty();return}
  if(t.closest("input,select,textarea,label")&&!t.closest("[data-open]"))return;
@@ -1850,12 +1911,17 @@ document.addEventListener("click",async e=>{
   try{await api("PATCH","/api/admin/teams/"+ts.dataset.tsave,{name:box.querySelector("[data-tname]").value,managers:pick("mgr"),members:pick("mem")});toast("Team saved")}catch(err){toast(err.message)}loadUsersAdmin();return}
  const td2=t.closest("[data-tdel]");if(td2){try{await api("DELETE","/api/admin/teams/"+td2.dataset.tdel);toast("Team deleted")}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(t.closest("[data-audit]")){try{const rows=await api("GET","/api/admin/audit");$("auditBox").innerHTML=`<div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>What</th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="When">${new Date(r.at).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}</td><td data-l="Who">${esc(r.user)}</td><td data-l="Action">${esc(r.action)}</td><td data-l="What">${esc({leads:"Lead",tasks:"Task",activities:"Activity",views:"Lead Group",config:"Settings",users:"User",teams:"Team",settings:"Access setting"}[r.collection]||r.collection)}${r.name?": "+esc(r.name):""}</td></tr>`).join("")}</tbody></table></div>`}catch(err){toast(err.message)}return}
- if(t.closest("[data-dups]")){dupGroups=renderDups();openOv("dupOv");return}
+ if(t.closest("[data-dups]")){
+  if(SLon){toast("Looking for duplicates…");try{const G=findDups(JSON.parse(await SL.slimList())),full=new Map((await SL.ensure(G.flat().map(l=>l.id))).map(l=>[l.id,l]));
+    dupGroups=renderDups(G.map(g=>g.map(l=>full.get(l.id)).filter(Boolean)).filter(g=>g.length>1))}catch(err){toast("Couldn't look for duplicates: "+err.message);return}}
+  else dupGroups=renderDups();openOv("dupOv");return}
  const mg=t.closest("[data-merge]");if(mg){const g=dupGroups[+mg.dataset.merge];const keep=document.querySelector(`input[name="dg${mg.dataset.merge}"]:checked`);if(g&&keep){mg.disabled=true;mg.textContent="Merging…";await mergeLeads(keep.value,g.map(l=>l.id));setTimeout(()=>{dupGroups=renderDups()},600)}return}
  const ds=t.closest("[data-dupskip]");if(ds){const g=dupGroups[+ds.dataset.dupskip];if(g){const ig=LS.get("dupIgnore",[]);ig.push(g.map(l=>l.id).sort().join("|"));LS.set("dupIgnore",ig);dupGroups=renderDups()}return}
  const af=t.closest("[data-af]");if(af){actF=af.dataset.af;drawDetail();return}
  if(t.closest("[data-backup]")){let all=null;if(serverMode){toast("Preparing backup…");try{all=(await api("GET","/api/activities/")).map(r=>({id:r.id,...r.data}))}catch(err){toast("Backup failed: couldn't load the activity");return}}
-  const txt=JSON.stringify(backupData(all)),filename=`crm-ninja-backup-${today()}.json`;
+  /* full version: every lead, straight from the server (not kept in the page afterwards) */
+  let allL=null;if(SLon){try{allL=(await api("GET","/api/leads/")).map(r=>({id:r.id,...r.data}))}catch(err){toast("Backup failed: couldn't load the leads");return}}
+  const txt=JSON.stringify(backupData(all,allL)),filename=`crm-ninja-backup-${today()}.json`;
   if(dl){try{await dl.save({filename,data:txt});toast("Backup saved")}catch(err){toast("Backup was cancelled")}}
   else{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"application/json"}));a.download=filename;document.body.appendChild(a);a.click();a.remove();toast("Backup downloaded")}return}
  if(t.closest("[data-ghtoggle]")){gHidOpen=!gHidOpen;LS.set("gHidOpen",gHidOpen);render();return}
@@ -1875,15 +1941,15 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-export]")){exportCSV();return}
  if(t.closest("[data-dropids]")){setF({ids:""});toast(activeGroup()?`Fixed list removed. Click Save to keep it in "${activeGroup().name}".`:"Fixed list removed");return}
  if(t.closest("[data-clear]")){$("q").value="";activeList="";setF(blankF());return}
- if(t.closest("[data-savelist]")){$("slName").value="";if(!filterOn()){toast("Search or set a filter first, then save it as a Lead Group");return}$("slDesc").textContent=`Saves the current search and filters (${filtered().length} leads match now). It's shared with your team, and new leads that match show up in it automatically.`;openOv("saveList");setTimeout(()=>$("slName").focus(),30);return}
+ if(t.closest("[data-savelist]")){$("slName").value="";if(!filterOn()){toast("Search or set a filter first, then save it as a Lead Group");return}$("slDesc").textContent=`Saves the current search and filters (${SLon?(_lastList?_lastList.total:"some"):filtered().length} leads match now). It's shared with your team, and new leads that match show up in it automatically.`;openOv("saveList");setTimeout(()=>$("slName").focus(),30);return}
  const li=t.closest("[data-list]");if(li){const v=views.find(x=>x.id===li.dataset.list);if(v){F=normF(v.filter);activeList=v.id}else{F=blankF();activeList=""}$("q").value=F.q||"";LS.set("filter",F);sel.clear();render();return}
- const so=t.closest("[data-sort]");if(so){const k=so.dataset.sort;if(sortK===k)sortD*=-1;else{sortK=k;const v=filtered().map(l=>sortVal(l,k)).find(x=>x!==""&&x!=null&&x!==0);sortD=typeof v==="number"&&k!=="stage"?-1:1}LS.set("sortK",sortK);LS.set("sortD",sortD);render();return}
+ const so=t.closest("[data-sort]");if(so){const k=so.dataset.sort;if(sortK===k)sortD*=-1;else{sortK=k;const v=(SLon?navIds.map(leadById).filter(Boolean):filtered()).map(l=>sortVal(l,k)).find(x=>x!==""&&x!=null&&x!==0);sortD=typeof v==="number"&&k!=="stage"?-1:1}LS.set("sortK",sortK);LS.set("sortD",sortD);render();return}
  const tf=t.closest("[data-tf]");if(tf){taskFilter=tf.dataset.tf;render();return}
  const td=t.closest("[data-tdel]");if(td){const x=tasks.find(y=>y.id===td.dataset.tdel);if(x){db.doc("tasks/"+x.id).delete().then(()=>toast("Task deleted",()=>db.doc("tasks/"+x.id).set(strip(x)))).catch(()=>toast("Couldn't delete task"))}return}
  const ad=t.closest("[data-adel]");if(ad){const x=acts.find(y=>y.id===ad.dataset.adel);if(x){db.doc("activities/"+x.id).delete().then(()=>toast("Entry deleted",()=>db.doc("activities/"+x.id).set(strip(x)))).catch(()=>toast("Couldn't delete"))}return}
  if(t.closest("[data-bnone]")){sel.clear();render();return}
  if(t.closest("[data-bulkedit]")){openBulk();return}
- if(t.closest("[data-bdel]")){const ids=filtered().filter(l=>sel.has(l.id)).map(l=>l.id);deleteLeads(ids);return}
+ if(t.closest("[data-bdel]")){deleteLeads(selIds());return}
  const bt=t.closest("[data-btag]");if(bt){const tag=$("bTag").value.trim();if(!tag){$("bTag").focus();return}const add=bt.dataset.btag==="add";
   bulk(id=>{const l=leads.find(x=>x.id===id);const tags=new Set(l.tags||[]);add?tags.add(tag):tags.delete(tag);return patchLead(id,{tags:[...tags]},true)},add?`Tagged "${tag}"`:`Removed "${tag}"`);return}
  /* settings */
@@ -1910,7 +1976,7 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-stadd]")){const inp=$("stNew"),n=inp.value.trim();if(!n){inp.focus();return}
   if(stLive().some(r=>r.n.trim().toLowerCase()===n.toLowerCase())){toast(`"${n}" is already in the list`);return}
   draftSt.push({n,o:""});stQ="";render();const ni=$("stNew");if(ni)ni.focus();return}
- if(t.closest("[data-ssave]")){if(!draftStages.some(s=>s.t==="open")){toast("Keep at least one open stage");return}const ks=new Set(draftStages.map(s=>s.k));if(leads.some(l=>!ks.has(l.stage)&&l.stage)){toast("Move leads out of removed stages first");return}
+ if(t.closest("[data-ssave]")){if(!draftStages.some(s=>s.t==="open")){toast("Keep at least one open stage");return}const ks=new Set(draftStages.map(s=>s.k));if((SLon?JSON.parse(await SL.slimList()):leads).some(l=>!ks.has(l.stage)&&l.stage)){toast("Move leads out of removed stages first");return}
   await saveCfg({...(cfg||{}),stages:draftStages.map(s=>({...s,n:s.n.trim()||"Stage"})),fields:fields(),contactFields:cfields()});draftStages=null;toast("Stages saved");return}
  if(t.closest("[data-fadd]")){draftFields.push({k:"f"+uid().slice(0,8),n:"",type:"text",options:[]});render();return}
  if(t.closest("[data-frm]")){draftFields.splice(i("data-frm"),1);render();return}
@@ -1974,7 +2040,9 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.xe!==undefined){draftCF[+t.dataset.xe].hideEmpty=t.checked;return}
  if(t.id==="fShowAll"){showAllNow=t.checked;rerenderFields();return}
  if(t.dataset.sel){t.checked?sel.add(t.dataset.sel):sel.delete(t.dataset.sel);render();return}
- if(t.dataset.all!==undefined){const L=filtered();if(t.checked)L.forEach(l=>sel.add(l.id));else sel.clear();render();return}
+ if(t.dataset.all!==undefined){if(!t.checked){sel.clear();render();return}
+  if(SLon){SL.ids(F).then(ids=>{ids.forEach(id=>sel.add(id));render()}).catch(e=>toast("Couldn't select them: "+e.message));return}
+  filtered().forEach(l=>sel.add(l.id));render();return}
  if(t.dataset.istage){patchLead(t.dataset.istage,{stage:t.value}).then(()=>toast("Stage updated")).catch(()=>{});return}
  if(t.dataset.iowner!==undefined&&t.dataset.iowner){patchLead(t.dataset.iowner,{owner:t.value}).then(()=>toast("Owner updated")).catch(()=>{});return}
  if(t.id==="bStage"&&t.value){const k=t.value;bulk(id=>patchLead(id,{stage:k},true),`Moved to ${stg(k).n}`);return}
@@ -2026,6 +2094,54 @@ async function api(method,url,body){
  let j=null;try{j=await r.json()}catch(e){}
  if(!r.ok){const m=(j&&j.detail)||("Error "+r.status);if(r.status===403)toast(m);const err=new Error(m);err.status=r.status;throw err}
  return j}
+/* Full version: the page no longer downloads every lead. The server filters, sorts, pages and counts them
+   (core/leadquery.py, /api/leads/...), so opening the CRM takes the same time with 1,000 or 100,000 leads.
+   - `leads` holds only the leads the page has needed so far (rows shown, opened leads, a bulk edit's leads),
+     kept up to date every few seconds from the server's list of changes.
+   - SL.get(kind, body) asks the server once and keeps the answer; while a newer answer loads, the last one shows.
+     Answers are asked again when leads, tasks or activity change, and each minute ("in the last 7 days").
+   Local mode (no server) still keeps every lead in the browser and filters there. */
+let SLon=false;
+const SL=(()=>{const Q=new Map(),TZ=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC"}catch(e){return"UTC"}})();
+ let rev=0,cursor="",drawT=0,polling=false,again=false;
+ const stamp=()=>rev+"|"+Math.floor(Date.now()/6e4);
+ const draw=()=>{if(!drawT)drawT=setTimeout(()=>{drawT=0;render();if(cur&&$("drawer").classList.contains("open")){drawDetail();drawNav()}},0)};
+ /* rows from the server ({id, data}) into the lead list; a lead whose data didn't change keeps the same object */
+ const src=new WeakMap(),take=rows=>{let ch=false;const m=new Map(leads.map(l=>[l.id,l]));
+  for(const r of rows||[]){const o=m.get(r.id),js=JSON.stringify(r.data||{});if(o&&src.get(o)===js)continue;const n={id:r.id,...(r.data||{})};src.set(n,js);m.set(r.id,n);ch=true}
+  if(ch)leads=[...m.values()];return ch};
+ const drop=ids=>{const S=new Set(ids);if(!leads.some(l=>S.has(l.id)))return false;leads=leads.filter(l=>!S.has(l.id));return true};
+ const bump=()=>{rev++;draw()};
+ function get(kind,body,opt){const key=kind+"|"+JSON.stringify(body||{}),st=stamp();let e=Q.get(key);
+  if(!e){e={val:undefined,st:"",p:null,err:null};Q.set(key,e);if(Q.size>300)Q.delete(Q.keys().next().value)}
+  if(e.st!==st&&!e.p){const want=st;e.p=api("POST","/api/leads/"+kind,{...body,tz:TZ,now:Date.now()}).then(j=>{
+     if(kind==="query")take(j.rows);else if(kind==="board")take(Object.values(j.stages||{}).flatMap(s=>s.rows||[]));
+     const js=JSON.stringify(j),same=js===e.js;e.js=js;if(!same)e.val=j;e.err=null;e.st=want;if(!same||(opt&&opt.draw))draw()})
+    .catch(err=>{e.err=err;e.st=want;draw()}).finally(()=>{e.p=null})}
+  return e}
+ /* the same, as a promise (for actions rather than drawing) */
+ const ask=(kind,body)=>api("POST","/api/leads/"+kind,{...body,tz:TZ,now:Date.now()}).then(j=>{if(kind==="query")take(j.rows);return j});
+ /* make sure these leads are in `leads` (fetched 500 at a time) */
+ async function ensure(ids,onProgress){const have=new Set(leads.map(l=>l.id)),miss=[...new Set(ids)].filter(id=>id&&!have.has(id));
+  for(let i=0;i<miss.length;i+=500){const part=miss.slice(i,i+500);const j=await api("POST","/api/leads/query",{filter:{ids:part.join(",")},limit:part.length,tz:TZ});take(j.rows);if(onProgress)onProgress(Math.min(miss.length,i+500),miss.length)}
+  return ids.map(id=>leads.find(l=>l.id===id)).filter(Boolean)}
+ /* every lead a filter picks, in the list's order (export, bulk actions): ids first, then the leads themselves */
+ async function all(f,onProgress){const j=await ask("query",{filter:f||{},sort:sortK,dir:sortD,limit:0,ids:true});const ids=j.ids||[];
+  const by=new Map((await ensure(ids,onProgress)).map(l=>[l.id,l]));return ids.map(id=>by.get(id)).filter(Boolean)}
+ const ids=async f=>(await ask("query",{filter:f||{},sort:sortK,dir:sortD,limit:0,ids:true})).ids||[];
+ /* changes since the last look (the server's sync list); the first look only learns where to start */
+ async function poll(){if(polling){again=true;return}polling=true;
+  try{if(!cursor){cursor=(await api("GET","/api/leads/?cursor=1")).cursor;return}
+   const j=await api("GET","/api/leads/?since="+encodeURIComponent(cursor));cursor=j.cursor;
+   const ch=take(j.rows)|drop(j.gone||[]);if(ch||(j.rows||[]).length||(j.gone||[]).length)bump()}
+  catch(e){}finally{polling=false;if(again){again=false;poll()}}}
+ let slim=null,slimAt=0,slimRev=-1;
+ /* every lead cut down to id, name, address, stage, owner and contacts (import and Find duplicates match against it) */
+ async function slimList(){if(!slim||Date.now()-slimAt>6e4||slimRev!==rev){const r=rev;slim=await api("GET","/api/leads/slim");slimAt=Date.now();slimRev=r}return slim}
+ return{get,ask,take,drop,bump,ensure,all,ids,poll,slimList,TZ,get rev(){return rev},
+  start(){poll();setInterval(()=>{if(!document.hidden)poll()},5000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()})}}})();
+/* the header, Reports and Settings numbers (SL mode); null until the first answer */
+const slSum=since=>{const e=SL.get("summary",since?{since}:{});return e.val||null};
 /* The browser's saved copy (IndexedDB), full version only. Leads, tasks and Lead Groups are kept on this computer, so
    the page opens from them at once and then asks the server only for what changed since (the sync below).
    One entry per person and collection; other people's entries are removed when someone signs in, and all of it
@@ -2085,14 +2201,14 @@ function serverDb(uid){
  return{collection:c=>({onSnapshot:(f,e)=>on(c,f,e)}),
   doc:p=>{const [c,id]=p.split("/");const url=c==="config"?"/api/config/main":"/api/"+c+"/"+encodeURIComponent(id);
    /* only collections the page follows are re-read; a timeline change shows up as a change to its lead's summary */
-   const after=()=>{if(subs[c])pull(c);if(c==="activities"&&subs.leads)pull("leads")};
+   const after=()=>{if(subs[c])pull(c);if(c==="activities"&&subs.leads)pull("leads");if(SLon&&(c==="leads"||c==="activities"||c==="tasks"))SL.poll()};
    return{set:async v=>{await api("PUT",url,{data:v});after()},delete:async()=>{await api("DELETE",url);if(store[c]&&store[c].map.delete(id))emit(c);after()},onSnapshot:(f,e)=>on("config",f,e)}}};
 }
 function serverUser(m){let cache=null;const all=async()=>{if(!cache){try{cache=await api("GET","/api/users")}catch(e){cache=[]}}return cache};
  return{id:async()=>m.id,canEdit:async()=>m.isAdmin,isOwner:async()=>m.role==="owner",
   profiles:async ids=>{const u=await all();return Object.fromEntries(ids.map(i=>{const x=u.find(y=>y.id===i);return[i,{name:x?x.name:""}]}))},
   search:async()=>(await all()).map(x=>({id:x.id,name:x.name}))}}
-function backupData(allActs){return{source:"CRM Ninja backup",exportedAt:new Date().toISOString(),cfg:cfg||{},leads:Object.fromEntries(leads.map(l=>[l.id,strip(l)])),tasks:Object.fromEntries(tasks.map(t=>[t.id,strip(t)])),activities:Object.fromEntries((allActs||acts).map(a=>[a.id,strip(a)])),views:Object.fromEntries(views.map(v=>[v.id,strip(v)]))}}
+function backupData(allActs,allLeads){return{source:"CRM Ninja backup",exportedAt:new Date().toISOString(),cfg:cfg||{},leads:Object.fromEntries((allLeads||leads).map(l=>[l.id,strip(l)])),tasks:Object.fromEntries(tasks.map(t=>[t.id,strip(t)])),activities:Object.fromEntries((allActs||acts).map(a=>[a.id,strip(a)])),views:Object.fromEntries(views.map(v=>[v.id,strip(v)]))}}
 /* speed: a record whose data did not change keeps the same object between syncs, so the per-lead caches below stay valid */
 const _rowW=new WeakMap();
 const snapRows=s=>(s.docs||[]).map(d=>{const id=d.id??(d.ref&&d.ref.id),data=d.data();if(!data||typeof data!=="object")return{id,...data};const c=_rowW.get(data);if(c&&c.id===id)return c;const r={id,...data};_rowW.set(data,r);return r});
@@ -2106,7 +2222,7 @@ async function start(){
  const lt=setTimeout(()=>{if(!ready.l)$("msg").textContent="Still waiting for your team's data. Check your connection, or make sure you're signed in to Claude."},10000);
  if(typeof claude==="undefined"){
   let m=null;try{const r=await fetch("/api/me",{credentials:"same-origin"});if(r.ok&&(r.headers.get("content-type")||"").includes("json"))m=await r.json();else if(r.status===401||r.status===403){localCopy.clear();location.href="/login/?next="+encodeURIComponent(location.pathname+location.hash);return}}catch(e){}
-  if(m){serverMode=true;meInfo=m;db=serverDb(m.id);user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render);if(MOD_VIEWS.includes(view))loadMods();else setTimeout(loadMods,2500)}
+  if(m){serverMode=true;SLon=!!m.serverLeads;meInfo=m;db=serverDb(m.id);user=serverUser(m);me=m.id;isAdmin=m.isAdmin;role=m.role;names[m.id]=m.name;applyRoleUI();loadPeople().then(render);if(MOD_VIEWS.includes(view))loadMods();else setTimeout(loadMods,2500)}
   else{db=localDb();me="local";names.local="Me"}}
  else{
   try{db=await claude.use("db")}catch(e){db=null}
@@ -2121,7 +2237,11 @@ async function start(){
  const sub=(col,set,key)=>db.collection(col).onSnapshot(s=>{set(snapRows(s));if(key){ready[key]=1;clearTimeout(lt);$("msg").textContent=user?"":"Local mode: data is saved in this browser only."}after()},
   err=>{clearTimeout(lt);$("msg").textContent="Couldn't load "+col+". You may not have access to this CRM."});
  /* full version: activities aren't downloaded; see actHit / actsOf / repActs */
- sub("leads",r=>{leads=r;if(serverMode)staleActSearch()},"l");sub("tasks",r=>tasks=r);if(!serverMode)sub("activities",r=>{acts=r;actRev={}});sub("views",r=>views=r);
+ /* full version: leads come a page at a time from the server (SL); local mode loads them all */
+ if(SLon){ready.l=1;clearTimeout(lt);$("msg").textContent="";SL.start();after()}
+ else sub("leads",r=>{leads=r;if(serverMode)staleActSearch()},"l");
+ /* a task change can change which leads match (task filters): the server's answers are asked for again (not on the first load) */
+ let tasksIn=false;sub("tasks",r=>{tasks=r;if(SLon&&tasksIn)SL.bump();tasksIn=true});if(!serverMode)sub("activities",r=>{acts=r;actRev={}});sub("views",r=>views=r);
  db.doc("config/main").onSnapshot(s=>{cfg=s.exists?s.data():null;if(view!=="settings"){draftStages=null;draftFields=null;draftCF=null;draftSt=null;stAsk=-1}render()},()=>{});
 }
 /* Searchable dropdowns: any <select data-search> opens a search box with a filtered list instead of the plain list.
@@ -2166,7 +2286,27 @@ async function start(){
  addEventListener("scroll",e=>{if(pop&&!(e.target&&e.target.nodeType===1&&pop.contains(e.target)))close()},true);
  addEventListener("resize",()=>close());
 })();
-window.CRM={openLead:(id,o)=>openLead(id,o),closeLead:()=>closeOv("drawer"),leadDirty:()=>!!(cur&&formDirty),esc,toast,api,matches,contactsOf,leadHref,filtered,stages,stg,nm,render:()=>render(),renderUsers:M=>renderUsers(M),orderedViews:()=>orderedViews(),blankF,logAct,fieldsCfg:()=>fields(),get users(){return people},get leads(){return leads},get views(){return views},get view(){return view},get me(){return me},get meInfo(){return meInfo},get isAdmin(){return isAdmin},get cur(){return cur}};
+const _slimC={v:null,at:0,busy:false},_nameQ={ids:[],asked:new Set(),t:0};
+window.CRM={openLead:(id,o)=>SLon&&id&&!leadById(id)?SL.ensure([id]).then(()=>{if(leadById(id))openLead(id,o);else toast("That lead wasn't found")}):openLead(id,o),closeLead:()=>closeOv("drawer"),leadDirty:()=>!!(cur&&formDirty),esc,toast,api,matches,contactsOf,leadHref,filtered,stages,stg,nm,render:()=>render(),renderUsers:M=>renderUsers(M),orderedViews:()=>orderedViews(),blankF,logAct,fieldsCfg:()=>fields(),get users(){return people},get leads(){return leads},
+ /* full version (serverLeads): the page holds only some leads, so other screens ask through these (they work in local mode too) */
+ get serverLeads(){return SLon},
+ leadsOf:async ids=>SLon?SL.ensure(ids):ids.map(leadById).filter(Boolean),
+ groupFilter:v=>v==="__all"||v==="all"?{}:v==="__filter"?F:((views.find(x=>x.id===v)||{}).filter||null),
+ leadsWhere:async f=>SLon?SL.all(f||{}):leads.filter(l=>matches(l,f||{})),
+ idsWhere:async f=>SLon?SL.ids(f||{}):leads.filter(l=>matches(l,f||{})).map(l=>l.id),
+ /* {id: {n: leads, m: leads with a contact email}} for Lead Group ids (or "__all" / "__filter") */
+ groupStats:async vs=>{const out={},fs={};for(const v of vs){const f=window.CRM.groupFilter(v);if(!f)continue;const n=normF(f);
+   if(!SLon){const L=leads.filter(l=>matches(l,n));out[v]={n:L.length,m:L.filter(l=>contactsOf(l).some(c=>c.email)).length};continue}
+   fs[v]=n;fs[v+"|e"]={...n,mode:"and",rules:[{g:1,mode:n.mode||"and",rules:n.rules||[]},{f:"cemail",op:"nempty"}]}}
+  if(SLon&&Object.keys(fs).length){const c=(await SL.ask("counts",{filters:fs})).counts||{};for(const v of vs)if(fs[v])out[v]={n:c[v]||0,m:c[v+"|e"]||0}}return out},
+ /* up to n leads whose name, contacts or text match q */
+ findLeads:async(q,n)=>{if(!SLon){q=String(q||"").toLowerCase();return leads.filter(l=>!q||(l.name||"").toLowerCase().includes(q)||contactsOf(l).some(c=>(c.email||"").toLowerCase().includes(q)||(c.name||"").toLowerCase().includes(q))).slice(0,n||30)}
+  const j=await SL.ask("query",{filter:{q:q||""},sort:"name",dir:1,limit:n||30});return j.rows.map(r=>leadById(r.id)).filter(Boolean)},
+ /* every lead cut down to id, name, address, stage, owner and contacts; null until loaded (then it redraws) */
+ slimNow:()=>{if(!SLon)return leads;const t=Date.now();if(!_slimC.busy&&(!_slimC.v||t-_slimC.at>6e4)){_slimC.busy=true;SL.slimList().then(j=>{_slimC.v=JSON.parse(j);_slimC.at=Date.now();render()}).catch(()=>{_slimC.at=Date.now()}).finally(()=>{_slimC.busy=false})}return _slimC.v},
+ /* a lead's name; in the full version a lead not loaded yet is fetched (several at once) and the screen redraws */
+ leadName:id=>{if(!id)return"";const l=leadById(id);if(l)return l.name||"";if(!SLon)return"";const sl=_slimC.v&&_slimC.v.find(x=>x.id===id);if(sl)return sl.name||"";
+  if(!_nameQ.asked.has(id)){_nameQ.asked.add(id);_nameQ.ids.push(id);clearTimeout(_nameQ.t);_nameQ.t=setTimeout(()=>{const ids=_nameQ.ids.splice(0);SL.ensure(ids).then(L=>{if(L.length)render()}).catch(()=>{})},60)}return""},get views(){return views},get view(){return view},get me(){return me},get meInfo(){return meInfo},get isAdmin(){return isAdmin},get cur(){return cur}};
 start();
 }
 </script>
