@@ -14,7 +14,9 @@ const tFmt=d=>d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
 const dFmt=(d,o)=>d.toLocaleDateString([],o||{weekday:"short",month:"short",day:"numeric"});
 const pad=n=>String(n).padStart(2,"0");
 const localInput=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-const leadName=id=>{const l=(C.leads||[]).find(x=>x.id===id);return l?l.name:""};
+const leadName=id=>{if(C.leadName)return C.leadName(id);const l=(C.leads||[]).find(x=>x.id===id);return l?l.name:""};
+/* the leads the page has (in the full version only some: typing in the Lead box searches the server for more) */
+const allLeads=()=>C.leads||[];
 const SRC={crm:"",google:"Google",microsoft:"Outlook",calendly:"Calendly",ai:"AI agent"};
 
 document.head.insertAdjacentHTML("beforeend",`<style id="cal-css">
@@ -78,7 +80,7 @@ function drawAgenda(B){const evs=S.events.filter(e=>e.e>=new Date());
 
 /* ---------- editor ---------- */
 function editor(e){e=e||{};const isNew=!e.id,s=e.s||e.start&&new Date(e.start)||(()=>{const d=new Date();d.setMinutes(0,0,0);d.setHours(d.getHours()+1);return d})(),en=e.e||e.end&&new Date(e.end)||new Date(+s+30*6e4);
- const mgr=C.meInfo&&(C.meInfo.isManager||C.meInfo.isAdmin),leads=(C.leads||[]).slice().sort((a,b)=>(a.name||"").localeCompare(b.name||""));
+ const mgr=C.meInfo&&(C.meInfo.isManager||C.meInfo.isAdmin),leads=allLeads().slice().sort((a,b)=>(a.name||"").localeCompare(b.name||""));
  const ro=!isNew&&!(e.owner===String(C.me)||mgr);
  document.body.insertAdjacentHTML("beforeend",`<div id="cal-ed" role="dialog" aria-label="${isNew?"New appointment":"Appointment"}"><form class="box" id="cal-form">
  <div class="btns" style="align-items:center"><h3 style="flex:1;margin:0">${isNew?"New appointment":"Appointment"}${e.source&&SRC[e.source]?` <span class="pill">${SRC[e.source]}</span>`:""}</h3><button type="button" class="ghost sm" data-cclose aria-label="Close">✕</button></div>
@@ -102,13 +104,15 @@ function editor(e){e=e||{};const isNew=!e.id,s=e.s||e.start&&new Date(e.start)||
  <div class="btns" style="margin-top:10px">${ro?"":`<button class="pri">${isNew?"Book it":"Save"}</button>`}${!isNew&&!ro?`<button type="button" class="danger" data-cdel="${e.id}">Delete</button>`:""}${e.leadId?`<a class="ebtn ghost" href="${C.leadHref(e.leadId)}" data-cclose style="text-decoration:none">Open lead</a>`:""}</div>
  </form></div>`);
  const f=$q("#cal-form");f.dataset.id=e.id||"";f.dataset.lead=e.leadId||"";
- f.leadQ.addEventListener("change",()=>{const l=leads.find(x=>(x.name||"")===f.leadQ.value);if(!l)return;f.dataset.lead=l.id;const c=(C.contactsOf(l)||[]).find(c=>c.email||c.phone)||{};
+ if(C.serverLeads){let t=0,seq=0;f.leadQ.addEventListener("input",()=>{const q=f.leadQ.value.trim();if(q.length<2)return;clearTimeout(t);const n=++seq;
+  t=setTimeout(()=>C.findLeads(q,30).then(L=>{const d=$q("#cal-leads");if(d&&n===seq)d.innerHTML=L.map(l=>`<option value="${esc(l.name||"")}"></option>`).join("")}).catch(()=>{}),250)})}
+ f.leadQ.addEventListener("change",()=>{const l=allLeads().find(x=>(x.name||"")===f.leadQ.value);if(!l)return;f.dataset.lead=l.id;const c=(C.contactsOf(l)||[]).find(c=>c.email||c.phone)||{};
   if(!f.contactName.value)f.contactName.value=c.name||"";if(!f.contactEmail.value)f.contactEmail.value=c.email||"";if(!f.contactPhone.value)f.contactPhone.value=c.phone||"";if(!f.title.value)f.title.value="Meeting with "+(l.name||"")});
  f.start.addEventListener("change",()=>{const a=new Date(f.start.value),old=new Date(localInputBack(f.dataset.prevStart||localInput(s))),b=new Date(f.end.value);if(!isNaN(a)&&!isNaN(b)){f.end.value=localInput(new Date(+a+(b-old)))}f.dataset.prevStart=f.start.value});
  setTimeout(()=>f.title.focus(),30)}
 function localInputBack(v){return v}
 function closeEd(){const el=$q("#cal-ed");if(el)el.remove()}
-async function saveEd(f){const leadQ=f.leadQ.value.trim(),l=leadQ?(C.leads||[]).find(x=>(x.name||"")===leadQ):null;
+async function saveEd(f){const leadQ=f.leadQ.value.trim(),l=leadQ?allLeads().find(x=>(x.name||"")===leadQ):null;
  if(leadQ&&!l){toast("Pick a lead from the list, or clear the Lead box");return}
  const b={title:f.title.value.trim(),start:new Date(f.start.value).toISOString(),end:new Date(f.end.value).toISOString(),allDay:f.allDay.checked,leadId:l?l.id:"",
   contactName:f.contactName.value.trim(),contactEmail:f.contactEmail.value.trim(),contactPhone:f.contactPhone.value.trim(),location:f.location.value.trim(),meetUrl:f.meetUrl.value.trim(),description:f.description.value,remind:f.remind.checked};

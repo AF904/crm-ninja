@@ -38,6 +38,9 @@ TEMPLATES = [{
 }]
 WSGI_APPLICATION = "crmninja.wsgi.application"
 DATABASES = {"default": env.db("DATABASE_URL", default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}")}
+if DATABASES["default"]["ENGINE"].endswith("postgresql"):
+    # JIT compiling adds a tenth of a second or more to the lead filter queries (core/leadquery.py) and gains nothing here
+    DATABASES["default"].setdefault("OPTIONS", {})["options"] = "-c jit=off"
 AUTH_USER_MODEL = "core.User"
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 8}},

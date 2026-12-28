@@ -575,6 +575,8 @@ def backfill_custom(key, defs, by_close):
                 upd.append(rec)
         if upd:
             Record.objects.bulk_update(upd, ["data", "updated_at"])
+            from . import fieldscan
+            fieldscan.note([r.data for r in upd])
             changed += len(upd)
     return changed
 

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import connection
+from django.views.decorators.gzip import gzip_page
 from django.db.models.expressions import RawSQL
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
@@ -62,7 +63,9 @@ def me(request):
     u = request.user
     return Response({**user_json(u), "isAdmin": u.is_admin_role, "isManager": u.is_manager_role,
                      "canWrite": u.role != User.Role.VIEWER or u.is_superuser, "prefs": u.prefs or {},
-                     "areas": u.areas, "phone": _phone_me(u)})
+                     "areas": u.areas, "phone": _phone_me(u),
+                     # the page asks the server to filter and count leads instead of downloading them all (needs Postgres)
+                     "serverLeads": connection.vendor == "postgresql"})
 
 
 def _phone_me(u):
@@ -114,6 +117,9 @@ def collection(request, collection):
     if collection not in COLLECTIONS:
         return Response({"detail": "Not found"}, status=404)
     qs = access.visible(request.user, collection)
+    if request.query_params.get("cursor"):
+        # where a page that loads leads by query (not all of them) starts following changes from
+        return Response({"cursor": (timezone.now() - timedelta(seconds=5)).isoformat()})
     sync = request.query_params.get("sync")
     since = request.query_params.get("since")
     cursor = None
@@ -200,6 +206,102 @@ def activity_search(request):
         return Response({"leads": []})
     qs = access.visible(request.user, "activities").filter(data__text__icontains=q).exclude(lead_id="")
     return Response({"leads": sorted(set(qs.values_list("lead_id", flat=True)))})
+
+
+def _lead_rows(user, rids):
+    """[{id, data}] for these leads in this order, with the timeline summary as "_t" and hidden fields taken out."""
+    rules = access.field_rules()
+    by = {}
+    for r in Record.objects.filter(collection="leads", rid__in=list(rids)).values("rid", "data", "meta"):
+        d = access.strip_hidden(user, r["data"], rules)
+        if r["meta"]:
+            d = {**d, "_t": r["meta"]}
+        by[r["rid"]] = {"id": r["rid"], "data": d}
+    return [by[i] for i in rids if i in by]
+
+
+def _ctx(request):
+    from . import leadquery
+    b = request.data if isinstance(request.data, dict) else {}
+    now = b.get("now")
+    return leadquery.make_ctx(request.user, b.get("tz"), float(now) if isinstance(now, (int, float)) else None), b
+
+
+@api_view(["POST"])
+def lead_query(request):
+    """One page of the person's leads that match a Lead Group filter, sorted: the Leads screen asks the server
+    instead of filtering every lead in the browser. Body: {filter, sort, dir, offset, limit, tz, now, ids}.
+    ids: also every matching lead id (select all, bulk edit, the dialer)."""
+    from . import leadquery
+    if connection.vendor != "postgresql":
+        return Response({"detail": "Server filtering needs Postgres"}, status=501)
+    ctx, b = _ctx(request)
+    limit = max(0, min(int(100 if b.get("limit") is None else b.get("limit")), 2000))
+    offset = max(0, int(b.get("offset") or 0))
+    sort = str(b.get("sort") or "updatedAt")
+    direction = -1 if (b.get("dir") or -1) < 0 else 1
+    if b.get("ids") and not limit:
+        # only the ids (select all, bulk edit, next / previous lead)
+        ids = leadquery.all_ids(ctx, b.get("filter"), sort, direction)
+        return Response({"total": len(ids), "rows": [], "ids": ids})
+    total, rids = leadquery.page(ctx, b.get("filter"), sort, direction, offset, limit)
+    out = {"total": total, "rows": _lead_rows(request.user, rids)}
+    if b.get("ids"):
+        out["ids"] = leadquery.all_ids(ctx, b.get("filter"), sort, direction)
+    return Response(out)
+
+
+@api_view(["POST"])
+def lead_counts(request):
+    """How many of the person's leads each filter picks: {filters: {key: filter}} -> {counts: {key: n}}."""
+    from . import leadquery
+    if connection.vendor != "postgresql":
+        return Response({"detail": "Server filtering needs Postgres"}, status=501)
+    ctx, b = _ctx(request)
+    filters = b.get("filters") if isinstance(b.get("filters"), dict) else {}
+    return Response({"counts": leadquery.counts(ctx, dict(list(filters.items())[:300]))})
+
+
+@api_view(["POST"])
+def lead_summary(request):
+    """Totals over the person's leads for the header, Reports and Settings (body: {tz, now, since, filter})."""
+    from . import leadquery
+    if connection.vendor != "postgresql":
+        return Response({"detail": "Server filtering needs Postgres"}, status=501)
+    ctx, b = _ctx(request)
+    return Response(leadquery.summary(ctx, b.get("since"), b.get("filter")))
+
+
+@api_view(["POST"])
+def lead_board(request):
+    """The Pipeline board for a filter: per stage {n, value, rows (most recently updated first)}."""
+    from . import leadquery
+    if connection.vendor != "postgresql":
+        return Response({"detail": "Server filtering needs Postgres"}, status=501)
+    ctx, b = _ctx(request)
+    per = max(1, min(int(b.get("per") or 150), 500))
+    st = leadquery.board(ctx, b.get("filter"), per)
+    rows = {r["id"]: r for r in _lead_rows(request.user, [i for s in st.values() for i in s["ids"]])}
+    return Response({"stages": {k: {"n": s["n"], "value": s["value"], "rows": [rows[i] for i in s["ids"] if i in rows]}
+                                for k, s in st.items()}})
+
+
+@gzip_page
+@api_view(["GET"])
+def lead_slim(request):
+    """Every lead the person can see, cut down to id, name, address and contact names, emails and phones."""
+    from . import leadquery
+    if connection.vendor != "postgresql":
+        return Response({"detail": "Server filtering needs Postgres"}, status=501)
+    ctx = leadquery.make_ctx(request.user)
+    return HttpResponse(leadquery.slim(ctx), content_type="application/json")
+
+
+@api_view(["GET"])
+def lead_fields(request):
+    """Every key the leads carry and its kind (list, num, date, text), for the filter and column menus."""
+    from . import fieldscan
+    return Response(fieldscan.kinds())
 
 
 def owner_from(data):

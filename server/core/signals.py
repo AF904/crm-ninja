@@ -12,7 +12,7 @@ from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
 
-from . import summary
+from . import fieldscan, summary
 from .models import Gone, Record
 
 
@@ -27,9 +27,12 @@ def _remember_old_lead(sender, instance, **kw):
 def _saved(sender, instance, created, **kw):
     if instance.collection == "activities":
         summary.refresh({instance.lead_id, getattr(instance, "_old_lead_id", None)})
-    elif instance.collection == "leads" and created:
-        # a lead made after its timeline entries (imports) gets its summary right away
-        summary.refresh({instance.rid})
+    elif instance.collection == "leads":
+        # new keys join the field list the server filters on (core/fieldscan.py)
+        fieldscan.note([instance.data])
+        if created:
+            # a lead made after its timeline entries (imports) gets its summary right away
+            summary.refresh({instance.rid})
 
 
 @receiver(post_delete, sender=Record)
