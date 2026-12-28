@@ -84,8 +84,9 @@ OUT_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["sub
     "blocks": {"type": "array", "items": BLOCK_SCHEMA}}}
 
 
-def ask_ai(ws, system, content):
-    """Send one request to the chosen text service and return its JSON answer."""
+def ask_ai(ws, system, content, schema=None, image=None):
+    """Send one request to the chosen text service and return its JSON answer.
+    image: optional (mime type, base64 data) for the AI to look at along with the text."""
     svc = ws.text_service
     key = ws.get_key(svc)
     if not key and svc == "anthropic":
@@ -97,7 +98,8 @@ def ask_ai(ws, system, content):
     if svc in ("openai", "openrouter"):
         url = "https://api.openai.com/v1/chat/completions" if svc == "openai" else "https://openrouter.ai/api/v1/chat/completions"
         j = _http(url, {"model": model, "response_format": {"type": "json_object"},
-                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}]},
+                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": content if not image else [
+                            {"type": "text", "text": content}, {"type": "image_url", "image_url": {"url": f"data:{image[0]};base64,{image[1]}"}}]}]},
                   {"Authorization": f"Bearer {key}"})
         try:
             return _json_from(j["choices"][0]["message"]["content"])
@@ -105,7 +107,8 @@ def ask_ai(ws, system, content):
             raise WriterError("The AI sent back an empty answer. Try again.")
     if svc == "gemini":
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent"
-        j = _http(url, {"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": content}]}],
+        j = _http(url, {"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": content}] + (
+                            [{"inline_data": {"mime_type": image[0], "data": image[1]}}] if image else [])}],
                         "generationConfig": {"responseMimeType": "application/json"}}, {"x-goog-api-key": key})
         try:
             return _json_from("".join(p.get("text", "") for p in j["candidates"][0]["content"]["parts"]))
@@ -114,12 +117,42 @@ def ask_ai(ws, system, content):
     if svc == "anthropic":
         from . import aifollow
         try:
-            return aifollow._claude(key, system, content, OUT_SCHEMA)
+            if image:
+                content = [{"type": "image", "source": {"type": "base64", "media_type": image[0], "data": image[1]}},
+                           {"type": "text", "text": content}]
+            return aifollow._claude(key, system, content, schema or OUT_SCHEMA)
         except RuntimeError as e:
             raise WriterError(str(e))
         except Exception as e:  # the SDK's own errors (bad key, no credit)
             raise WriterError(f"Anthropic: {str(e)[:300]}")
     raise WriterError("Pick a text AI service in AI writer > Settings.")
+
+
+IMAGE_INFO_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["title", "text", "tags"], "properties": {
+    "title": {"type": "string"}, "text": {"type": "string"}, "tags": {"type": "string"}}}
+IMAGE_INFO_SYSTEM = """You file images in a small business's library of pictures for marketing emails. Look at the image and answer
+in JSON with:
+- title: a short name for it, 2 to 6 words, sentence case. Use brand or product names you can see.
+- text: one sentence (under 150 characters) saying what it shows, written as alt text for an email. Include any headline you can read.
+- tags: 3 to 6 lowercase tags, comma separated (e.g. "logo, brand, dark").
+Describe only what is in the image. Don't guess at names of people."""
+IMAGE_AI_MAX = 4 * 1024 * 1024  # bigger pictures are refused by some services
+
+
+def describe_image(ws, path, mime, filename=""):
+    """Ask the AI to look at an uploaded picture and suggest {title, text, tags}."""
+    import base64
+    with open(path, "rb") as f:
+        raw = f.read()
+    if len(raw) > IMAGE_AI_MAX:
+        raise WriterError("This picture is too big for the AI to look at. Fill in the details yourself.")
+    if mime == "image/gif" and ws.text_service == "gemini":
+        raise WriterError("Gemini can't look at GIFs. Fill in the details yourself.")
+    out = ask_ai(ws, IMAGE_INFO_SYSTEM, f"File name: {filename or 'unknown'}", schema=IMAGE_INFO_SCHEMA,
+                 image=(mime, base64.b64encode(raw).decode()))
+    tags = [t.strip().lower() for t in re.split(r"[,;]", str(out.get("tags") or "")) if t.strip()]
+    return {"title": str(out.get("title") or "").strip()[:200], "text": str(out.get("text") or "").strip()[:1000],
+            "tags": ", ".join(dict.fromkeys(tags))[:300]}
 
 
 def test_key(ws, service):

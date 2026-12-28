@@ -1,5 +1,6 @@
 """API for the AI email writer (Email > AI writer): settings and keys, the library, web lookups, writing,
 review and approval, and auto plans. The writing itself is in aiwriter.py."""
+import logging
 import os
 import uuid
 
@@ -17,6 +18,7 @@ from .models import (IMAGE_SERVICES, KEY_SERVICES, TEXT_SERVICES, WEB_SERVICES, 
                      LibraryItem, MailAccount, MailSettings, Template, WriterSettings)
 from .views import can_write, deny, enroll_leads, sendable_accounts, ts, when
 
+log = logging.getLogger("mail")
 IMG_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 MAX_IMG = 8 * 1024 * 1024
 
@@ -134,7 +136,20 @@ def library(request):
         save_lib(i, request.data)
     except W.WriterError as e:
         return fail(e)
-    return Response(lib_json(i, u))
+    out = lib_json(i, u)
+    if fh and str(request.data.get("suggest") or "") in ("1", "true"):  # bulk upload: the AI names and describes it
+        try:
+            p = os.path.join(settings.MAIL_FILES_DIR, i.file)
+            got = W.describe_image(WriterSettings.load(), p, IMG_TYPES[os.path.splitext(p)[1].lower()], fh.name or "")
+            for f in ("title", "text", "tags"):
+                if got[f]:
+                    setattr(i, f, got[f])
+            i.save()
+            out = {**lib_json(i, u), "ai": True}
+        except Exception as e:  # the picture is saved either way; the person fills in what the AI couldn't
+            log.warning("describe_image failed for library item %s: %s", i.id, e)
+            out["ai_error"] = str(e) if isinstance(e, W.WriterError) else "The AI couldn't look at this picture."
+    return Response(out)
 
 
 def store_image(i, fh):

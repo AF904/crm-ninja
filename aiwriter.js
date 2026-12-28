@@ -66,7 +66,28 @@ document.head.insertAdjacentHTML("beforeend",`<style id="aiw-css">
 #aiw .aw-tab th{color:var(--mute);font-size:13px}
 #aiw label.cb{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px}#aiw label.cb input{width:auto;min-height:0}
 #aiw textarea{resize:vertical}
+#aiw .aw-drop{display:grid;gap:4px;justify-items:center;text-align:center;border:2px dashed var(--line);border-radius:14px;padding:22px 16px;margin-bottom:14px;cursor:pointer;color:var(--ink);font-size:16px}
+#aiw .aw-drop.on{border-color:var(--teal);background:var(--panel)}#aiw .aw-drop small{font-size:13px}
+#aiw .aw-bulk{margin-bottom:14px}
+#aiw .aw-brow{display:grid;grid-template-columns:30px 140px minmax(170px,1.2fr) minmax(240px,2fr) minmax(170px,1.2fr) 56px;gap:12px;align-items:start;padding:12px 0;border-top:1px solid var(--line)}
+#aiw .aw-bhead{color:var(--mute);font-size:13px;padding:6px 0;border-top:0}
+#aiw .aw-brow input[type=checkbox]{width:auto;min-height:0;margin-top:10px}
+#aiw .aw-brow textarea{min-height:76px}
+#aiw .aw-bthumb{display:block;width:140px;height:94px;padding:0;min-height:0;border:0;border-radius:8px;overflow:hidden;background:var(--bg);cursor:zoom-in}
+#aiw .aw-bthumb img{width:100%;height:100%;object-fit:cover;display:block}
+#aiw .aw-bmeta{font-size:12px;color:var(--mute);margin-top:4px}
+#aiw .aw-bst{font-size:12px;margin-top:2px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}#aiw .aw-bst .ai{color:var(--teal)}
+#aiw .aw-bst button{min-height:0;padding:2px 8px;font-size:12px}
+#aiw .aw-bact{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+#aiw .aw-zoomb{display:block;width:100%;padding:0;min-height:0;border:0;background:none;cursor:zoom-in}
+@media(max-width:900px){#aiw .aw-brow{grid-template-columns:30px 120px minmax(0,1fr)}#aiw .aw-brow>div:nth-child(n+4){grid-column:2/-1}#aiw .aw-bhead{display:none}#aiw .aw-bthumb{width:120px;height:80px}}
 @media(max-width:700px){#aiw .aw-grid2{grid-template-columns:minmax(0,1fr)}}
+.aw-zoom{position:fixed;inset:0;z-index:9999;background:rgba(5,8,20,.88);display:grid;place-items:center;padding:40px 70px}.aw-zoom[hidden]{display:none}
+.aw-zoom figure{margin:0;display:grid;gap:10px;justify-items:center;max-width:100%}
+.aw-zoom img{max-width:min(1400px,100%);max-height:calc(100vh - 130px);object-fit:contain;border-radius:8px;background:#fff}
+.aw-zoom figcaption{color:#fff;font-size:15px;text-align:center}.aw-zoom figcaption span{opacity:.7;margin-left:8px}
+.aw-zoom button{position:absolute;background:rgba(255,255,255,.12);color:#fff;border:0;border-radius:99px;width:46px;height:46px;min-height:0;padding:0;font-size:26px;line-height:1;cursor:pointer}
+.aw-zoom button:hover{background:rgba(255,255,255,.25)}.aw-zoom .aw-zx{top:16px;right:16px;font-size:20px}.aw-zoom .aw-zp{left:14px;top:50%}.aw-zoom .aw-zn{right:14px;top:50%}
 </style>`);
 
 /* ---------- loading ---------- */
@@ -84,6 +105,9 @@ async function draw(B){
  const {p}=page(),n=meta().ai_approvals||0;
  B.innerHTML=`<div id="aiw"><nav class="aw-nav" aria-label="AI writer">${PAGES.map(([k,t])=>`<a href="#email/ai${k==="create"?"":"/"+k}" ${p===k||(p==="review"&&k==="approvals")?'aria-current="page"':""}>${t}${k==="approvals"?`<span class="n" data-aicount ${n?"":"hidden"}>${n||""}</span>`:""}</a>`).join("")}</nav><div id="aw-body"><p class="mute">Loading…</p></div></div>`;
  const root=$q("#aiw");root.addEventListener("click",onClick);root.addEventListener("change",onChange);root.addEventListener("input",onInput);
+ root.addEventListener("dragover",ev=>{const z=ev.target.closest&&ev.target.closest("[data-awdrop],#awBulk");if(!z||![...(ev.dataTransfer?.types||[])].includes("Files"))return;ev.preventDefault();const d=$q("[data-awdrop]");if(d)d.classList.add("on")});
+ root.addEventListener("dragleave",ev=>{const d=$q("[data-awdrop]");if(d&&!d.contains(ev.relatedTarget))d.classList.remove("on")});
+ root.addEventListener("drop",ev=>{const z=ev.target.closest&&ev.target.closest("[data-awdrop],#awBulk");if(!z)return;ev.preventDefault();const d=$q("[data-awdrop]");if(d)d.classList.remove("on");addFiles(ev.dataTransfer.files)});
  await load(["st"]);
  if(p==="create"){await load(["lib","tpl"]);return drawCreate()}
  if(p==="library"){await load(["lib"]);return drawLibrary()}
@@ -201,28 +225,121 @@ function drawApprovals(){const L=A.drafts||[],wait=L.filter(d=>d.status==="propo
 /* ---------- library ---------- */
 function drawLibrary(){const k=A.libKind,L=libOf(k),e=A.libEdit&&A.libEdit.kind===k?A.libEdit:null,st=A.st||{};
  body().innerHTML=`<div class="seg" role="group" aria-label="Library section">${KINDS.map(([x,n])=>`<button data-awkind="${x}" aria-pressed="${k===x}">${n} <span class="mute">${libOf(x).length}</span></button>`).join("")}</div>
- <div class="aw-cols"><div class="aw-side"><section class="box" style="display:grid;gap:10px">${libForm(k,e)}</section>
+ ${k==="image"?dropHTML()+bulkHTML():""}<div class="aw-cols"><div class="aw-side"><section class="box" style="display:grid;gap:10px">${libForm(k,e)}</section>
  ${k==="image"?`<section class="box" style="display:grid;gap:8px"><h3>Find photos on the web</h3><p class="mute" style="margin:0">Free to use with credit (${esc((st.services&&st.services.image||[]).find(x=>x[0]===st.image_service)?.[1]||"Openverse")}). The credit is added under the photo.</p><div class="aw-row"><input id="awImgQ" placeholder="e.g. small shop owner holiday" style="flex:1 1 180px"><button class="ghost" data-awimgsearch>Search</button></div><div class="aw-thumbs" id="awFound">${foundHTML()}</div></section>`:""}
  ${k==="content"?`<section class="box" style="display:grid;gap:8px"><h3>Import from a web page</h3><div class="aw-row"><input id="awImpUrl" placeholder="https://…" style="flex:1 1 180px"><button class="ghost" data-awimport>Import</button></div><p class="mute" style="margin:0;font-size:13px">Pulls the page's text into the form, with a link back. Edit it down to what matters.</p></section>`:""}
  </div><div class="aw-main">${L.length?`<div class="aw-libgrid">${L.map(itemHTML).join("")}</div>`:`<div class="box" style="padding:24px;text-align:center"><p class="mute">${{image:"No images yet. Upload your own, paste an address, or search the web.",content:"No content yet. Add offers, product facts, testimonials you have permission to use, or import a page.",background:"No color themes yet. Add your brand colors so every email matches.",instruction:"No instructions yet. Add how you want emails written: tone, length, what to always or never say."}[k]}</p></div>`}</div></div>`}
-function libForm(k,e){const d=(e&&e.data)||{};const h=`<h3>${e?"Edit":"Add"} ${{image:"an image",content:"content",background:"a color theme",instruction:"instructions"}[k]}</h3><label>Name<input id="awLTitle" value="${esc(e?e.title:"")}" placeholder="${{image:"e.g. Team photo",content:"e.g. Holiday offer details",background:"e.g. Brand blue",instruction:"e.g. Our tone"}[k]}"></label>`;
+function libForm(k,e){const d=(e&&e.data)||{};const h=`<h3>${k==="image"&&!e?"Add by image address":`${e?"Edit":"Add"} ${{image:"an image",content:"content",background:"a color theme",instruction:"instructions"}[k]}`}</h3>${k==="image"&&!e?`<p class="mute" style="margin:0;font-size:13px">For a picture that's already online. To upload your own, drop files above.</p>`:""}<label>Name<input id="awLTitle" value="${esc(e?e.title:"")}" placeholder="${{image:"e.g. Team photo",content:"e.g. Holiday offer details",background:"e.g. Brand blue",instruction:"e.g. Our tone"}[k]}"></label>`;
  const foot=`<label class="cb"><input type="checkbox" id="awLShared" ${!e||e.shared?"checked":""}> Share with the team</label><div class="aw-row"><button class="pri" data-awlsave>${e?"Save":"Add"}</button>${e?`<button class="ghost" data-awlcancel>Cancel</button>`:""}</div>`;
- if(k==="image")return h+(e?"":`<label>Upload<input type="file" id="awLFile" accept="image/png,image/jpeg,image/gif,image/webp"></label><div class="mute" style="font-size:13px;text-align:center">or</div>`)+`<label>Image address<input id="awLUrl" value="${esc(e&&!e.uploaded?e.url:"")}" placeholder="https://…" ${e&&e.uploaded?"disabled":""}></label><label>What it shows (helps the AI pick it)<input id="awLText" value="${esc(e?e.text:"")}"></label><label>Tags<input id="awLTags" value="${esc(e?e.tags:"")}" placeholder="holiday, team, product"></label><label>Credit<input id="awLCredit" value="${esc(e?e.credit:"")}" placeholder="Photographer and license, if needed"></label>`+foot;
+ if(k==="image")return h+`<label>Image address<input id="awLUrl" value="${esc(e&&!e.uploaded?e.url:"")}" placeholder="https://…" ${e&&e.uploaded?"disabled":""}></label><label>What it shows (helps the AI pick it)<input id="awLText" value="${esc(e?e.text:"")}"></label><label>Tags<input id="awLTags" value="${esc(e?e.tags:"")}" placeholder="holiday, team, product"></label>`+foot;
  if(k==="background")return h+`<div class="aw-grid2">${[["bg","Background","#eef1f7"],["card","Content box","#ffffff"],["color","Text","#1f2433"],["link","Links and buttons","#3b4fd8"]].map(([f,n,v])=>`<label>${n}<input type="color" data-awcol="${f}" value="${esc(d[f]||v)}" style="padding:2px;height:44px"></label>`).join("")}</div><label>Header image address (optional)<input id="awLBanner" value="${esc(d.banner||"")}" placeholder="https://… shown at the top of every email"></label>`+foot;
  return h+`<label>${k==="content"?"Content":"Instructions"}<textarea id="awLText" rows="${k==="content"?10:8}" placeholder="${k==="content"?"Facts, offers, details the AI can use. Only what's true.":"e.g. Write like a friendly local business owner. Under 150 words. Always offer the 10-minute call. Never promise savings amounts."}">${esc(e?e.text:"")}</textarea></label>${k==="content"?`<label>Source link<input id="awLSrc" value="${esc(e?e.source_url:"")}" placeholder="https://… (optional)"></label>`:""}<label>Tags<input id="awLTags" value="${esc(e?e.tags:"")}"></label>`+foot}
-function itemHTML(i){const d=i.data||{};const top=i.kind==="image"?`<img src="${esc(i.url)}" alt="${esc(i.text||i.title)}" loading="lazy">`:i.kind==="background"?`<div class="aw-swatch" style="background:${esc(d.bg||"#eef1f7")}"><span style="background:${esc(d.card||"#fff")};color:${esc(d.color||"#1f2433")};padding:6px 12px;border-radius:6px">Text <b style="color:${esc(d.link||"#3b4fd8")}">Link</b></span></div>`:`<p>${esc((i.text||"").slice(0,260))}</p>`;
+function itemHTML(i){const d=i.data||{};const top=i.kind==="image"?`<button type="button" class="aw-zoomb" data-awzoom="${i.id}" aria-label="View ${esc(i.title)} full size"><img src="${esc(i.url)}" alt="${esc(i.text||i.title)}" loading="lazy"></button>`:i.kind==="background"?`<div class="aw-swatch" style="background:${esc(d.bg||"#eef1f7")}"><span style="background:${esc(d.card||"#fff")};color:${esc(d.color||"#1f2433")};padding:6px 12px;border-radius:6px">Text <b style="color:${esc(d.link||"#3b4fd8")}">Link</b></span></div>`:`<p>${esc((i.text||"").slice(0,260))}</p>`;
  return `<div class="aw-item">${top}<b>${esc(i.title)}</b>${i.credit?`<small class="mute">${esc(i.credit)}</small>`:""}${i.source_url?`<a href="${esc(i.source_url)}" target="_blank" rel="noopener" style="color:var(--teal);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.source_url)}</a>`:""}<small class="mute">${i.shared?"Team":"Only me"} · ${esc(i.owner)}</small>${i.can_edit?`<div class="aw-row"><button class="ghost sm" data-awledit="${i.id}">Edit</button><button class="ghost sm danger" data-awldel="${i.id}">Delete</button></div>`:""}</div>`}
 function foundHTML(){return A.found.map((f,i)=>`<button type="button" class="aw-thumb" data-awfound="${i}" title="Add to library: ${esc(f.title)} (${esc(f.credit)})"><img src="${esc(f.thumb)}" alt="" loading="lazy"><span>+ ${esc(f.title)}</span></button>`).join("")}
 async function saveLib(){const k=A.libKind,e=A.libEdit,v=id=>($q("#"+id)||{}).value||"";
  const d={kind:k,title:v("awLTitle"),shared:!!($q("#awLShared")||{}).checked,tags:v("awLTags")};
- if(k==="image")Object.assign(d,{url:v("awLUrl"),text:v("awLText"),credit:v("awLCredit")});
+ if(k==="image")Object.assign(d,{url:v("awLUrl"),text:v("awLText")});
  else if(k==="background"){d.data={banner:v("awLBanner")};for(const c of $$("[data-awcol]"))d.data[c.dataset.awcol]=c.value}
  else Object.assign(d,{text:v("awLText"),source_url:v("awLSrc")});
  const file=($q("#awLFile")||{}).files?.[0];
  try{if(e)await api("PUT",`/api/aiw/library/${e.id}`,d);
-  else if(file){const fd=new FormData();fd.append("file",file);for(const [x,y] of Object.entries(d))if(typeof y!=="object")fd.append(x,y);const r=await fetch("/api/aiw/library",{method:"POST",body:fd,headers:{"X-CSRFToken":(document.cookie.match(/csrftoken=([^;]+)/)||[])[1]||""}});const j=await r.json();if(!r.ok)throw new Error(j.detail||"Couldn't upload")}
+  else if(file){const fd=new FormData();fd.append("file",file);for(const [x,y] of Object.entries(d))if(typeof y!=="object")fd.append(x,y);await upload(fd)}
   else await api("POST","/api/aiw/library",d);
   A.libEdit=null;await load(["lib"],true);drawLibrary();toast(e?"Saved":"Added to the library")}catch(err){toast(err.message||"Couldn't save")}}
+
+/* ---------- bulk image upload: drop 2-100 pictures, the AI names and describes each, edit them in rows, save all ---------- */
+const BULK_MAX=100,IMG_OK=/^image\/(png|jpeg|gif|webp)$/,BUSY=["wait","shrink","up"];
+const csrf=()=>(document.cookie.match(/csrftoken=([^;]+)/)||[])[1]||"";
+async function upload(fd){const r=await fetch("/api/aiw/library",{method:"POST",body:fd,headers:{"X-CSRFToken":csrf()}});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||"Couldn't upload");return j}
+const liveRows=()=>A.bulk?A.bulk.rows.filter(r=>!r.removed):[];
+const kb=n=>n>=1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";
+function dropHTML(){return `<label class="aw-drop" data-awdrop><input type="file" id="awBulkFile" multiple accept="image/png,image/jpeg,image/gif,image/webp" hidden><span><b>Drop 2–100 images here</b>, or <span style="color:var(--teal)">choose files</span></span><small class="mute">PNG, JPG, GIF or WebP. Each one is made email-sized (1200px wide, compressed) and the AI suggests its name, description and tags. You can change anything before saving.</small></label>`}
+function bulkSum(){const R=liveRows(),done=R.filter(r=>r.item).length,busy=R.filter(r=>BUSY.includes(r.status)).length,ai=R.filter(r=>r.ai).length,bad=R.filter(r=>r.status==="fail").length;
+ return `${R.length} file${R.length===1?"":"s"} · ${done} uploaded${ai?` · AI filled ${ai}`:""}${busy?` · ${busy} working…`:""}${bad?` · ${bad} failed`:""}`}
+function saveLabel(){const n=liveRows().filter(r=>r.item).length;return `Save ${n} image${n===1?"":"s"}`}
+function bulkHTML(){const B=A.bulk;if(!B)return"";const R=liveRows();
+ return `<section class="box aw-bulk" id="awBulk"><div class="aw-row" style="margin-bottom:4px"><h3 style="margin:0">New images</h3><span class="mute" id="awBulkSum" style="font-size:14px">${bulkSum()}</span><span style="flex:1"></span><label class="cb"><input type="checkbox" id="awBulkShare" ${R.every(r=>r.shared)?"checked":""}> Share all with the team</label><input id="awBulkTags" placeholder="Tags to add, e.g. holiday" style="width:220px"><button class="ghost sm" data-awbtags>Add to selected</button></div>
+ <div class="aw-brow aw-bhead"><span><input type="checkbox" id="awBulkAll" ${R.every(r=>r.sel)?"checked":""} aria-label="Select all"></span><span>Image</span><span>Name</span><span>What it shows (alt text in emails)</span><span>Tags</span><span>Share</span></div>
+ <div id="awBulkRows">${R.map(rowHTML).join("")}</div>
+ <div class="aw-row" style="justify-content:flex-end;margin-top:12px"><button class="ghost" data-awbcancel>Cancel</button><button class="pri" data-awbsave id="awBulkSave">${saveLabel()}</button></div></section>`}
+function stHTML(r){if(r.status==="fail")return `<span class="aw-err" style="font-size:12px">${esc(r.error)}</span>`;
+ if(r.status!=="done")return `<span class="mute">${{wait:"Waiting…",shrink:"Making it email-sized…",up:"Uploading, AI is looking…"}[r.status]}</span>`;
+ return `${r.edited?`<span class="mute">Edited</span>`:r.ai?`<span class="ai">✨ AI suggested</span>`:""}${r.error?`<span class="aw-err" style="font-size:12px">${esc(r.error)}</span>`:""}<button type="button" class="ghost" data-awbcopy>Copy link</button>`}
+function rowHTML(r){const wait=BUSY.includes(r.status)?"AI is writing…":"";
+ return `<div class="aw-brow" data-awrow="${r.k}"><span><input type="checkbox" data-awbsel ${r.sel?"checked":""} aria-label="Select ${esc(r.name)}"></span>
+ <div><button type="button" class="aw-bthumb" data-awzoomb="${r.k}" aria-label="View ${esc(r.name)} full size"><img src="${esc(r.preview)}" alt=""></button><div class="aw-bmeta" data-awbmeta>${esc(r.meta||r.name)}</div><div class="aw-bst" data-awbst>${stHTML(r)}</div></div>
+ <div><input data-awbf="title" value="${esc(r.title)}" placeholder="${wait}" aria-label="Name"></div>
+ <div><textarea data-awbf="text" rows="3" placeholder="${wait}" aria-label="What it shows">${esc(r.text)}</textarea></div>
+ <div><input data-awbf="tags" value="${esc(r.tags)}" placeholder="${wait}" aria-label="Tags"></div>
+ <div class="aw-bact"><input type="checkbox" data-awbshare ${r.shared?"checked":""} aria-label="Share with the team"><button type="button" class="ghost sm danger" data-awbdel aria-label="Remove ${esc(r.name)}">✕</button></div></div>`}
+function paintRow(r){const el=$q(`[data-awrow="${r.k}"]`);
+ if(el){el.querySelector("[data-awbst]").innerHTML=stHTML(r);el.querySelector("[data-awbmeta]").textContent=r.meta||r.name;
+  for(const f of ["title","text","tags"]){const i=el.querySelector(`[data-awbf="${f}"]`);if(!r.touched[f])i.value=r[f];if(!BUSY.includes(r.status))i.placeholder=""}}
+ const s=$q("#awBulkSum");if(s)s.textContent=bulkSum();const b=$q("#awBulkSave");if(b&&!b.disabled)b.textContent=saveLabel()}
+const rowOf=el=>{const w=el.closest("[data-awrow]");return w&&A.bulk?A.bulk.rows.find(r=>r.k===w.dataset.awrow):null};
+function addFiles(list){const files=[...(list||[])];if(!files.length)return;
+ const ok=files.filter(f=>IMG_OK.test(f.type)),room=BULK_MAX-liveRows().length,take=ok.slice(0,Math.max(0,room));
+ if(ok.length<files.length)toast(`Skipped ${files.length-ok.length} file${files.length-ok.length===1?"":"s"} that aren't PNG, JPG, GIF or WebP`);
+ if(take.length<ok.length)toast(`Up to ${BULK_MAX} images at a time. Added the first ${take.length}.`);
+ if(!take.length)return;
+ const fresh=!A.bulk;if(fresh)A.bulk={rows:[],n:0,active:0};
+ const rows=take.map(f=>({k:"b"+(++A.bulk.n),file:f,name:f.name,preview:URL.createObjectURL(f),status:"wait",title:f.name.replace(/\.[^.]+$/,"").replace(/[_-]+/g," ").trim().slice(0,200),text:"",tags:"",shared:true,sel:true,touched:{},edited:false,ai:false,error:"",item:null,removed:false,meta:""}));
+ A.bulk.rows.push(...rows);
+ if(fresh||!$q("#awBulkRows")){if(A.libKind!=="image")A.libKind="image";A.libEdit=null;drawLibrary()}
+ else{$q("#awBulkRows").insertAdjacentHTML("beforeend",rows.map(rowHTML).join(""));paintRow(rows[0])}
+ pump()}
+function pump(){const B=A.bulk;if(!B)return;while(B.active<3){const r=B.rows.find(x=>x.status==="wait"&&!x.removed);if(!r)break;B.active++;uploadRow(r).finally(()=>{B.active--;pump()})}}
+async function shrink(f){let bmp;try{bmp=await createImageBitmap(f,{imageOrientation:"from-image"})}catch(e){return {blob:f,name:f.name,w:0,h:0}}
+ const w0=bmp.width,h0=bmp.height,s=Math.min(1,1200/w0),w=Math.round(w0*s),h=Math.round(h0*s),webp=f.type==="image/webp";
+ if(f.type==="image/gif"||(s===1&&f.size<=300*1024&&!webp)){bmp.close();return {blob:f,name:f.name,w:w0,h:h0}}
+ const c=document.createElement("canvas");c.width=w;c.height=h;const x=c.getContext("2d");x.drawImage(bmp,0,0,w,h);bmp.close();
+ let alpha=false;if(f.type!=="image/jpeg"){const d=x.getImageData(0,0,w,h).data;for(let i=3;i<d.length;i+=16)if(d[i]<250){alpha=true;break}}
+ const blob=await new Promise(res=>c.toBlob(res,alpha?"image/png":"image/jpeg",0.85));
+ if(!blob||(!webp&&s===1&&blob.size>=f.size))return {blob:f,name:f.name,w:w0,h:h0};
+ return {blob,name:(f.name.replace(/\.[^.]+$/,"")||"image")+(alpha?".png":".jpg"),w,h}}
+async function uploadRow(r){try{r.status="shrink";paintRow(r);
+  const {blob,name,w,h}=await shrink(r.file);r.meta=(w?`${w}×${h} · `:"")+kb(blob.size);
+  if(blob.size>8*1048576)throw new Error("Too big: pictures can be up to 8 MB.");
+  r.status="up";paintRow(r);
+  const fd=new FormData();fd.append("file",blob,name);fd.append("kind","image");fd.append("title",r.title||"Image");fd.append("suggest","1");
+  const j=await upload(fd);r.item=j;
+  if(r.removed){api("DELETE",`/api/aiw/library/${j.id}`).catch(()=>{});return}
+  if(j.ai){for(const f of ["title","text","tags"])if(!r.touched[f]&&j[f])r[f]=j[f];r.ai=true}
+  else if(j.ai_error)r.error=j.ai_error;
+  r.status="done"}catch(e){r.status="fail";r.error=e.message||"Couldn't upload"}
+ paintRow(r)}
+async function removeRow(r){r.removed=true;const el=$q(`[data-awrow="${r.k}"]`);if(el)el.remove();URL.revokeObjectURL(r.preview);
+ if(r.item)api("DELETE",`/api/aiw/library/${r.item.id}`).catch(()=>{});
+ if(!liveRows().length){A.bulk=null;drawLibrary()}else paintRow(liveRows()[0])}
+function endBulk(){if(!A.bulk)return;for(const r of A.bulk.rows){r.removed=true;URL.revokeObjectURL(r.preview)}A.bulk=null}
+async function saveBulk(){const R=liveRows(),busy=R.filter(r=>BUSY.includes(r.status)).length;
+ if(busy)return toast(`Wait for ${busy} more upload${busy===1?"":"s"} to finish`);
+ const todo=R.filter(r=>r.item);if(!todo.length)return toast("Nothing uploaded to save");
+ const b=$q("#awBulkSave");b.disabled=true;b.textContent="Saving…";let bad=0;
+ for(let i=0;i<todo.length;i+=5)await Promise.all(todo.slice(i,i+5).map(r=>api("PUT",`/api/aiw/library/${r.item.id}`,{title:r.title.trim()||r.name,text:r.text.trim(),tags:r.tags.trim(),shared:r.shared}).catch(()=>{bad++})));
+ const failed=R.filter(r=>r.status==="fail").length;
+ endBulk();await load(["lib"],true);drawLibrary();
+ toast(bad?`Saved ${todo.length-bad}. ${bad} couldn't be saved; edit them in the library.`:`Saved ${todo.length} image${todo.length===1?"":"s"} to the library${failed?` (${failed} failed to upload)`:""}`)}
+async function cancelBulk(){const up=liveRows().filter(r=>r.item);
+ if(up.length&&!confirm(`Remove the ${up.length} picture${up.length===1?"":"s"} you just uploaded?`))return;
+ for(const r of up)api("DELETE",`/api/aiw/library/${r.item.id}`).catch(()=>{});
+ endBulk();drawLibrary()}
+function addTags(){const add=($q("#awBulkTags").value||"").split(",").map(t=>t.trim().toLowerCase()).filter(Boolean);if(!add.length)return toast("Type the tags to add first");
+ const sel=liveRows().filter(r=>r.sel);if(!sel.length)return toast("Select some rows first");
+ for(const r of sel){r.tags=[...new Set([...r.tags.split(",").map(t=>t.trim()).filter(Boolean),...add])].join(", ");r.touched.tags=true;r.edited=true;const i=$q(`[data-awrow="${r.k}"] [data-awbf="tags"]`);if(i)i.value=r.tags;paintRow(r)}
+ $q("#awBulkTags").value="";toast(`Added to ${sel.length} image${sel.length===1?"":"s"}`)}
+
+/* ---------- full-size picture viewer ---------- */
+function zoom(list,i){if(!list.length)return;A.zoom={list,i,back:document.activeElement};let o=$q("#awZoom");
+ if(!o){o=document.createElement("div");o.id="awZoom";o.className="aw-zoom";o.setAttribute("role","dialog");o.setAttribute("aria-modal","true");o.setAttribute("aria-label","Picture");document.body.appendChild(o);
+  o.addEventListener("click",ev=>{const t=ev.target;if(t.closest("[data-awzprev]"))return zstep(-1);if(t.closest("[data-awznext]"))return zstep(1);if(t===o||t.tagName==="FIGURE"||t.closest("[data-awzx]"))closeZoom()});
+  document.addEventListener("keydown",ev=>{if(!A.zoom)return;if(ev.key==="Escape")closeZoom();else if(ev.key==="ArrowLeft")zstep(-1);else if(ev.key==="ArrowRight")zstep(1)})}
+ o.hidden=false;paintZoom();o.querySelector("[data-awzx]").focus()}
+function paintZoom(){const z=A.zoom,it=z.list[z.i],n=z.list.length;
+ $q("#awZoom").innerHTML=`<button type="button" class="aw-zx" data-awzx aria-label="Close">✕</button>${n>1?`<button type="button" class="aw-zp" data-awzprev aria-label="Previous">‹</button><button type="button" class="aw-zn" data-awznext aria-label="Next">›</button>`:""}<figure><img src="${esc(it.src)}" alt="${esc(it.alt||it.title||"")}"><figcaption>${esc(it.title||"")}${n>1?`<span>${z.i+1} of ${n}</span>`:""}</figcaption></figure>`}
+function zstep(d){const z=A.zoom;if(!z||z.list.length<2)return;z.i=(z.i+d+z.list.length)%z.list.length;paintZoom();$q("#awZoom [data-awzx]").focus()}
+function closeZoom(){const o=$q("#awZoom");if(o){o.hidden=true;o.innerHTML=""}const b=A.zoom&&A.zoom.back;A.zoom=null;if(b&&b.focus)b.focus()}
 
 /* ---------- auto plans ---------- */
 function drawPlans(){if(A.plan)return drawPlan();const L=A.plans||[];
@@ -305,6 +422,13 @@ async function onClick(ev){const t=ev.target,g=s=>t.closest(s);let x;
  if(g("[data-awrredo]"))return redo(A.draft.id,$q("#awRFb").value);
  if(g("[data-awreject]")){const fb=$q("#awRFb").value;try{A.draft=await api("POST",`/api/aiw/drafts/${A.draft.id}/reject`,{feedback:fb});A.drafts=null;count();drawReview(A.draft.id)}catch(e){toast(e.message||"Couldn't reject")}return}
  if(x=g("[data-awdel]")){if(!confirm("Delete this draft?"))return;try{await api("DELETE",`/api/aiw/drafts/${x.dataset.awdel}`);A.results=A.results.filter(r=>r.id!==+x.dataset.awdel);A.draft=null;A.drafts=null;count();location.hash="#email/ai/approvals"}catch(e){toast(e.message||"Couldn't delete")}return}
+ if(x=g("[data-awzoom]")){const L=libOf("image"),i=L.findIndex(v=>v.id===+x.dataset.awzoom);return zoom(L.map(v=>({src:v.url,title:v.title,alt:v.text})),Math.max(0,i))}
+ if(x=g("[data-awzoomb]")){const R=liveRows(),i=R.findIndex(r=>r.k===x.dataset.awzoomb);return zoom(R.map(r=>({src:r.preview,title:r.title||r.name,alt:r.text})),Math.max(0,i))}
+ if(g("[data-awbdel]")){const r=rowOf(t);if(r)removeRow(r);return}
+ if(g("[data-awbcopy]")){const r=rowOf(t);if(r&&r.item)navigator.clipboard.writeText(r.item.url).then(()=>toast("Link copied"),()=>toast(r.item.url));return}
+ if(g("[data-awbtags]"))return addTags();
+ if(g("[data-awbsave]"))return saveBulk();
+ if(g("[data-awbcancel]"))return cancelBulk();
  if(x=g("[data-awkind]")){A.libKind=x.dataset.awkind;A.libEdit=null;A.found=[];return drawLibrary()}
  if(g("[data-awlsave]"))return saveLib();
  if(g("[data-awlcancel]")){A.libEdit=null;return drawLibrary()}
@@ -323,13 +447,18 @@ async function onClick(ev){const t=ev.target,g=s=>t.closest(s);let x;
  if(x=g("[data-awkeyx]")){A.keys[x.dataset.awkeyx]="";return saveSettings()}
  if(x=g("[data-awtest]")){const svc=x.dataset.awtest,el=$q(`[data-awkres="${svc}"]`);el.className="mute";el.textContent="Testing…";try{const r=await api("POST",`/api/aiw/settings/test/${svc}`,{});el.className=r.ok?"mute":"aw-err";el.textContent=r.ok?"Works ✓":r.error;A.st=null}catch(e){el.className="aw-err";el.textContent=e.message||"Test failed"}return}}
 function onChange(ev){const t=ev.target;
+ if(t.id==="awBulkFile"){addFiles(t.files);t.value="";return}
+ if(t.id==="awBulkAll"){for(const r of liveRows())r.sel=t.checked;for(const c of $$("[data-awbsel]"))c.checked=t.checked;return}
+ if(t.id==="awBulkShare"){for(const r of liveRows())r.shared=t.checked;for(const c of $$("[data-awbshare]"))c.checked=t.checked;return}
+ if(t.dataset.awbsel!==undefined||t.dataset.awbshare!==undefined){const r=rowOf(t);if(r)r[t.dataset.awbsel!==undefined?"sel":"shared"]=t.checked;return}
  if(t.dataset.awinstr){const id=+t.dataset.awinstr;t.checked?A.instr.add(id):A.instr.delete(id);return}
  if(t.dataset.awlib){const id=+t.dataset.awlib;t.checked?A.libSel.add(id):A.libSel.delete(id);return}
  if(t.id==="awBg"){A.bg=t.value;return}if(t.id==="awTpl"){A.tpl=t.value;return}if(t.id==="awN"){A.n=+t.value;return}
  if(t.dataset.awsubj){const d=draftById(+t.dataset.awsubj);if(d){d.subject=t.value;api("PUT",`/api/aiw/drafts/${d.id}`,{subject:t.value}).catch(()=>{})}return}
  if(t.id==="awRGroup"||t.id==="awPGroup"){const gc=groupCount(t.value),el=$q(t.id==="awRGroup"?"#awRCount":"#awPCount");if(el)el.textContent=gc?`${gc.leads} leads, ${gc.emails} with an email`:"";return}
  if(t.id==="awSText"){const m=$q("#awSModel");if(m)m.placeholder=((A.st||{}).default_models||{})[t.value]||""}}
-function onInput(ev){if(ev.target.id==="awPrompt")A.prompt=ev.target.value}
+function onInput(ev){const t=ev.target;if(t.id==="awPrompt")A.prompt=t.value;
+ if(t.dataset.awbf){const r=rowOf(t);if(!r)return;r[t.dataset.awbf]=t.value;r.touched[t.dataset.awbf]=true;if(!r.edited){r.edited=true;paintRow(r)}}}
 
 window.addEventListener("hashchange",()=>{if(location.hash.startsWith("#email/ai")&&$q("#aiw")){const B=$q("#em-body");if(B)draw(B)}});
 window.AIWriter={draw};

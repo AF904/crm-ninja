@@ -113,6 +113,26 @@ class LibraryTests(Base):
         r = self.c.post("/api/aiw/library", {"kind": "image", "title": "X", "url": "http://insecure/x.jpg"}, format="json")
         self.assertEqual(r.status_code, 400)
 
+    def test_bulk_upload_asks_the_ai_to_name_and_describe_it(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        tmp = tempfile.mkdtemp()
+        try:
+            with override_settings(MAIL_FILES_DIR=tmp):
+                got = {"title": "Nuvei logo on navy", "text": "Nuvei wordmark on a navy background", "tags": "Logo, brand, logo"}
+                with mock.patch.object(W, "ask_ai", return_value=got) as ai:
+                    r = self.c.post("/api/aiw/library", {"file": SimpleUploadedFile("IMG_0042.png", b"\x89PNG\r\n", "image/png"), "suggest": "1"})
+                self.assertEqual(r.status_code, 200, r.content)
+                j = r.json()
+                self.assertTrue(j["ai"])
+                self.assertEqual((j["title"], j["tags"]), ("Nuvei logo on navy", "logo, brand"))
+                self.assertEqual(ai.call_args.kwargs["image"][0], "image/png")
+                with mock.patch.object(W, "ask_ai", side_effect=W.WriterError("no credit")):
+                    r = self.c.post("/api/aiw/library", {"file": SimpleUploadedFile("team.png", b"\x89PNG\r\n", "image/png"), "suggest": "1"})
+                self.assertEqual(r.status_code, 200)  # still saved, named after the file
+                self.assertEqual((r.json()["title"], r.json()["ai_error"]), ("team", "no credit"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_uploaded_image_is_served_publicly_and_svg_is_refused(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
         tmp = tempfile.mkdtemp()
