@@ -982,7 +982,7 @@ document.addEventListener("click",async e=>{const t=e.target;
   const now=campNow(c),later=!now&&c.start_at&&new Date(c.start_at)>new Date();
   if(!now&&c.stop_at&&new Date(c.stop_at)<=new Date()){toast("The stop date has already passed. Change or clear it first.");return}
   if(!now&&c.stop_at&&c.start_at&&new Date(c.stop_at)<=new Date(c.start_at)){toast("The stop date must be after the start.");return}
-  const who=`${n} recipient${n>1?"s":""}`+(n<tot?` (${tot-n} who replied, bounced or unsubscribed left out)`:""),until=!now&&c.stop_at?`, stopping ${full(c.stop_at)}`:"";
+  const who=`${n} recipient${n>1?"s":""}`+(n<tot?` (${tot-n} left out: ${c.kind==="blast"&&!["running","scheduled","paused"].includes(c.status)?"they bounced, unsubscribed or were removed":"already emailed, or they replied, bounced, unsubscribed or were removed"})`:""),until=!now&&c.stop_at?`, stopping ${full(c.stop_at)}`:"";
   if(!confirm(now?`Send this blast to ${who} now? It goes out right away, without the schedule.`:`${c.kind==="blast"?"Schedule this blast":"Start this drip campaign"} for ${who}${later?", starting "+full(c.start_at):", starting now"}${until}?`))return;
   try{await api("POST",`/api/mail/campaigns/${c.id}/action`,{action:"start"});toast(now?"Blast is sending now.":later?"Scheduled for "+full(c.start_at)+".":c.kind==="blast"?"Blast is sending, up to "+c.per_hour+" an hour in your send hours.":"Campaign started");loadCamp(c.id)}catch(z){toast(z.message)}return}
  if(x=g("[data-caction]")){const a=x.dataset.caction;if(a==="cancel"&&!confirm("Cancel this campaign? Emails not sent yet won't go out."))return;try{await api("POST",`/api/mail/campaigns/${S.camp.id}/action`,{action:a});loadCamp(S.camp.id)}catch(z){toast(z.message)}return}

@@ -419,15 +419,37 @@ class CampaignScheduleTests(TestCase):
         c.enrollments.filter(email="p0@example.com").update(status="replied")
         Suppression.objects.create(email="p1@example.com", reason="manual")
         stats = self.c.get(f"/api/mail/campaigns/{c.pk}").json()["stats"]
-        self.assertEqual((stats["recipients"], stats["will_get"]), (5, 3))  # the popup's count
+        self.assertEqual((stats["recipients"], stats["will_get"]), (5, 4))  # the popup's count
         # Pressing it again used to say "sending" and send nothing. Now it goes to the list again.
         r = self.start(c)
         self.assertEqual(r.status_code, 200, r.content)
         with mock.patch("mail.engine.providers.send", return_value="<id2@x>") as send:
             engine.tick(sync_every=10 ** 9)
-        self.assertEqual(send.call_count, 3)  # the one who replied and the one on the do-not-email list are left out
+        self.assertEqual(send.call_count, 4)  # the one on the do-not-email list is left out; the one who replied gets it too
         again = Message.objects.filter(campaign=c, folder="sent").order_by("-id").first()
         self.assertFalse(again.in_reply_to)  # a fresh email, not a reply in the old thread
+
+    def test_blast_again_goes_to_everyone_including_people_added_since(self):
+        from mail import engine
+        c = self.make(send_mode="now")
+        self.start(c)
+        with mock.patch("mail.engine.providers.send", return_value="<id@x>"):
+            engine.tick(sync_every=10 ** 9)
+        engine.process_campaigns()
+        c.refresh_from_db()
+        self.assertEqual(c.status, "done")
+        # Two leads join after the first send. Starting it again used to email only those two.
+        for i in (5, 6):
+            Record.objects.create(collection="leads", rid=f"L{i}", data={"name": f"Lead {i}", "owner": str(self.owner.pk),
+                                                                         "contacts": [{"name": "Pat", "email": f"p{i}@example.com"}]})
+        self.c.post(f"/api/mail/campaigns/{c.pk}/enroll", {"lead_ids": ["L5", "L6"]}, format="json")
+        c.enrollments.filter(email="p0@example.com").update(status="replied")
+        stats = self.c.get(f"/api/mail/campaigns/{c.pk}").json()["stats"]
+        self.assertEqual((stats["recipients"], stats["will_get"]), (7, 7))  # the one who replied is in
+        self.assertEqual(self.start(c).status_code, 200)
+        with mock.patch("mail.engine.providers.send", return_value="<id2@x>") as send:
+            engine.tick(sync_every=10 ** 9)
+        self.assertEqual(send.call_count, 7)
 
     def test_schedule_mode_still_keeps_to_its_window(self):
         from mail import engine
