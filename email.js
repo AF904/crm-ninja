@@ -521,10 +521,10 @@ function newDesign(kind){const id=()=>Math.random().toString(36).slice(2,9),B=(t
  if(kind==="follow")return{style:{...DEF_STYLE,bg:"#ffffff",pad:8},blocks:[B("text",{html:"Hi {{contact.first_name|there}},<br><br>Just bumping this up in case it got buried. Happy to answer any questions.<br><br>"}),B("sig")]};
  return{style:{...DEF_STYLE},blocks:[B("heading"),B("text"),B("button"),B("sig")]}}
 async function starterTemplates(){for(const [n,c,s,k] of [["Intro: save on fees","Prospecting","Quick question, {{contact.first_name|there}}","intro"],["Follow-up bump","Prospecting","Re: quick question","follow"],["Monthly newsletter","Marketing","News from {{company.name}}","news"]]){const d=newDesign(k);await api("POST","/api/mail/templates",{name:n,category:c,subject:s,design:d,html:designHTML(d)})}S.tpls=null;drawTemplates($q("#em-body"))}
-function editTemplate(t){S.tpl={...t,design:t.design&&t.design.blocks?JSON.parse(JSON.stringify(t.design)):(t.id?{code:true}:newDesign()),mode:t.design&&t.design.blocks?"design":(t.id?"code":"design"),sel:null,pv:"desktop",dirty:false};drawBuilder($q("#em-body"))}
+function editTemplate(t){S.tpl={...t,design:t.design&&t.design.blocks?JSON.parse(JSON.stringify(t.design)):(t.id?{code:true}:newDesign()),mode:"design",sel:null,pv:"desktop",dirty:false};drawBuilder($q("#em-body"))}
 function drawBuilder(B){const T=S.tpl,code=!!T.design.code;
  B.innerHTML=`<div class="em-tabs" style="margin:0 0 10px"><button class="ghost sm" data-tback>← Templates</button><input id="tName" value="${esc(T.name||"")}" placeholder="Template name" aria-label="Template name" style="width:220px;min-height:38px"><input id="tCat" value="${esc(T.category||"")}" placeholder="Category" list="tCats" aria-label="Category" style="width:150px;min-height:38px"><datalist id="tCats">${[...new Set((S.tpls||[]).map(t=>t.category).filter(Boolean))].map(c=>`<option value="${esc(c)}">`).join("")}</datalist>
- <div class="seg" role="group" aria-label="Editor mode">${[["design","Design"],["code","HTML code"],["preview","Preview"]].map(([k,n])=>`<button data-tmode="${k}" aria-pressed="${T.mode===k}" ${k==="design"&&code?'title="Built in code. Switching to Design starts a new layout."':""}>${n}</button>`).join("")}</div>
+ <div class="seg" role="group" aria-label="Editor mode">${[["design","Design"],["code","HTML code"],["preview","Preview"]].map(([k,n])=>`<button data-tmode="${k}" aria-pressed="${T.mode===k}" ${k==="design"&&code?'title="Built in code. Design lets you click into the email and edit it."':""}>${n}</button>`).join("")}</div>
  <span class="sp"></span><label style="display:flex;gap:6px;align-items:center;font-size:14px" title="Only me: only you see and use it. Team: every user sees and uses it.">Who can see it<select id="tShared" aria-label="Who can see and use this template" style="width:auto;min-height:36px"><option value="me" ${T.shared===false?"selected":""}>Only me</option><option value="team" ${T.shared!==false?"selected":""}>Team (all users)</option></select></label><button class="ghost sm" data-ttest>Send me a test</button><button class="pri" data-emtsave>Save</button></div>
  <div class="fld" style="display:grid;grid-template-columns:70px 1fr auto;gap:8px;align-items:center;margin-bottom:10px"><span class="mute">Subject</span><input id="tSubj" value="${esc(T.subject||"")}" placeholder="Subject line (merge fields work here too)"><select data-tsubjmerge style="width:auto" aria-label="Insert merge field in subject"><option value="">{{ }}</option>${MERGE.slice(0,7).map(([k,n])=>`<option value="${k}">${esc(n)}</option>`).join("")}</select></div>
  <div class="fld" style="display:grid;grid-template-columns:70px 1fr auto;gap:8px;align-items:center;margin-bottom:10px"><span class="mute">Files</span><div id="tFiles" class="em-att" style="margin:0"></div><label class="ghost sm" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:0 10px;min-height:36px;font-size:14px">📎 Attach<input type="file" multiple data-tattach style="display:none"></label></div>
@@ -535,9 +535,52 @@ function drawWork(){const T=S.tpl,W=$q("#tWork");if(!W)return;
  if(T.mode==="code"){W.innerHTML=`<p class="mute" style="font-size:14px;margin:0 0 6px">${T.design.code?"Paste or write your HTML. Merge fields like {{contact.first_name}} work.":"This is the HTML made by the designer. If you edit it here, the template becomes code-only (the drag-and-drop layout is replaced)."}</p><textarea class="code" id="tCode" spellcheck="false">${esc(tplHTML())}</textarea>`;return}
  if(T.mode==="preview"){W.innerHTML=`<div class="em-tabs" style="margin:0 0 8px"><div class="seg">${[["desktop","🖥 Desktop"],["mobile","📱 Phone"]].map(([k,n])=>`<button data-tpv="${k}" aria-pressed="${T.pv===k}">${n}</button>`).join("")}</div><label style="display:flex;gap:6px;align-items:center;font-size:14px">Fill merge fields for <select id="tPvLead" style="width:240px;min-height:36px"><option value="">Sample lead (Acme Towing)</option>${C.leads.filter(l=>C.contactsOf(l).some(c=>c.email)).slice(0,500).map(l=>`<option value="${esc(l.id)}" ${T.pvLead===l.id?"selected":""}>${esc(l.name)}</option>`).join("")}</select></label><b id="tPvSubj" style="font-size:15px"></b></div><div class="pv"><iframe id="tPv" sandbox="allow-same-origin" style="width:${T.pv==="mobile"?"380px":"100%"};max-width:100%" title="Preview"></iframe></div>`;
   api("POST","/api/mail/preview",{html:tplHTML(),subject:$q("#tSubj").value,lead_id:T.pvLead||"",bulk:true}).then(r=>{$q("#tPv").srcdoc=`<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body style="margin:0">${r.html}</body></html>`;$q("#tPvSubj").textContent="Subject: "+r.subject}).catch(()=>{});return}
- if(T.design.code){W.innerHTML=`<div class="box" style="padding:24px;text-align:center"><p>This template was written in HTML code.</p><button class="pri" data-tredesign>Start a new drag-and-drop layout</button> <button class="ghost" data-tmode="code">Keep editing the code</button></div>`;return}
+ if(T.design.code){drawVis(W);return}
  W.innerHTML=`<div class="bld"><div class="pal" aria-label="Blocks"><b style="font-size:14px">Drag a block in, or click to add</b>${Object.entries(BLOCKS).map(([k,b])=>`<button draggable="true" data-tadd="${k}"><span style="width:22px;text-align:center">${b.i}</span>${b.n}</button>`).join("")}</div><div class="canvas" id="tCanvas"></div><div class="props" id="tProps"></div></div>`;
  drawCanvas();drawProps()}
+/* Design for a template written in HTML: the real email, editable in place (click and type), like the AI writer's preview.
+   Edits go straight back into the template's HTML. The page's scripts never run: the frame is sandboxed without allow-scripts. */
+const VIS_FULL=/<html[\s>]|<!doctype/i;
+function visDoc(h){return VIS_FULL.test(h)?h:`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body style="margin:0">${h}</body></html>`}
+function visSync(){const T=S.tpl,f=$q("#tVis"),d=f&&f.contentDocument;if(!T||!T.design.code||!d||!d.body||!f.dataset.edited)return;
+ const h=VIS_FULL.test(T.visSrc||"")?"<!DOCTYPE html>\n"+d.documentElement.outerHTML:d.body.innerHTML;if(h!==T.html){T.html=h;T.dirty=true}}
+function visFit(){const f=$q("#tVis"),d=f&&f.contentDocument;if(d&&d.documentElement)f.style.height=Math.max(500,d.documentElement.scrollHeight+4)+"px"}
+function drawVis(W){const T=S.tpl;T.visSrc=T.html||"";
+ W.innerHTML=`<div class="em-tabs" style="margin:0 0 8px;flex-wrap:wrap;gap:6px" id="tVisBar" role="toolbar" aria-label="Formatting">
+  <button class="ghost sm" data-vcmd="bold" title="Bold"><b>B</b></button><button class="ghost sm" data-vcmd="italic" title="Italic"><i>I</i></button><button class="ghost sm" data-vcmd="underline" title="Underline"><u>U</u></button>
+  <button class="ghost sm" data-vcmd="link" title="Make the selected words a link, or change the link you clicked">🔗 Link</button><button class="ghost sm" data-vcmd="unlink" title="Remove link">Unlink</button>
+  <button class="ghost sm" data-vcmd="image" title="Change the image you clicked, or insert one">🖼 Image</button>
+  <label class="ghost sm" style="display:inline-flex;align-items:center;gap:4px;font-size:14px" title="Text color">A<input type="color" data-vcolor value="#1a2340" style="width:28px;height:24px;padding:0;border:0"></label>
+  <select data-vsize aria-label="Text size" style="width:auto;min-height:34px"><option value="">Size…</option>${[["1","Tiny"],["2","Small"],["3","Normal"],["4","Large"],["5","Larger"],["6","Huge"]].map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select>
+  <select data-vmerge aria-label="Insert merge field" style="width:auto;min-height:34px"><option value="">{{ }} Merge field…</option>${MERGE.map(([k,n])=>`<option value="${k}">${esc(n)}</option>`).join("")}</select>
+  <button class="ghost sm" data-vcmd="undo" title="Undo">↶ Undo</button><button class="ghost sm" data-vcmd="redo" title="Redo">↷ Redo</button>
+  <span class="sp"></span><button class="ghost sm" data-tredesign title="Throw away this HTML and build a new layout from blocks">Start a new drag-and-drop layout</button></div>
+ <p class="mute" style="font-size:13px;margin:0 0 6px">Click anywhere in the email and type. Click a link or image, then use 🔗 Link or 🖼 Image to change where it goes. For anything else, use HTML code.</p>
+ <div class="pv" style="height:auto;min-height:0"><iframe id="tVis" sandbox="allow-same-origin" title="Email, click to edit" style="width:100%;max-width:100%"></iframe></div>`;
+ const f=$q("#tVis"),bar=$q("#tVisBar");let last=null;
+ f.addEventListener("load",()=>{const d=f.contentDocument;if(!d)return;d.designMode="on";try{d.execCommand("styleWithCSS",false,true)}catch(e){}
+  const mark=()=>{f.dataset.edited="1";visSync();visFit()};d.addEventListener("input",mark);d.addEventListener("keyup",visFit);
+  d.addEventListener("click",e=>{last=e.target;if(e.target.closest&&e.target.closest("a"))e.preventDefault()});
+  d.addEventListener("dblclick",e=>{if(e.target.tagName==="IMG"){last=e.target;visImg(e.target)}});
+  visFit();setTimeout(visFit,400)});
+ f.srcdoc=visDoc(T.visSrc);
+ const ex=(c,a=null)=>{const d=f.contentDocument;if(!d)return;f.contentWindow.focus();d.execCommand(c,false,a);f.dataset.edited="1";visSync();visFit()};
+ bar.addEventListener("mousedown",e=>{if(e.target.closest("button"))e.preventDefault()});
+ bar.addEventListener("click",e=>{const b=e.target.closest("[data-vcmd]");if(!b)return;const c=b.dataset.vcmd,d=f.contentDocument;if(!d)return;
+  if(c==="link"){const a=last&&last.closest&&last.closest("a"),sel=d.getSelection();
+   if(a&&(!sel||sel.isCollapsed)){const u=prompt("Link address (https://…). Leave empty to remove the link.",a.getAttribute("href")||"https://");if(u===null)return;if(u.trim())a.setAttribute("href",u.trim());else a.replaceWith(...a.childNodes);f.dataset.edited="1";visSync();return}
+   if(!sel||sel.isCollapsed){toast("Select some words first, or click a link");return}
+   const u=prompt("Link address (https://…)","https://");if(u&&u.trim())ex("createLink",u.trim());return}
+  if(c==="image"){if(last&&last.tagName==="IMG"){visImg(last);return}const u=prompt("Image web address (https://…) to insert where your cursor is","https://");if(u&&u.trim())ex("insertImage",u.trim());return}
+  ex(c)});
+ bar.addEventListener("change",e=>{const t=e.target;
+  if(t.matches("[data-vcolor]"))ex("foreColor",t.value);
+  if(t.matches("[data-vsize]")&&t.value){ex("fontSize",t.value);t.value=""}
+  if(t.matches("[data-vmerge]")&&t.value){ex("insertText","{{"+t.value+"}}");t.value=""}})}
+function visImg(img){const u=prompt("Image web address (https://…)",img.getAttribute("src")||"");if(u===null)return;if(u.trim())img.setAttribute("src",u.trim());
+ const a=img.closest("a"),l=prompt("When clicked, go to (https://…). Leave empty for no link.",a?a.getAttribute("href")||"":"");
+ if(l!==null){if(l.trim()){if(a)a.setAttribute("href",l.trim());else{const n=img.ownerDocument.createElement("a");n.href=l.trim();img.replaceWith(n);n.appendChild(img)}}else if(a)a.replaceWith(...a.childNodes)}
+ const fr=$q("#tVis");if(fr)fr.dataset.edited="1";visSync();visFit()}
 function drawCanvas(){const T=S.tpl,el=$q("#tCanvas");if(!el)return;const st={...DEF_STYLE,...T.design.style},bl=T.design.blocks;
  el.style.background=st.bg;
  el.innerHTML=`<div class="page" style="width:${st.width}px;max-width:100%;background:${st.card};border-radius:10px;padding:${st.pad}px;font-family:${st.font};color:${st.color}">${bl.length?bl.map((b,i)=>`<div class="blk ${T.sel===b.id?"sel":""}" data-bid="${b.id}" draggable="true" style="padding:${b.t==="spacer"||b.t==="divider"?"0":"8px"} 0"><div class="bt"><button data-bup="${b.id}" title="Move up" ${i?"":"disabled"}>↑</button><button data-bdown="${b.id}" title="Move down" ${i<bl.length-1?"":"disabled"}>↓</button><button data-bdupe="${b.id}" title="Duplicate">⧉</button><button data-brm="${b.id}" title="Delete">✕</button></div>${blockHTML(b,st,true)}</div>`).join(""):`<div class="emptyc">Drag blocks here from the left</div>`}</div>`}
@@ -562,7 +605,7 @@ function drawProps(){const T=S.tpl,el=$q("#tProps");if(!el)return;const b=T.desi
  if(t==="sig")h+=`<p class="mute" style="font-size:14px">Shows the sender's signature from their email account (Accounts & settings).</p>`;
  h+=`<button class="ghost sm" data-tdesel>Done</button>`;el.innerHTML=h}
 function moveBlock(id,to){const bl=S.tpl.design.blocks,i=bl.findIndex(b=>b.id===id);if(i<0)return;const [b]=bl.splice(i,1);bl.splice(Math.max(0,Math.min(to>i?to-1:to,bl.length)),0,b);S.tpl.dirty=true;drawCanvas()}
-async function saveTpl(){const T=S.tpl;if(T.mode==="code"){const v=$q("#tCode").value;if(!T.design.code&&v!==designHTML(T.design)){T.design={code:true}}if(T.design.code)T.html=v}
+async function saveTpl(){const T=S.tpl;visSync();if(T.mode==="code"){const v=$q("#tCode").value;if(!T.design.code&&v!==designHTML(T.design)){T.design={code:true}}if(T.design.code)T.html=v}
  const body={name:$q("#tName").value.trim()||"Untitled template",category:$q("#tCat").value.trim(),subject:$q("#tSubj").value,shared:$q("#tShared").value==="team",design:T.design.code?{}:T.design,html:tplHTML(),files:T.files||[]};
  try{const r=T.id?await api("PUT","/api/mail/templates/"+T.id,body):await api("POST","/api/mail/templates",body);T.id=r.id;Object.assign(T,{name:body.name,category:body.category,subject:body.subject,shared:body.shared});T.dirty=false;S.tpls=null;toast("Template saved")}catch(e){toast(e.message||"Couldn't save")}}
 
@@ -937,11 +980,11 @@ document.addEventListener("click",async e=>{const t=e.target;
  if(x=g("[data-emtdel]")){if(!confirm("Delete this template? Campaigns using it will stop working."))return;await api("DELETE","/api/mail/templates/"+x.dataset.emtdel);S.tpls=null;drawTemplates($q("#em-body"));return}
  if(x=g("[data-tuse]")){const T=S.tpls.find(z=>z.id===+x.dataset.tuse);compose({subject:T.subject,html:T.html,files:T.files||[]});return}
  if(g("[data-tback]")){if(S.tpl.dirty&&!confirm("Leave without saving?"))return;S.tpl=null;drawTemplates($q("#em-body"));return}
- if(x=g("[data-tmode]")){const T=S.tpl,m=x.dataset.tmode;if(T.mode==="code"&&$q("#tCode")){const v=$q("#tCode").value;if(T.design.code)T.html=v;else if(v!==designHTML(T.design)){if(m==="design"){if(!confirm("Your code changes will be lost. Switch to Design?"))return}else{T.design={code:true};T.html=v}}}T.mode=m;drawBuilder($q("#em-body"));return}
+ if(x=g("[data-tmode]")){const T=S.tpl,m=x.dataset.tmode;visSync();if(T.mode==="code"&&$q("#tCode")){const v=$q("#tCode").value;if(T.design.code)T.html=v;else if(v!==designHTML(T.design)){if(m==="design"){if(!confirm("Your code changes will be lost. Switch to Design?"))return}else{T.design={code:true};T.html=v}}}T.mode=m;drawBuilder($q("#em-body"));return}
  if(g("[data-tredesign]")){if(!confirm("Start a new drag-and-drop layout? The current code is replaced when you save."))return;S.tpl.design=newDesign();S.tpl.mode="design";drawBuilder($q("#em-body"));return}
  if(x=g("[data-tpv]")){S.tpl.pv=x.dataset.tpv;drawWork();return}
  if(g("[data-emtsave]")){saveTpl();return}
- if(g("[data-ttest]")){const me=(S.meta.accounts.find(a=>a.mine)||{}).email;if(!me){toast("Connect an email account first");return}if(S.tpl.mode==="code"&&$q("#tCode")&&S.tpl.design.code)S.tpl.html=$q("#tCode").value;
+ if(g("[data-ttest]")){visSync();const me=(S.meta.accounts.find(a=>a.mine)||{}).email;if(!me){toast("Connect an email account first");return}if(S.tpl.mode==="code"&&$q("#tCode")&&S.tpl.design.code)S.tpl.html=$q("#tCode").value;
   try{await api("POST","/api/mail/send",{to:[me],subject:"[Test] "+($q("#tSubj").value||"Template"),html:tplHTML(),track:false});toast("Test sent to "+me)}catch(z){toast(z.message)}return}
  if(x=g("[data-tadd]")){const T=S.tpl,k=x.dataset.tadd,b={id:Math.random().toString(36).slice(2,9),t:k,d:JSON.parse(JSON.stringify(BLOCKS[k].d))};const i=T.sel?T.design.blocks.findIndex(z=>z.id===T.sel)+1:T.design.blocks.length;T.design.blocks.splice(i||T.design.blocks.length,0,b);T.sel=b.id;T.dirty=true;drawCanvas();drawProps();return}
  if(x=g("[data-brm]")){const T=S.tpl;T.design.blocks=T.design.blocks.filter(b=>b.id!==x.dataset.brm);T.sel=null;T.dirty=true;drawCanvas();drawProps();return}
