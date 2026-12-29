@@ -701,11 +701,16 @@ class StepSnippetTests(TestCase):
         self.assertNotIn("TEAM FOOTER", m.html)
         self.assert_compliance(m.html)
 
-    def test_saved_footer_replaces_the_team_footer(self):
+    def assert_own_address(self, html):
+        self.assertEqual(html.count("1654 Calle Tulipan"), 1)
+        self.assertNotIn("1 Main St", html)
+        self.assertNotIn("ZFC", html)
+        self.assertNotIn("TEAM FOOTER", html)
+        self.assertIn("/e/u/", html)  # unsubscribe always stays
+
+    def test_saved_footer_replaces_the_team_footer_and_address(self):
         m = self.sent({"subject": "Hi", "html": "<p>Hello</p>", "footer_id": self.foot.pk})
-        self.assertIn("1654 Calle Tulipan", m.html)
-        self.assertNotIn("TEAM FOOTER", m.html)
-        self.assert_compliance(m.html)
+        self.assert_own_address(m.html)
 
     def test_inserted_snippets_are_not_added_twice(self):
         body = (f'<p>Hello</p><div data-crm-sig="{self.sig.pk}">Best, {{{{user.first_name}}}} / Biller Bolt | Payment Automation</div>'
@@ -715,8 +720,7 @@ class StepSnippetTests(TestCase):
         self.assertEqual(m.html.count("1654 Calle Tulipan"), 1)
         self.assertIn("Best, Adam", m.html)
         self.assertNotIn("Account signature", m.html)
-        self.assertNotIn("TEAM FOOTER", m.html)
-        self.assert_compliance(m.html)
+        self.assert_own_address(m.html)
 
     def test_preview_uses_the_picks(self):
         r = self.c.post("/api/mail/preview", {"html": "<p>Hello</p>", "account": self.box.pk, "signature": True, "bulk": True,
@@ -724,6 +728,24 @@ class StepSnippetTests(TestCase):
         self.assertIn("Best, Adam / Biller Bolt", r["html"])
         self.assertIn("1654 Calle Tulipan", r["html"])
         self.assertNotIn("TEAM FOOTER", r["html"])
+
+    def test_inserted_footer_replaces_the_team_address(self):
+        body = f'<p>Hello</p><div data-crm-footer="{self.foot.pk}">Biller Bolt · 1654 Calle Tulipan, San Juan, PR</div>'
+        m = self.sent({"subject": "Hi", "html": body})
+        self.assert_own_address(m.html)
+
+    def test_empty_saved_footer_keeps_the_team_address(self):
+        self.foot.html = ""
+        self.foot.save()
+        m = self.sent({"subject": "Hi", "html": "<p>Hello</p>", "footer_id": self.foot.pk})
+        self.assert_compliance(m.html)
+
+    def test_preview_shows_the_saved_footer_address(self):
+        r = self.c.post("/api/mail/preview", {"html": "<p>Hello</p>", "account": self.box.pk, "bulk": True,
+                                              "footer_id": self.foot.pk}, format="json").json()
+        self.assertIn("1654 Calle Tulipan", r["html"])
+        self.assertNotIn("1 Main St", r["html"])
+        self.assertIn("Unsubscribe", r["html"])
 
     def test_new_campaign_does_not_stop_on_reply_by_default(self):
         cid = self.c.post("/api/mail/campaigns", {"name": "D", "kind": "drip", "steps": [{"subject": "Hi"}]}, format="json").json()["id"]

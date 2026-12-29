@@ -91,25 +91,32 @@ def add_signature(merged, raw, account, sig_html=None):
     return merged + block
 
 
-def with_footer(merged, token, raw, extra=None):
+def with_footer(merged, token, raw, extra=None, own_address=False):
     """Put the bulk-email footer inside the email's content box when the template marks the spot."""
-    f = footer(token, raw, extra)
+    f = footer(token, raw, extra, own_address)
     if "<!--crm-footer-->" in merged:
         return merged.replace("<!--crm-footer-->", f, 1)
     return merged + f
 
 
-def footer(token, html, extra=None):
+def uses_own_address(raw, extra):
+    """True when the email has a saved footer (picked for it, or inserted while editing): that footer then stands in
+    for the team company name and mailing address, for a DBA or another brand."""
+    return bool(extra) or "data-crm-footer" in (raw or "")
+
+
+def footer(token, html, extra=None, own_address=False):
     """The bulk-email footer. extra: a saved footer picked for this email, in place of the team footer ("" = none).
     The top part is left out when the email already has a saved footer inserted while editing (data-crm-footer).
-    The company name, mailing address and unsubscribe link are always added (CAN-SPAM and CASL)."""
+    The company name and mailing address from team settings are added unless own_address (the email's saved footer
+    carries its own, for a DBA or another brand). The unsubscribe link is always added (CAN-SPAM and CASL)."""
     from .models import MailSettings
     ms = MailSettings.get()
     bits = []
     top = ms.footer_html if extra is None else extra
     if top and "data-crm-footer" not in (html or ""):
         bits.append(top)
-    who = ", ".join(x for x in [H.escape(ms.company), H.escape(ms.mailing_address).replace("\n", ", ")] if x)
+    who = "" if own_address else ", ".join(x for x in [H.escape(ms.company), H.escape(ms.mailing_address).replace("\n", ", ")] if x)
     if who:
         bits.append(who)
     if "unsubscribe_url" not in (html or "") and token:

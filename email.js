@@ -635,11 +635,13 @@ function sigFoot(c,s,i,ro){const a=c.account&&acctById(+c.account),raw=sfRaw(s),
   :a?((a.signature||"").trim()?`Adds the signature for ${esc(a.email)}.`:`${esc(a.email)} has no signature yet. <a href="#email/accounts">Add one in Accounts &amp; settings</a>.`)
   :"Adds each sender's signature for the address it goes out from (each lead owner's own mailbox).";
  const footNote=fv!=="none"&&hasFoot?"This email already has a saved footer in it, so it isn't added again."
-  :fv==="team"?"The extra footer set in Accounts &amp; settings, if there is one.":fv==="none"?"No extra footer.":"Goes above the address and unsubscribe link.";
+  :fv==="team"?"The extra footer set in Accounts &amp; settings, if there is one.":fv==="none"?"No extra footer.":"Used instead of the team company name and address. Make sure it has your mailing address (the law requires one on bulk email).";
+ // A saved footer (picked, or inserted into the email) stands in for the team company name and address: a DBA or another brand.
+ const ownAddr=/^\d+$/.test(fv)||hasFoot;
  return `<div class="sfwrap" data-sfwrap="${i}" style="display:grid;gap:6px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><div class="grid2">
  <label>Signature<select data-ssig="${i}" ${dis}><option value="own" ${sv==="own"?"selected":""}>${own}</option>${group("signature","Saved signatures…",sv)}<option value="off" ${sv==="off"?"selected":""}>No signature</option></select><small class="mute">${sigNote}</small></label>
  <label>Footer<select data-sfoot="${i}" ${dis}><option value="team" ${fv==="team"?"selected":""}>Team footer (Accounts &amp; settings)</option>${group("footer","Saved footers…",fv)}<option value="none" ${fv==="none"?"selected":""}>No extra footer</option></select><small class="mute">${footNote}</small></label></div>
- <small class="mute">Your company name, mailing address and an unsubscribe link are always added at the bottom (the law requires them on bulk email). <a href="#email/accounts" data-gosnip>Manage saved signatures &amp; footers</a></small></div>`}
+ <small class="mute">${ownAddr?"An unsubscribe link is always added at the bottom (the law requires it on bulk email).":"Your team company name, mailing address and an unsubscribe link are added at the bottom (the law requires them on bulk email)."} <a href="#email/accounts" data-gosnip>Manage saved signatures &amp; footers</a></small></div>`}
 function refreshSF(i){const c=S.camp;if(!c)return;$$("#cmSteps [data-sfwrap]").forEach(w=>{const j=+w.dataset.sfwrap;if(i!==undefined&&i!==j)return;w.outerHTML=sigFoot(c,c.steps[j],j,!c.can_edit)})}
 // "✍ Insert signature / footer…": puts the saved snippet's HTML (merge fields kept) into this email at the cursor, or at
 // the end (above the footer mark of built templates). Wrapped in data-crm-sig / data-crm-footer so the server doesn't add

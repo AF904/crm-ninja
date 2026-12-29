@@ -503,7 +503,7 @@ def preview(request):
     if request.data.get("signature"):
         html = render.add_signature(html, raw, acct, sig)
     if request.data.get("bulk"):
-        html = render.with_footer(html, "preview", raw, foot)
+        html = render.with_footer(html, "preview", raw, foot, render.uses_own_address(raw, foot))
     return Response({"subject": render.merge(request.data.get("subject") or "", ctx, html=False), "html": html})
 
 
