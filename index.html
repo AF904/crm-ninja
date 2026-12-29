@@ -1700,7 +1700,7 @@ $("iReview").onclick=async()=>{
  const map=[...document.querySelectorAll("[data-map]")].map(s=>s.value);
  if(!map.includes("name")&&!map.includes("c.name")&&!map.includes("c.email")){toast("Match at least a company name, contact name or email");return}
  /* full version: compared against every lead on the server (names, addresses, emails, phones only) */
- let have=leads;if(SLon){$("iReview").disabled=true;toast("Checking for leads already in the CRM…");try{have=JSON.parse(await SL.slimList())}catch(e){toast("Couldn't check for leads already in the CRM");return}finally{$("iReview").disabled=false}}
+ let have=leads;if(SLon){$("iReview").disabled=true;toast("Checking for leads already in the CRM…");try{have=(await SL.slimList())}catch(e){toast("Couldn't check for leads already in the CRM");return}finally{$("iReview").disabled=false}}
  const P=iPlan=impBuild(map,have),G=P.groups,st=P.st;
  const found=G.filter(g=>g.match).length,isNew=G.length-found,combined=G.reduce((s,g)=>s+(g.rows>1?g.rows-1:0),0);
  const withE=G.filter(g=>g.emails.size),nE=withE.reduce((s,g)=>s+g.emails.size,0);
@@ -1912,7 +1912,7 @@ document.addEventListener("click",async e=>{
  const td2=t.closest("[data-tdel]");if(td2){try{await api("DELETE","/api/admin/teams/"+td2.dataset.tdel);toast("Team deleted")}catch(err){toast(err.message)}loadUsersAdmin();return}
  if(t.closest("[data-audit]")){try{const rows=await api("GET","/api/admin/audit");$("auditBox").innerHTML=`<div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>What</th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="When">${new Date(r.at).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}</td><td data-l="Who">${esc(r.user)}</td><td data-l="Action">${esc(r.action)}</td><td data-l="What">${esc({leads:"Lead",tasks:"Task",activities:"Activity",views:"Lead Group",config:"Settings",users:"User",teams:"Team",settings:"Access setting"}[r.collection]||r.collection)}${r.name?": "+esc(r.name):""}</td></tr>`).join("")}</tbody></table></div>`}catch(err){toast(err.message)}return}
  if(t.closest("[data-dups]")){
-  if(SLon){toast("Looking for duplicates…");try{const G=findDups(JSON.parse(await SL.slimList())),full=new Map((await SL.ensure(G.flat().map(l=>l.id))).map(l=>[l.id,l]));
+  if(SLon){toast("Looking for duplicates…");try{const G=findDups((await SL.slimList())),full=new Map((await SL.ensure(G.flat().map(l=>l.id))).map(l=>[l.id,l]));
     dupGroups=renderDups(G.map(g=>g.map(l=>full.get(l.id)).filter(Boolean)).filter(g=>g.length>1))}catch(err){toast("Couldn't look for duplicates: "+err.message);return}}
   else dupGroups=renderDups();openOv("dupOv");return}
  const mg=t.closest("[data-merge]");if(mg){const g=dupGroups[+mg.dataset.merge];const keep=document.querySelector(`input[name="dg${mg.dataset.merge}"]:checked`);if(g&&keep){mg.disabled=true;mg.textContent="Merging…";await mergeLeads(keep.value,g.map(l=>l.id));setTimeout(()=>{dupGroups=renderDups()},600)}return}
@@ -1976,7 +1976,7 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-stadd]")){const inp=$("stNew"),n=inp.value.trim();if(!n){inp.focus();return}
   if(stLive().some(r=>r.n.trim().toLowerCase()===n.toLowerCase())){toast(`"${n}" is already in the list`);return}
   draftSt.push({n,o:""});stQ="";render();const ni=$("stNew");if(ni)ni.focus();return}
- if(t.closest("[data-ssave]")){if(!draftStages.some(s=>s.t==="open")){toast("Keep at least one open stage");return}const ks=new Set(draftStages.map(s=>s.k));if((SLon?JSON.parse(await SL.slimList()):leads).some(l=>!ks.has(l.stage)&&l.stage)){toast("Move leads out of removed stages first");return}
+ if(t.closest("[data-ssave]")){if(!draftStages.some(s=>s.t==="open")){toast("Keep at least one open stage");return}const ks=new Set(draftStages.map(s=>s.k));if((SLon?(await SL.slimList()):leads).some(l=>!ks.has(l.stage)&&l.stage)){toast("Move leads out of removed stages first");return}
   await saveCfg({...(cfg||{}),stages:draftStages.map(s=>({...s,n:s.n.trim()||"Stage"})),fields:fields(),contactFields:cfields()});draftStages=null;toast("Stages saved");return}
  if(t.closest("[data-fadd]")){draftFields.push({k:"f"+uid().slice(0,8),n:"",type:"text",options:[]});render();return}
  if(t.closest("[data-frm]")){draftFields.splice(i("data-frm"),1);render();return}
@@ -2303,7 +2303,7 @@ window.CRM={openLead:(id,o)=>SLon&&id&&!leadById(id)?SL.ensure([id]).then(()=>{i
  findLeads:async(q,n)=>{if(!SLon){q=String(q||"").toLowerCase();return leads.filter(l=>!q||(l.name||"").toLowerCase().includes(q)||contactsOf(l).some(c=>(c.email||"").toLowerCase().includes(q)||(c.name||"").toLowerCase().includes(q))).slice(0,n||30)}
   const j=await SL.ask("query",{filter:{q:q||""},sort:"name",dir:1,limit:n||30});return j.rows.map(r=>leadById(r.id)).filter(Boolean)},
  /* every lead cut down to id, name, address, stage, owner and contacts; null until loaded (then it redraws) */
- slimNow:()=>{if(!SLon)return leads;const t=Date.now();if(!_slimC.busy&&(!_slimC.v||t-_slimC.at>6e4)){_slimC.busy=true;SL.slimList().then(j=>{_slimC.v=JSON.parse(j);_slimC.at=Date.now();render()}).catch(()=>{_slimC.at=Date.now()}).finally(()=>{_slimC.busy=false})}return _slimC.v},
+ slimNow:()=>{if(!SLon)return leads;const t=Date.now();if(!_slimC.busy&&(!_slimC.v||t-_slimC.at>6e4)){_slimC.busy=true;SL.slimList().then(j=>{_slimC.v=j;_slimC.at=Date.now();render()}).catch(()=>{_slimC.at=Date.now()}).finally(()=>{_slimC.busy=false})}return _slimC.v},
  /* a lead's name; in the full version a lead not loaded yet is fetched (several at once) and the screen redraws */
  leadName:id=>{if(!id)return"";const l=leadById(id);if(l)return l.name||"";if(!SLon)return"";const sl=_slimC.v&&_slimC.v.find(x=>x.id===id);if(sl)return sl.name||"";
   if(!_nameQ.asked.has(id)){_nameQ.asked.add(id);_nameQ.ids.push(id);clearTimeout(_nameQ.t);_nameQ.t=setTimeout(()=>{const ids=_nameQ.ids.splice(0);SL.ensure(ids).then(L=>{if(L.length)render()}).catch(()=>{})},60)}return""},get views(){return views},get view(){return view},get me(){return me},get meInfo(){return meInfo},get isAdmin(){return isAdmin},get cur(){return cur}};
