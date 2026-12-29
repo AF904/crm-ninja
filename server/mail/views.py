@@ -633,10 +633,16 @@ def template(request, tid):
 
 # ---------- campaigns ----------
 def next_send(c):
-    """Who starting this campaign emails: the people it hasn't reached yet, or, once it has reached everyone, the whole
-    list again. People who replied, bounced, unsubscribed or were removed are never in it. Returns (enrollments, resend)."""
+    """Who starting this campaign emails. A blast that isn't sending: the whole list, people who replied included.
+    Otherwise the people it hasn't
+    reached yet, or, once it has reached everyone, the whole list again. People who replied, bounced, unsubscribed or were removed are never in it. Returns (enrollments, resend)."""
     e = Enrollment.objects.filter(campaign=c)
     left = e.filter(status="active") | e.filter(status="stopped", note=engine.STOP_NOTE)
+    if c.kind == "blast" and c.status not in ("running", "scheduled", "paused"):
+        # A blast that isn't sending right now goes to the whole list every time it's started, people added since
+        # the last send included, and people who replied: the same lists get blasted again and again. Only bounces,
+        # unsubscribes (and the do-not-email list) and people removed by hand stay out.
+        return left | e.filter(status__in=["done", "replied"]), True
     if left.exists():
         return left, False
     return e.filter(status="done"), True
@@ -922,8 +928,8 @@ def campaign_action(request, cid):
         if not c.account_id and not MailAccount.objects.filter(user=c.owner).exists():
             return deny("Pick an account to send from.", 400)
         now = timezone.now()
-        # Starting a campaign that already went to everyone sends it to the whole list again (the same lists get
-        # emailed many times). One still partway through just carries on. People who replied, bounced,
+        # Starting a blast sends it to the whole list again (the same lists get emailed many times), and so does
+        # starting a drip that already went to everyone. A drip still partway through just carries on. People who replied, bounced,
         # unsubscribed or were removed stay out.
         nxt, resend = next_send(c)
         if not nxt.exists():
