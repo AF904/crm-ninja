@@ -99,10 +99,10 @@ def with_footer(merged, token, raw, extra=None, own_address=False):
     return merged + f
 
 
-def uses_own_address(step, raw, extra):
-    """True when an email step asked for its saved footer to stand in for the team company name and mailing address.
-    Only counts when there is such a footer: one picked for the step, or one inserted into the email while editing."""
-    return bool((step or {}).get("own_address")) and (bool(extra) or "data-crm-footer" in (raw or ""))
+def uses_own_address(raw, extra):
+    """True when the email has a saved footer (picked for it, or inserted while editing): that footer then stands in
+    for the team company name and mailing address, for a DBA or another brand."""
+    return bool(extra) or "data-crm-footer" in (raw or "")
 
 
 def footer(token, html, extra=None, own_address=False):

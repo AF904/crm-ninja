@@ -621,7 +621,7 @@ function drawSteps(){const c=S.camp,el=$q("#cmSteps");if(!el)return;const ro=!c.
 const INS_BTN=`<button type="button" data-sins title="Insert a saved signature or footer here. It becomes part of this email, where you can edit it.">✍ Insert signature / footer…</button>`;
 async function loadSnips(force){if(S.snips&&!force)return S.snips;try{S.snips=await api("GET","/api/mail/snippets")}catch(e){S.snips=S.snips||[]}return S.snips}
 const sfRaw=s=>{const T=stepTpl(s);return(s.copy||!T?s.html:T.html)||""};
-const sfBody=s=>({signature:!!s.signature,sig_id:s.signature&&s.sig_id||null,footer_id:s.footer_id||null,own_address:!!s.own_address});
+const sfBody=s=>({signature:!!s.signature,sig_id:s.signature&&s.sig_id||null,footer_id:s.footer_id||null});
 function sigFoot(c,s,i,ro){const a=c.account&&acctById(+c.account),raw=sfRaw(s),N=S.snips,dis=ro?"disabled":"";
  const sv=!s.signature?"off":s.sig_id?String(s.sig_id):"own",fv=s.footer_id==="none"?"none":s.footer_id?String(s.footer_id):"team";
  const group=(kind,label,v)=>{const L=(N||[]).filter(n=>n.kind===kind);let h=L.map(n=>`<option value="${n.id}" ${String(n.id)===v?"selected":""}>${esc(n.name)}${n.shared?"":" (only me)"}</option>`).join("");
@@ -635,15 +635,13 @@ function sigFoot(c,s,i,ro){const a=c.account&&acctById(+c.account),raw=sfRaw(s),
   :a?((a.signature||"").trim()?`Adds the signature for ${esc(a.email)}.`:`${esc(a.email)} has no signature yet. <a href="#email/accounts">Add one in Accounts &amp; settings</a>.`)
   :"Adds each sender's signature for the address it goes out from (each lead owner's own mailbox).";
  const footNote=fv!=="none"&&hasFoot?"This email already has a saved footer in it, so it isn't added again."
-  :fv==="team"?"The extra footer set in Accounts &amp; settings, if there is one.":fv==="none"?"No extra footer.":"Goes above the address and unsubscribe link.";
- // A saved footer (picked, or inserted into the email) can stand in for the team company name and address: a DBA or another brand.
- const canOwn=/^\d+$/.test(fv)||hasFoot,ownAddr=canOwn&&!!s.own_address;
- const ownBox=canOwn?`<label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" data-sown="${i}" ${ownAddr?"checked":""} ${dis}> Use this footer instead of the team company name &amp; address</label>${ownAddr?`<small class="mute">Make sure this footer has a real mailing address. The law requires one on bulk email.</small>`:""}`:"";
+  :fv==="team"?"The extra footer set in Accounts &amp; settings, if there is one.":fv==="none"?"No extra footer.":"Used instead of the team company name and address. Make sure it has your mailing address (the law requires one on bulk email).";
+ // A saved footer (picked, or inserted into the email) stands in for the team company name and address: a DBA or another brand.
+ const ownAddr=/^\d+$/.test(fv)||hasFoot;
  return `<div class="sfwrap" data-sfwrap="${i}" style="display:grid;gap:6px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><div class="grid2">
  <label>Signature<select data-ssig="${i}" ${dis}><option value="own" ${sv==="own"?"selected":""}>${own}</option>${group("signature","Saved signatures…",sv)}<option value="off" ${sv==="off"?"selected":""}>No signature</option></select><small class="mute">${sigNote}</small></label>
  <label>Footer<select data-sfoot="${i}" ${dis}><option value="team" ${fv==="team"?"selected":""}>Team footer (Accounts &amp; settings)</option>${group("footer","Saved footers…",fv)}<option value="none" ${fv==="none"?"selected":""}>No extra footer</option></select><small class="mute">${footNote}</small></label></div>
- ${ownBox}
- <small class="mute">${ownAddr?"An unsubscribe link is always added at the bottom":"Your company name, mailing address and an unsubscribe link are always added at the bottom"} (the law requires them on bulk email). <a href="#email/accounts" data-gosnip>Manage saved signatures &amp; footers</a></small></div>`}
+ <small class="mute">${ownAddr?"An unsubscribe link is always added at the bottom (the law requires it on bulk email).":"Your team company name, mailing address and an unsubscribe link are added at the bottom (the law requires them on bulk email)."} <a href="#email/accounts" data-gosnip>Manage saved signatures &amp; footers</a></small></div>`}
 function refreshSF(i){const c=S.camp;if(!c)return;$$("#cmSteps [data-sfwrap]").forEach(w=>{const j=+w.dataset.sfwrap;if(i!==undefined&&i!==j)return;w.outerHTML=sigFoot(c,c.steps[j],j,!c.can_edit)})}
 // "✍ Insert signature / footer…": puts the saved snippet's HTML (merge fields kept) into this email at the cursor, or at
 // the end (above the footer mark of built templates). Wrapped in data-crm-sig / data-crm-footer so the server doesn't add
@@ -739,7 +737,7 @@ function readCamp(){const c=S.camp;if(!$q("#cmName"))return c;
  const days=$$("[data-cday]").filter(x=>x.checked).map(x=>+x.dataset.cday);c.send_days=days.length===7?[]:days;
  c.stop_on_reply=$q("#cmStop").checked;c.track_opens=$q("#cmOpen").checked;c.track_clicks=$q("#cmClick").checked;
  $$("#cmSteps .step").forEach(el=>{const i=+el.dataset.step,s=c.steps[i];const ed=$q("[data-sed]",el);if(ed)s.html=ed.innerHTML;const si=$q("[data-ssubj]",el);s.subject=si.value;if(si.dataset.tsubj!==undefined&&si.value.trim()===si.dataset.tsubj.trim())s.subject="";const fr=$q("[data-sedf]",el);if(fr&&fr.dataset.ready)s.html=fr.contentDocument.body.innerHTML;
-  const sg=$q("[data-ssig]",el);if(sg){const v=sg.value;s.signature=v!=="off";s.sig_id=v==="off"||v==="own"||!v?null:+v}const sf=$q("[data-sfoot]",el);if(sf){const v=sf.value;s.footer_id=v==="none"?"none":v==="team"||!v?null:+v}const so=$q("[data-sown]",el);s.own_address=!!(so&&so.checked);const tp=$q("[data-stpl]",el).value,nid=tp?+tp:null;if(nid!==(s.template_id?+s.template_id:null)){if(nid)s.html="";s.copy=false;s.copyDirty=false}s.template_id=nid;const d=$q('[data-sw="days"]',el),h=$q('[data-sw="hours"]',el);if(d){s.wait_days=+d.value||0;s.wait_hours=+h.value||0}});
+  const sg=$q("[data-ssig]",el);if(sg){const v=sg.value;s.signature=v!=="off";s.sig_id=v==="off"||v==="own"||!v?null:+v}const sf=$q("[data-sfoot]",el);if(sf){const v=sf.value;s.footer_id=v==="none"?"none":v==="team"||!v?null:+v}const tp=$q("[data-stpl]",el).value,nid=tp?+tp:null;if(nid!==(s.template_id?+s.template_id:null)){if(nid)s.html="";s.copy=false;s.copyDirty=false}s.template_id=nid;const d=$q('[data-sw="days"]',el),h=$q('[data-sw="hours"]',el);if(d){s.wait_days=+d.value||0;s.wait_hours=+h.value||0}});
  return c}
 async function saveCamp(quiet){const c=readCamp();if(!(await settleCopies(c))){drawSteps();return false}const body={name:c.name,kind:c.kind,account:c.account,start_at:c.start_at,stop_at:c.stop_at,send_mode:c.send_mode||"schedule",per_hour:c.per_hour,send_days:c.send_days,send_from_hour:c.send_from_hour,send_to_hour:c.send_to_hour,stop_on_reply:c.stop_on_reply,track_opens:c.track_opens,track_clicks:c.track_clicks,steps:c.steps.map(({copyDirty,...x})=>x)};
  try{const r=c.id?await api("PUT","/api/mail/campaigns/"+c.id,body):await api("POST","/api/mail/campaigns",body);c.id=r.id;c.dirty=false;c.stats=r.stats;if(!quiet)toast("Saved");return true}catch(e){toast(e.message||"Couldn't save");return false}}
@@ -1011,7 +1009,7 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.id==="tPvLead"){S.tpl.pvLead=t.value;drawWork();return}
  if(t.matches("[data-fmerge]")){if(!t.value)return;const f=frameOf(t),tok=`{{${t.value}}}`;t.value="";if(f&&f.dataset.ready){f.contentWindow.focus();f.contentDocument.execCommand("insertText",false,tok);f.contentDocument.dispatchEvent(new Event("input"))}return}
  if(t.matches("[data-stpl]")){readCamp();S.camp.dirty=true;drawSteps();return}
- if(t.matches("[data-ssig],[data-sfoot],[data-sown]")&&S.camp){const i=+(t.dataset.ssig??t.dataset.sfoot??t.dataset.sown),k=t.matches("[data-ssig]")?"ssig":t.matches("[data-sown]")?"sown":"sfoot";readCamp();S.camp.dirty=true;refreshSF(i);const n=$q(`[data-${k}="${i}"]`);if(n)n.focus();stepPreviews(i);return}
+ if(t.matches("[data-ssig],[data-sfoot]")&&S.camp){const i=+(t.dataset.ssig??t.dataset.sfoot),k=t.matches("[data-ssig]")?"ssig":"sfoot";readCamp();S.camp.dirty=true;refreshSF(i);const n=$q(`[data-${k}="${i}"]`);if(n)n.focus();stepPreviews(i);return}
  if(t.id==="cmAcct"&&S.camp){readCamp();S.camp.dirty=true;drawFromInfo();drawSteps();return}
  if(t.id==="cmAcctLock"&&S.camp){readCamp();setPref("blastFrom",t.checked?(S.camp.account||"own"):null);drawFromInfo();toast(t.checked?(S.camp.account?"New blasts will send from "+((acctById(S.camp.account)||{}).email||"this address"):"New blasts will send from each lead owner's own mailbox"):"New blasts go back to each lead owner's own mailbox");return}
  if(t.id==="cmGroup"){const v=t.value;if(!v){$q("#cmGcount").textContent="";return}$q("#cmGcount").textContent="Counting…";const r=(await C.groupStats([v]).catch(()=>({})))[v];if($q("#cmGroup")&&$q("#cmGroup").value===v)$q("#cmGcount").textContent=r?`${r.n} lead${r.n===1?"":"s"}, ${r.m} with an email`:"";return}
