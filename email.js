@@ -718,7 +718,10 @@ function drawCampStats(){const c=S.camp,el=$q("#cmStats");if(!el||!c.stats)retur
 const gcText=(n,m)=>` (${n.toLocaleString()} lead${n===1?"":"s"}, ${m.toLocaleString()} email${m===1?"":"s"})`;
 // counted by the server in the full version: the names show first and the numbers are added when they arrive
 function gCount(v){return ""}
-function fillGCounts(sel){if(!sel)return;const opts=[...sel.options].filter(o=>o.value);C.groupStats(opts.map(o=>o.value)).then(r=>{for(const o of opts){const x=r[o.value];if(x&&!o.dataset.n){o.dataset.n=1;o.textContent+=gcText(x.n,x.m)}}}).catch(()=>{})}
+// Asks once more if the first try fails; an open search list is redrawn so the numbers show up in it.
+function fillGCounts(sel,again){if(!sel)return;const opts=[...sel.options].filter(o=>o.value&&!o.dataset.n);if(!opts.length)return;
+ C.groupStats(opts.map(o=>o.value)).then(r=>{for(const o of opts){const x=r[o.value];if(x&&!o.dataset.n){o.dataset.n=1;o.textContent+=gcText(x.n,x.m)}}
+  sel.dispatchEvent(new Event("ssel-refresh",{bubbles:true}))}).catch(()=>{if(!again&&sel.isConnected)setTimeout(()=>fillGCounts(sel,true),2000)})}
 // Which Lead Groups this campaign goes to (recorded each time leads are added).
 function audLine(c){const G=((c.audience||{}).groups||[]),n=(c.recipients||[]).length;
  if(!G.length)return n?`<div class="help" style="margin-bottom:10px"><b>Sending to:</b> ${n} recipient${n===1?"":"s"} <small class="mute">(added before the Lead Group was recorded)</small></div>`:"";
@@ -1012,7 +1015,7 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.matches("[data-ssig],[data-sfoot]")&&S.camp){const i=+(t.dataset.ssig??t.dataset.sfoot),k=t.matches("[data-ssig]")?"ssig":"sfoot";readCamp();S.camp.dirty=true;refreshSF(i);const n=$q(`[data-${k}="${i}"]`);if(n)n.focus();stepPreviews(i);return}
  if(t.id==="cmAcct"&&S.camp){readCamp();S.camp.dirty=true;drawFromInfo();drawSteps();return}
  if(t.id==="cmAcctLock"&&S.camp){readCamp();setPref("blastFrom",t.checked?(S.camp.account||"own"):null);drawFromInfo();toast(t.checked?(S.camp.account?"New blasts will send from "+((acctById(S.camp.account)||{}).email||"this address"):"New blasts will send from each lead owner's own mailbox"):"New blasts go back to each lead owner's own mailbox");return}
- if(t.id==="cmGroup"){const v=t.value;if(!v){$q("#cmGcount").textContent="";return}$q("#cmGcount").textContent="Counting…";const r=(await C.groupStats([v]).catch(()=>({})))[v];if($q("#cmGroup")&&$q("#cmGroup").value===v)$q("#cmGcount").textContent=r?`${r.n} lead${r.n===1?"":"s"}, ${r.m} with an email`:"";return}
+ if(t.id==="cmGroup"){const v=t.value;if(!v){$q("#cmGcount").textContent="";return}$q("#cmGcount").textContent="Counting…";let r;for(let k=0;k<2&&!r;k++){if(k)await new Promise(z=>setTimeout(z,1500));r=(await C.groupStats([v]).catch(()=>({})))[v]}if($q("#cmGroup")&&$q("#cmGroup").value===v)$q("#cmGcount").textContent=r?`${r.n.toLocaleString()} lead${r.n===1?"":"s"}, ${r.m.toLocaleString()} with an email`:"Couldn't count this group right now";return}
  if(t.closest("#cmSteps,.grid2")&&S.camp)S.camp.dirty=true;
 });
 document.addEventListener("input",e=>{const t=e.target;

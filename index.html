@@ -223,10 +223,6 @@ td[data-l=Phone]{white-space:nowrap}td.nm{cursor:pointer}td.nm b{color:var(--ink
 .fopts{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:13px}.fopts label{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--ink)}.fopts input{width:16px;height:16px;min-height:16px}
 .showall{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute);margin:2px 0 4px}.showall input{width:16px;height:16px;min-height:16px}
 .ltab .dt{font-size:12px;white-space:nowrap}
-#spop{position:fixed;z-index:300;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px #0009;padding:6px;display:flex;flex-direction:column;max-height:min(380px,60vh)}
-#spop input{min-height:36px;font-size:14px;margin:0 0 6px}#spop .splist{overflow:auto;overscroll-behavior:contain}
-#spop .splist button{display:block;width:100%;text-align:start;background:none;border:0;border-radius:6px;padding:6px 8px;min-height:0;font-size:14px;font-weight:400;color:var(--ink);cursor:pointer}
-#spop .splist button.hi,#spop .splist button:hover{background:var(--panel2)}#spop .splist button.cur{font-weight:700;color:var(--teal)}#spop .splist p{margin:6px 8px;font-size:13px}
 .stbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px}.stbar input{flex:1 1 200px;width:auto;min-height:36px;font-size:14px}
 .stlist{max-height:440px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px 8px}
 .strow{display:flex;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}.strow:last-child{border-bottom:0}
@@ -454,35 +450,10 @@ const fields=()=>((cfg&&cfg.fields)||[]).filter(f=>f.k!=="close_status");
 /* Lead Status (the Close statuses). Kept on each lead as l.status; older Close imports kept it in custom.close_status. */
 const statuses=()=>{if(cfg&&Array.isArray(cfg.statuses)&&cfg.statuses.length)return cfg.statuses;const f=((cfg&&cfg.fields)||[]).find(x=>x.k==="close_status");return f?(f.options||[]):[]};
 const statusOf=l=>l.status??((l.custom||{}).close_status)??"";
-/* Searchable dropdown for long lists (marked data-search): click it or start typing, then pick.
-   The real <select> keeps the value and gets a normal change event, so forms and filters work as before. */
-let spSel=null,spHi=0;
-function spClose(){const p=$("spop");if(p)p.remove();spSel=null}
-function spOpen(sel,q){spClose();spSel=sel;const r=sel.getBoundingClientRect(),el=document.createElement("div");el.id="spop";
- el.innerHTML=`<input type="search" placeholder="Search…" aria-label="Search ${esc(sel.getAttribute("aria-label")||"options")}" autocomplete="off"><div class="splist" role="listbox"></div>`;
- document.body.appendChild(el);
- const w=Math.min(Math.max(r.width,260),innerWidth-16),below=innerHeight-r.bottom>=260||r.top<260;
- el.style.left=Math.max(8,Math.min(r.left,innerWidth-w-8))+"px";el.style.width=w+"px";
- if(below)el.style.top=(r.bottom+4)+"px";else el.style.bottom=(innerHeight-r.top+4)+"px";
- const inp=el.querySelector("input");inp.value=q||"";inp.addEventListener("input",()=>{spHi=0;spFill()});inp.addEventListener("keydown",spKey);
- el.addEventListener("mousedown",e=>{const b=e.target.closest("[data-spv]");if(b){e.preventDefault();spPick(b.dataset.spv)}});
- spHi=-1;spFill();inp.focus()}
-function spOpts(){const p=$("spop");if(!p||!spSel)return[];const q=p.querySelector("input").value.trim().toLowerCase();return[...spSel.options].filter(o=>!q||o.text.toLowerCase().includes(q))}
-function spFill(){const p=$("spop");if(!p)return;const L=spOpts();if(spHi<0)spHi=Math.max(0,L.findIndex(o=>o.value===spSel.value));if(spHi>=L.length)spHi=L.length-1;
- p.querySelector(".splist").innerHTML=L.map((o,i)=>`<button type="button" role="option" tabindex="-1" data-spv="${esc(o.value)}" class="${o.value===spSel.value?"cur ":""}${i===spHi?"hi":""}" aria-selected="${o.value===spSel.value}">${esc(o.text)}</button>`).join("")||`<p class="mute">No match</p>`;
- const h=p.querySelector(".splist .hi");if(h)h.scrollIntoView({block:"nearest"})}
-function spKey(e){e.stopPropagation();const L=spOpts();
- if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();spHi=Math.max(0,Math.min(L.length-1,spHi+(e.key==="ArrowDown"?1:-1)));spFill();return}
- if(e.key==="Enter"){e.preventDefault();if(L[spHi])spPick(L[spHi].value);return}
- if(e.key==="Escape"||e.key==="Tab"){if(e.key==="Escape")e.preventDefault();const s=spSel;spClose();if(s&&e.key==="Escape")s.focus()}}
-function spPick(v){const s=spSel;spClose();if(!s)return;if(s.value!==v){s.value=v;s.dispatchEvent(new Event("change",{bubbles:true}))}s.focus()}
-document.addEventListener("mousedown",e=>{const s=e.target.closest&&e.target.closest("select[data-search]");
- if(s&&e.button===0&&!s.disabled){e.preventDefault();if(spSel===s)spClose();else{s.focus();spOpen(s)}return}
- const p=$("spop");if(p&&!p.contains(e.target))spClose()},true);
-document.addEventListener("keydown",e=>{const s=e.target;if(!(s.matches&&s.matches("select[data-search]"))||e.ctrlKey||e.metaKey)return;
- if(e.key.length===1&&e.key!==" "){e.preventDefault();spOpen(s,e.key)}else if(["Enter"," ","ArrowDown","ArrowUp","F4"].includes(e.key)){e.preventDefault();spOpen(s)}},true);
+/* Searchable dropdowns (select[data-search]) are handled by one script further down (see "Searchable dropdowns").
+   spOpen(select) opens one from code; it is set once that script has loaded. */
+let spOpen=()=>{};
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="stNew"){e.preventDefault();const b=document.querySelector("[data-stadd]");if(b)b.click()}});
-addEventListener("resize",spClose);addEventListener("scroll",e=>{const p=$("spop");if(p&&!p.contains(e.target))spClose()},true);
 /* fill a row's stage/owner dropdown with every option the first time the pointer or keyboard reaches it */
 const lzFill=e=>{const s=e.target;if(!s||!s.matches||!s.matches("select[data-lz]"))return;const v=s.value,k=s.dataset.lz;delete s.dataset.lz;s.innerHTML=k==="stage"?stageOpts(v):ownerOpts(v);s.value=v};
 ["mouseover","mousedown","focusin","touchstart"].forEach(ev=>document.addEventListener(ev,lzFill,true));
@@ -2285,6 +2256,9 @@ async function start(){
   if(!e.altKey&&k.length===1&&k!==" "){e.preventDefault();open(t,k)}},true);
  addEventListener("scroll",e=>{if(pop&&!(e.target&&e.target.nodeType===1&&pop.contains(e.target)))close()},true);
  addEventListener("resize",()=>close());
+ /* options changed while open (e.g. Lead Group counts arriving): redraw, keeping what was typed */
+ document.addEventListener("ssel-refresh",e=>{if(pop&&sel===e.target){draw();place()}});
+ spOpen=(s,q)=>{s.focus();open(s,q)};
 })();
 const _slimC={v:null,at:0,busy:false},_nameQ={ids:[],asked:new Set(),t:0};
 window.CRM={openLead:(id,o)=>SLon&&id&&!leadById(id)?SL.ensure([id]).then(()=>{if(leadById(id))openLead(id,o);else toast("That lead wasn't found")}):openLead(id,o),closeLead:()=>closeOv("drawer"),leadDirty:()=>!!(cur&&formDirty),esc,toast,api,matches,contactsOf,leadHref,filtered,stages,stg,nm,render:()=>render(),renderUsers:M=>renderUsers(M),orderedViews:()=>orderedViews(),blankF,logAct,fieldsCfg:()=>fields(),get users(){return people},get leads(){return leads},
