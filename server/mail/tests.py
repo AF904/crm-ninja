@@ -725,6 +725,32 @@ class StepSnippetTests(TestCase):
         self.assertIn("1654 Calle Tulipan", r["html"])
         self.assertNotIn("TEAM FOOTER", r["html"])
 
+    def test_saved_footer_can_stand_in_for_the_team_address(self):
+        m = self.sent({"subject": "Hi", "html": "<p>Hello</p>", "footer_id": self.foot.pk, "own_address": True})
+        self.assertIn("1654 Calle Tulipan", m.html)
+        self.assertNotIn("1 Main St", m.html)
+        self.assertNotIn("ZFC", m.html)
+        self.assertIn("/e/u/", m.html)  # unsubscribe always stays
+
+    def test_inserted_footer_can_stand_in_for_the_team_address(self):
+        body = f'<p>Hello</p><div data-crm-footer="{self.foot.pk}">Biller Bolt · 1654 Calle Tulipan, San Juan, PR</div>'
+        m = self.sent({"subject": "Hi", "html": body, "own_address": True})
+        self.assertEqual(m.html.count("1654 Calle Tulipan"), 1)
+        self.assertNotIn("1 Main St", m.html)
+        self.assertIn("/e/u/", m.html)
+
+    def test_own_address_needs_a_saved_footer(self):
+        for step in ({"footer_id": "none"}, {}):
+            m = self.sent({"subject": "Hi", "html": "<p>Hello</p>", "own_address": True, **step})
+            self.assert_compliance(m.html)
+
+    def test_preview_uses_own_address(self):
+        r = self.c.post("/api/mail/preview", {"html": "<p>Hello</p>", "account": self.box.pk, "bulk": True,
+                                              "footer_id": self.foot.pk, "own_address": True}, format="json").json()
+        self.assertIn("1654 Calle Tulipan", r["html"])
+        self.assertNotIn("1 Main St", r["html"])
+        self.assertIn("Unsubscribe", r["html"])
+
     def test_new_campaign_does_not_stop_on_reply_by_default(self):
         cid = self.c.post("/api/mail/campaigns", {"name": "D", "kind": "drip", "steps": [{"subject": "Hi"}]}, format="json").json()["id"]
         self.assertFalse(self.Campaign.objects.get(pk=cid).stop_on_reply)

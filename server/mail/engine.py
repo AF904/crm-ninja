@@ -225,7 +225,7 @@ def render_step(campaign, step, enr, lead, account, token):
     sig, foot = render.snippets_for(step, ctx)
     if step.get("signature"):  # signature on this email: a saved one, or the sending address's own
         merged = render.add_signature(merged, html, account, sig)
-    body = render.with_footer(merged, token, html, foot)
+    body = render.with_footer(merged, token, html, foot, render.uses_own_address(step, html, foot))
     return render.merge(subject, ctx, html=False), body, files
 
 
