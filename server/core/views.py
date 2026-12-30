@@ -642,7 +642,7 @@ def outscraper_settings(request):
 @api_view(["GET", "POST"])
 def outscraper_job(request):
     """GET: the current search. POST {action}: search {queries, limit, name} | review {overrides} |
-    enrich {max_domains, with_no_email} | resume | discard."""
+    enrich {max_domains, with_no_email} | resume | refetch | discard."""
     from . import outscraper as OS
     if not _os_admin(request):
         return Response({"detail": OS_DENIED}, status=403)
@@ -676,6 +676,8 @@ def outscraper_job(request):
             audit(request, "create", "outscraper", "enrich", None, {"max_domains": mx})
         elif act == "resume":
             OS.resume(key)
+        elif act == "refetch":
+            OS.refetch(key)
         elif act == "discard":
             if OS.busy():
                 return Response({"detail": "It's still working; wait for it to finish."}, status=400)
