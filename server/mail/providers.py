@@ -44,7 +44,7 @@ def file_path(f):
     return p
 
 
-def build_mime(account, *, to, cc, bcc, subject, html, text, in_reply_to="", references="", headers=None, message_id=None, files=None):
+def build_mime(account, *, to, cc, bcc, subject, html, text, in_reply_to="", references="", headers=None, message_id=None, files=None, inline=None):
     m = EmailMessage()
     domain = account.email.split("@")[-1]
     m["Message-ID"] = message_id or make_msgid(domain=domain)
@@ -64,6 +64,11 @@ def build_mime(account, *, to, cc, bcc, subject, html, text, in_reply_to="", ref
         m[k] = v
     m.set_content(text or " ")
     m.add_alternative(html or "<p></p>", subtype="html")
+    if inline:  # pictures carried in the email (see inline.py): text / (html + pictures), so they show without downloading
+        part = m.get_payload()[-1]
+        for im in inline:
+            part.add_related(im["data"], maintype="image", subtype=im["subtype"], cid=im["cid"],
+                             disposition="inline", filename=im["name"])
     for f in files or []:
         p = file_path(f)
         if not p:
@@ -114,6 +119,8 @@ def friendly(e):
 
 def send(account, **kw):
     """Send one email. Returns the Message-ID header used."""
+    from . import inline
+    kw["html"], kw["inline"] = inline.embed(kw.get("html") or "")
     if account.provider == "mailgun":
         return send_mailgun(account, **kw)
     m = build_mime(account, **kw)
@@ -160,10 +167,10 @@ def _mailgun(account, method, path, fields=None):
         raise MailError(friendly(e))
 
 
-def send_mailgun(account, *, to, cc, bcc, subject, html, text, in_reply_to="", references="", headers=None, message_id=None, files=None):
-    if files:  # with attachments, hand Mailgun the whole message
+def send_mailgun(account, *, to, cc, bcc, subject, html, text, in_reply_to="", references="", headers=None, message_id=None, files=None, inline=None):
+    if files or inline:  # with attachments or embedded pictures, hand Mailgun the whole message
         m = build_mime(account, to=to, cc=cc, bcc=[], subject=subject, html=html, text=text, in_reply_to=in_reply_to,
-                       references=references, headers=headers, message_id=message_id, files=files)
+                       references=references, headers=headers, message_id=message_id, files=files, inline=inline)
         boundary = "crmninja" + base64.b16encode(os.urandom(8)).decode()
         parts = []
         for x in list(to) + list(cc or []) + list(bcc or []):
