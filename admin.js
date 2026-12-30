@@ -4,7 +4,7 @@
 const C=window.CRM,esc=C.esc,toast=C.toast,api=C.api;
 const $q=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const S={tab:"overview",ov:null,ph:null,tables:null,table:null,tkey:"",tq:"",toff:0,tf:{},audit:null,af:{},dnc:null,search:null,buyP:null,cfg:null,ai:null,voices:null,busy:{}};
-const TABS=[["overview","Overview",null],["users","Users & access","users"],["phone","Phone setup","phone"],["ai","AI calling","!admin"],["audit","Audit log","audit"],["data","Data","*"],["close","Import from Close","!admin"],["settings","Settings","settings"]];
+const TABS=[["overview","Overview",null],["users","Users & access","users"],["phone","Phone setup","phone"],["ai","AI calling","!admin"],["audit","Audit log","audit"],["data","Data","*"],["close","Import from Close","!admin"],["outscraper","Find leads (Outscraper)","!admin"],["settings","Settings","settings"]];
 const areas=()=>(C.meInfo&&C.meInfo.areas)||[];
 const has=a=>a==="!admin"?!!C.isAdmin:a==="*"?areas().some(x=>["records","email","phone","calls","dialer","users","audit","settings"].includes(x)):!a||areas().includes(a);
 const sub=()=>{const h=location.hash.slice(1).split("/");return TABS.some(t=>t[0]===h[1])?h[1]:"overview"};
@@ -70,7 +70,7 @@ function mount(M){
  root=$q("#adm-root");bind(root);
  const P=$q("#adm-p");
  if(S.tab==="users")return C.renderUsers(P);
- ({overview:rOverview,phone:rPhone,ai:rAI,audit:rAudit,data:rData,settings:rSettings,close:rClose}[S.tab]||rOverview)(P);
+ ({overview:rOverview,phone:rPhone,ai:rAI,audit:rAudit,data:rData,settings:rSettings,close:rClose,outscraper:rOutscraper}[S.tab]||rOverview)(P);
 }
 function rerender(){if(C.view==="admin")C.render()}
 
@@ -379,6 +379,67 @@ function rClose(P){
 async function pollClose(P,once){clearTimeout(CL.timer);try{CL.job=await api("GET","/api/admin/close/import")}catch(e){return}
  if(S.tab!=="close"||!document.body.contains(P))return;rClose(P);
  if(CL.job&&CL.job.step&&!CL.job.done)CL.timer=setTimeout(()=>pollClose(P),1500);else if(CL.job&&CL.job.done&&!once&&CL.job.ok){toast("Close import finished");C.render&&setTimeout(()=>location.reload(),1500)}}
+// Outscraper lead finder: search Google Maps, sort the places before paying for emails (chains, shared sites,
+// leads already in the CRM), look up each new website once, then add the leads and Lead Groups. core/outscraper.py.
+const OS=S.os={key:null,job:null,cfg:null,timer:0,busy:false,what:"gas station",where:"",limit:500,name:"",ov:null,max:"",noEmail:true,showCfg:false};
+const osApi=(m,p,b)=>api(m,"/api/admin/outscraper/"+p,b);
+function rOutscraper(P){
+ const k=OS.key,j=OS.job,c=OS.cfg,st=j&&j.state,s=(j&&j.summary)||{},n=x=>(+x||0).toLocaleString();
+ const work=["searching","enriching","importing"].includes(st);
+ if(OS.ov===null&&st==="review")OS.ov=new Set(s.overrides||[]);
+ const where=OS.where.split("\n").map(x=>x.trim()).filter(Boolean),queries=where.map(w=>OS.what.trim()?`${OS.what.trim()}, ${w}`:w);
+ const kinds=[["new","New website: one email lookup per domain","✓ look up"],["crm","Website already in the CRM","skip lookup"],["chain","Chain or shared site (brand or platform)","skip lookup"],["nosite","No website","skip lookup"],["dupe","Already a lead in the CRM (same phone or place)","not added"],["closed","Permanently closed","not added"]];
+ P.innerHTML=`<div style="display:grid;gap:14px;max-width:960px">
+ <section class="box"><h3>Outscraper API key</h3><p class="mute">Outscraper: Profile › API token. Saved encrypted once it works; the page only ever sees its last 4 characters.</p>
+  <form id="osKey" class="btns" style="align-items:end"><label style="flex:1 1 320px">API key<input type="password" autocomplete="off" placeholder="${k&&k.saved?`Saved key ••••${esc(k.hint)} · paste a new one to replace it`:"Paste your Outscraper API key"}" ${k&&k.saved?"":"required"}></label><button class="pri" ${OS.busy?"disabled":""}>${OS.busy?"Checking…":k&&k.saved?"Check again":"Save key"}</button>${k&&k.saved?`<button type="button" class="ghost" data-osforget>Forget key</button>`:""}</form>
+  ${k&&k.saved?`<p class="mute" style="font-size:13px;margin-top:6px">✓ Key ending in ••••${esc(k.hint)} saved${k.by?` by ${esc(k.by)}${k.at?`, ${ago(k.at)}`:""}`:""}.</p>`:""}</section>
+ ${!st||st==="done"?`<section class="box"><h3>New search</h3><p class="mute">Step 1 searches Google Maps only (no emails yet). You then see which websites are worth an email lookup, and approve the cost, before anything else is paid for.</p>
+  <form id="osSearch"><div class="btns" style="align-items:end"><label style="flex:1 1 220px">What<input id="osWhat" value="${esc(OS.what)}" placeholder="gas station"></label><label style="flex:0 0 150px">Places per search<input id="osLimit" type="number" min="1" max="5000" value="${esc(OS.limit)}"></label><label style="flex:1 1 220px">Name for the Lead Groups<input id="osName" value="${esc(OS.name)}" placeholder="Gas Stations CA"></label></div>
+  <label style="display:block;margin-top:8px">Where (one city, county or state per line)<textarea id="osWhere" rows="5" placeholder="San Diego, CA&#10;Los Angeles, CA&#10;Fresno, CA">${esc(OS.where)}</textarea></label>
+  <p class="mute" style="font-size:13px">${queries.length?`${queries.length} search${queries.length>1?"es":""}, up to ${n(queries.length*OS.limit)} places: ${esc(queries.slice(0,3).join(" · "))}${queries.length>3?" …":""}. Google Maps shows at most about 500 places per search, so use cities or counties, not a whole state.`:"Add at least one place."}</p>
+  <div class="btns"><button class="pri" ${!queries.length||!(k&&k.saved)?"disabled":""}>Search Google Maps</button>${k&&k.saved?"":`<span class="mute" style="align-self:center">Save your API key first.</span>`}</div></form></section>`:""}
+ ${st?`<section class="box"><h3>${esc(j.name||"Search")}</h3><p class="mute" style="font-size:13px">Started by ${esc(j.by||"")} ${ago(j.started)}${j.queries?` · ${j.queries.length} search${j.queries.length>1?"es":""}`:""}</p>
+  ${work?`<p><b>${esc(j.step||"Working")}</b>${j.running?" …":""}</p>${j.running?"":`<p class="err">It stopped (the server may have restarted). Carry on picks up where it left off; nothing is paid for twice.</p><div class="btns"><button class="pri" data-osact="resume">Carry on</button><button class="ghost" data-osact="discard">Discard</button></div>`}`:""}
+  ${st==="error"?`<p class="err">⚠ ${esc(j.error||"It stopped")}</p><div class="btns">${j.search_id||j.batches?`<button class="pri" data-osact="resume">Try again</button>`:""}<button class="ghost" data-osact="discard">Discard</button></div>`:""}
+  ${st==="review"?`<p><b>${n(s.places)} places found.</b> Here is what happens to them:</p>
+   <div class="scroll" style="margin:8px 0"><table class="adm"><tbody>${kinds.map(([kk,label,what])=>`<tr><td>${label}</td><td style="text-align:right;white-space:nowrap"><b>${n(s[kk])}</b> place${+s[kk]===1?"":"s"}</td><td class="mute" style="white-space:nowrap">${what}</td></tr>`).join("")}</tbody></table></div>
+   <p style="font-size:17px;margin:12px 0"><b>${n(s.domains)} unique websites to look up</b> ≈ <b>$${(+s.cost||0).toFixed(2)}</b> <span class="mute" style="font-size:13px">(estimate at $${(+s.rate||0).toFixed(2)} per 1,000; Outscraper bills the real price)</span></p>
+   ${(s.shared||[]).length?`<details style="margin:8px 0"><summary>${s.shared.length} chain or shared websites skipped (tick one to look it up anyway)</summary><div style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin-top:6px">${s.shared.map(x=>`<label class="cb" style="display:flex;align-items:center;gap:8px;margin:4px 0"><input type="checkbox" style="width:auto;min-height:0" data-osov="${esc(x.domain)}" ${OS.ov.has(x.domain)?"checked":""}> ${esc(x.domain)} <span class="mute" style="font-size:12px">${x.places} place${x.places>1?"s":""}${x.brand?" · brand list":" · shared in this search"}</span></label>`).join("")}</div><button class="ghost sm" style="margin-top:6px" data-osact="review">Update the count</button></details>`:""}
+   <div class="btns" style="align-items:end;margin-top:8px"><label style="flex:0 0 220px">Look up at most (optional)<input id="osMax" type="number" min="0" value="${esc(OS.max)}" placeholder="all ${n(s.domains)}"></label></div>
+   <label class="cb" style="display:flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" style="width:auto;min-height:0" id="osNoEmail" ${OS.noEmail?"checked":""}> Also add the places that get no email (phone and address only, for calling)</label>
+   <div class="btns" style="margin-top:10px"><button class="pri" data-osact="enrich" ${s.domains||OS.noEmail?"":"disabled"}>${s.domains?`Approve: look up ${n(OS.max!==""?Math.min(+OS.max,s.domains):s.domains)} websites and add the leads`:"Add the leads (no lookups needed)"}</button><button class="ghost" data-osact="discard">Discard this search</button></div>`:""}
+  ${st==="done"&&j.result?`<p>✓ Added <b>${n(j.result.leads)}</b> leads · <b>${n(j.result.unique)}</b> with an email no other lead has · emails found for ${n(j.found)} websites.</p>
+   <p>Lead Groups:</p><ul>${(j.result.groups||[]).map(g=>`<li><b>${esc(g.name)}</b> (${n(g.n)} leads)</li>`).join("")}</ul><p class="mute" style="font-size:13px">Pick them from the Lead Group list on the Leads screen, or add the "unique emails" one to a blast.</p><div class="btns"><a class="ebtn" href="#leads">Go to Leads</a><button class="ghost" data-osact="discard">Clear</button></div>`:""}
+  ${(j.log||[]).length?`<details style="margin-top:10px"><summary>Log</summary><div style="max-height:220px;overflow:auto;font-size:13px">${j.log.map(x=>`<div style="padding:3px 0;border-bottom:1px solid var(--line)">${esc(x)}</div>`).join("")}</div></details>`:""}
+ </section>`:""}
+ ${c?`<section class="box"><details ${OS.showCfg?"open":""} id="osCfgD"><summary><b>Chains and shared sites</b> <span class="mute">(${c.chains.length} domains never looked up)</span></summary>
+  <p class="mute" style="font-size:13px">Websites shared by many unrelated places: a lookup on these returns a brand's head office or a platform, never the owner. A domain used by ${c.shared_at} or more places in one search is skipped too.</p>
+  <form id="osCfg"><label>Domains (one per line)<textarea id="osChains" rows="8">${esc(c.chains.join("\n"))}</textarea></label>
+  <div class="btns" style="align-items:end"><label style="flex:0 0 200px">Skip a domain shared by<input id="osShared" type="number" min="2" value="${esc(c.shared_at)}"></label><label style="flex:0 0 220px">Estimated $ per 1,000 lookups<input id="osRate" type="number" step="0.01" min="0" value="${esc(c.rate)}"></label><button class="pri">Save</button><button type="button" class="ghost" data-osreset>Reset the list</button></div></form></details></section>
+ ${(c.history||[]).length?`<section class="box"><h3>Past searches</h3><div class="scroll"><table class="adm"><thead><tr><th>When</th><th>Name</th><th>Places</th><th>Looked up</th><th>Est. cost</th><th>Leads added</th><th>Unique emails</th></tr></thead><tbody>${c.history.map(h=>`<tr><td>${dt(h.at)}</td><td>${esc(h.name)}</td><td>${n(h.places)}</td><td>${n(h.domains)}</td><td>$${(+h.cost||0).toFixed(2)}</td><td>${n(h.leads)}</td><td>${n(h.unique)}</td></tr>`).join("")}</tbody></table></div></section>`:""}`:""}
+ </div>`;
+ const f=P.querySelector("#osSearch");if(f){f.oninput=()=>{OS.what=$q("#osWhat").value;OS.where=$q("#osWhere").value;OS.limit=+$q("#osLimit").value||500;OS.name=$q("#osName").value;const keep=document.activeElement&&document.activeElement.id,pos=document.activeElement&&document.activeElement.selectionStart;rOutscraper(P);const el=keep&&$q("#"+keep);if(el){el.focus();try{el.setSelectionRange(pos,pos)}catch(e){}}};
+  f.onsubmit=async e=>{e.preventDefault();try{OS.job=await osApi("POST","job",{action:"search",queries,limit:OS.limit,name:OS.name.trim()});OS.ov=null;toast("Search sent to Outscraper");osPoll(P)}catch(err){toast(err.message)}}}
+ P.querySelector("#osKey").onsubmit=async e=>{e.preventDefault();OS.busy=true;rOutscraper(P);try{OS.key=await osApi("POST","key",{key:e.target.querySelector("input").value.trim()});toast("Outscraper key works")}catch(err){toast(err.message)}OS.busy=false;rOutscraper(P)};
+ const cf=P.querySelector("#osCfg");if(cf)cf.onsubmit=async e=>{e.preventDefault();try{OS.cfg=await osApi("POST","settings",{chains:$q("#osChains").value.split(/[\n,]/),shared_at:$q("#osShared").value,rate:$q("#osRate").value});OS.showCfg=true;toast("Saved");OS.job=await osApi("GET","job")}catch(err){toast(err.message)}rOutscraper(P)};
+ const cd=P.querySelector("#osCfgD");if(cd)cd.ontoggle=()=>{OS.showCfg=cd.open};
+ P.onchange=e=>{const t=e.target;if(t.dataset.osov){t.checked?OS.ov.add(t.dataset.osov):OS.ov.delete(t.dataset.osov)}else if(t.id==="osNoEmail"){OS.noEmail=t.checked;rOutscraper(P)}else if(t.id==="osMax"){OS.max=t.value;rOutscraper(P)}};
+ P.onclick=async e=>{const t=e.target.closest("button");if(!t)return;
+  if(t.dataset.osforget!==undefined){if(!confirm("Forget the saved Outscraper API key?"))return;try{OS.key=await osApi("DELETE","key");toast("Key forgotten")}catch(err){toast(err.message)}rOutscraper(P);return}
+  if(t.dataset.osreset!==undefined){if(!confirm("Put the chain list back to the built-in one? Domains you added are removed."))return;try{OS.cfg=await osApi("POST","settings",{chains_reset:true});OS.showCfg=true;OS.job=await osApi("GET","job")}catch(err){toast(err.message)}rOutscraper(P);return}
+  const a=t.dataset.osact;if(!a)return;
+  if(a==="discard"&&OS.job&&OS.job.state==="review"&&!confirm("Discard this search? Its places aren't added and you'd pay for the search again to get them back."))return;
+  if(a==="enrich"){const s=OS.job.summary||{},m=OS.max!==""?Math.min(+OS.max,s.domains):s.domains;if(m&&!confirm(`Look up ${m.toLocaleString()} websites at Outscraper (about $${(m*(+s.rate||0)/1000).toFixed(2)}) and add the leads?`))return}
+  t.disabled=true;try{OS.job=await osApi("POST","job",{action:a,overrides:OS.ov?[...OS.ov]:[],max_domains:OS.max,with_no_email:OS.noEmail});if(a==="discard"){OS.ov=null;OS.max=""}if(a==="enrich"||a==="resume")toast("Working on it");if(a==="review")toast("Count updated")}catch(err){toast(err.message)}
+  rOutscraper(P);osPoll(P)};
+ if(OS.key===null){OS.key=false;osApi("GET","key").then(x=>{OS.key=x;rOutscraper(P)}).catch(()=>{})}
+ if(!OS.cfg){osApi("GET","settings").then(x=>{OS.cfg=x;if(document.body.contains(P))rOutscraper(P)}).catch(()=>{})}
+ if(!OS.job)osPoll(P);
+}
+async function osPoll(P){clearTimeout(OS.timer);try{const prev=OS.job&&OS.job.state;OS.job=await osApi("GET","job");if(prev&&prev!=="done"&&OS.job.state==="done"){OS.cfg=null;toast("Outscraper leads added");C.render&&setTimeout(()=>location.reload(),2500)}}catch(e){return}
+ if(S.tab!=="outscraper"||!document.body.contains(P))return;
+ const a=document.activeElement;if(!(a&&P.contains(a)&&/INPUT|TEXTAREA/.test(a.tagName)))rOutscraper(P);
+ if(OS.job&&OS.job.running)OS.timer=setTimeout(()=>osPoll(P),3000)}
 function rData(P){
  if(!S.tables){P.innerHTML=`<p class="mute">Loading…</p>`;load("tables",async()=>{S.tables=await api("GET","/api/admin/tables")});return}
  if(S.tables.error){P.innerHTML=esc(S.tables.error);return}

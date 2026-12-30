@@ -30,6 +30,9 @@ urlpatterns = [
     path("api/admin/close/check", views.close_check),
     path("api/admin/close/import", views.close_import),
     path("api/admin/close/key", views.close_key),
+    path("api/admin/outscraper/key", views.outscraper_key),
+    path("api/admin/outscraper/settings", views.outscraper_settings),
+    path("api/admin/outscraper/job", views.outscraper_job),
     path("app/email.js", views.email_js),
     path("app/<str:name>", views.app_file),
     # Admin screen
