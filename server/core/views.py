@@ -576,3 +576,113 @@ def close_import(request):
         return Response({"detail": str(e)}, status=400)
     audit(request, "create", "closeimport", "run", None, {"parts": parts, "views": len(d.get("views") or []), "bring_leads": bool(d.get("bring_leads"))})
     return Response({"ok": True})
+
+
+# ---------- Outscraper lead finder ----------
+def _os_admin(request):
+    return request.user.is_admin_role
+
+
+OS_DENIED = "Only Owners and Admins can use Outscraper."
+
+
+@api_view(["GET", "POST", "DELETE"])
+def outscraper_key(request):
+    """The saved Outscraper API key: GET says whether there is one (never the key itself), POST {key} checks and
+    saves a new one (encrypted), DELETE forgets it."""
+    from . import outscraper as OS
+    if not _os_admin(request):
+        return Response({"detail": OS_DENIED}, status=403)
+    if request.method == "DELETE":
+        if OS.forget_key():
+            audit(request, "delete", "outscraperkey", "saved", None, None)
+        return Response(OS.key_info())
+    if request.method == "POST":
+        given = (request.data.get("key") or "").strip()
+        key = given or OS.saved_key()
+        if not key:
+            return Response({"detail": "Paste your Outscraper API key."}, status=400)
+        try:
+            OS.check_key(key)
+        except OS.OutscraperError as e:
+            return Response({"detail": str(e)}, status=400)
+        if given and given != OS.saved_key():
+            OS.save_key(given, request.user)
+            audit(request, "update", "outscraperkey", "saved", None, {"hint": given[-4:]})
+    return Response(OS.key_info())
+
+
+@api_view(["GET", "POST"])
+def outscraper_settings(request):
+    """Chain / shared-site domains, the estimated price per 1,000 lookups, the shared-site threshold, and history."""
+    from . import outscraper as OS
+    if not _os_admin(request):
+        return Response({"detail": OS_DENIED}, status=403)
+    if request.method == "POST":
+        d, kw = request.data, {}
+        if isinstance(d.get("chains"), list):
+            kw["chains"] = sorted({OS.domain_of(x) or str(x).strip().lower() for x in d["chains"] if str(x).strip()})
+        if d.get("chains_reset"):
+            kw["chains"] = OS.DEFAULT_CHAINS
+        for k, lo, hi in (("rate", 0, 1000), ("shared_at", 2, 1000)):
+            if d.get(k) is not None:
+                try:
+                    kw[k] = min(max(float(d[k]), lo), hi)
+                except (TypeError, ValueError):
+                    return Response({"detail": f"{k} must be a number"}, status=400)
+        if "shared_at" in kw:
+            kw["shared_at"] = int(kw["shared_at"])
+        OS.save_settings(**kw)
+        audit(request, "update", "outscraper", "settings", None, {k: (len(v) if k == "chains" else v) for k, v in kw.items()})
+        if OS.job().get("state") == "review":
+            OS.reanalyze()
+    return Response(OS.settings_data())
+
+
+@api_view(["GET", "POST"])
+def outscraper_job(request):
+    """GET: the current search. POST {action}: search {queries, limit, name} | review {overrides} |
+    enrich {max_domains, with_no_email} | resume | discard."""
+    from . import outscraper as OS
+    if not _os_admin(request):
+        return Response({"detail": OS_DENIED}, status=403)
+    if request.method == "GET":
+        return Response(OS.public_job())
+    d = request.data
+    act = d.get("action")
+    key = OS.saved_key()
+    try:
+        if act == "search":
+            queries = [str(q).strip() for q in (d.get("queries") or []) if str(q).strip()][:250]
+            if not queries:
+                return Response({"detail": "Add at least one search, like: gas station, San Diego, CA"}, status=400)
+            if not key:
+                return Response({"detail": "Save your Outscraper API key first."}, status=400)
+            try:
+                limit = min(max(int(d.get("limit") or 500), 1), 5000)
+            except (TypeError, ValueError):
+                return Response({"detail": "Places per search must be a number"}, status=400)
+            name = str(d.get("name") or "").strip()[:80] or queries[0][:80]
+            OS.start_search(key, request.user, queries, limit, name)
+            audit(request, "create", "outscraper", "search", None, {"queries": queries, "limit": limit, "name": name})
+        elif act == "review":
+            ov = sorted({OS.domain_of(x) or str(x).strip().lower() for x in d.get("overrides") or [] if str(x).strip()})
+            OS.reanalyze(ov)
+        elif act == "enrich":
+            if not key:
+                return Response({"detail": "Save your Outscraper API key first."}, status=400)
+            mx = d.get("max_domains")
+            OS.start_enrich(key, request.user, int(mx) if mx not in (None, "") else None, d.get("with_no_email", True))
+            audit(request, "create", "outscraper", "enrich", None, {"max_domains": mx})
+        elif act == "resume":
+            OS.resume(key)
+        elif act == "discard":
+            if OS.busy():
+                return Response({"detail": "It's still working; wait for it to finish."}, status=400)
+            OS.save_job({})
+            audit(request, "delete", "outscraper", "job", None, None)
+        else:
+            return Response({"detail": "Unknown action"}, status=400)
+    except OS.OutscraperError as e:
+        return Response({"detail": str(e)}, status=400)
+    return Response(OS.public_job())
