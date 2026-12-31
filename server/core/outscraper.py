@@ -35,6 +35,7 @@ MAX_WAIT = 3 * 3600  # give up on a request after this long
 BATCH = 250          # domains per Leads & Contacts request (Outscraper's limit per request)
 SHARED_AT = 3        # a domain used by this many places in one search is treated as a chain or shared site
 DEFAULT_RATE = 3.0   # estimated $ per 1,000 domains looked up (Outscraper's price varies with volume)
+KEPT = 2 * 3600      # Outscraper keeps a finished request's results about this long
 STALE = 180          # a job not heard from in this many seconds is no longer running (server restarted)
 
 # Brands and platforms whose website is shared by many unrelated places. A lookup on these returns the brand's
@@ -143,8 +144,10 @@ def poll(key, rid, on_wait=None, info=None):
             return _flatten(j.get("data"))
         if time.time() - t0 > MAX_WAIT:
             raise OutscraperError(f"Outscraper request {rid} still isn't finished after {MAX_WAIT // 3600} hours.")
+        if job().get("stop"):
+            raise OutscraperError("Stopped. Outscraper may still finish the request on its side.")
         if on_wait:
-            on_wait(int(time.time() - t0))
+            on_wait(int(time.time() - t0), st or "no status")
         time.sleep(POLL)
 
 
@@ -457,7 +460,7 @@ def _thread(fn, *args):
 def start_search(key, user, queries, limit, name):
     if busy():
         raise OutscraperError("Outscraper is already working on a search.")
-    save_job({"state": "searching", "name": name, "queries": queries, "limit": limit, "by": user.display_name,
+    save_job({"state": "searching", "stop": False, "name": name, "queries": queries, "limit": limit, "by": user.display_name,
               "by_id": user.pk, "started": timezone.now().isoformat(), "log": [], "step": "Starting the search"})
     _thread(run_search, key)
 
@@ -470,11 +473,11 @@ def run_search(key):
         log(f"Search sent to Outscraper ({len(d['queries'])} searches, up to {d['limit']} places each).")
     rid = job()["search_id"]
     info = {}
-    got = poll(key, rid, on_wait=lambda s: update(step=f"Outscraper is searching Google Maps ({s // 60} min so far)"), info=info)
+    got = poll(key, rid, on_wait=lambda s, st: update(step=f"Outscraper is searching Google Maps ({s // 60} min so far, status: {st})"), info=info)
     places = [slim_place(p) for p in got if (p.get("name") or "").strip()]
     log(f"Outscraper found {len(places)} places (request {rid}, status {info.get('status')}, results per search: {info.get('shape')}).")
     rows, look, summary = analyze(places)
-    update(state="review", step="Check the list and approve the email lookup", places=places, summary=summary)
+    update(state="review", searched_at=timezone.now().isoformat(), step="Check the list and approve the email lookup", places=places, summary=summary)
 
 
 def reanalyze(overrides=None):
@@ -493,7 +496,7 @@ def start_enrich(key, user, max_domains, with_no_email):
     rows, look, summary = analyze(d.get("places") or [], d.get("summary", {}).get("overrides", []))
     if max_domains is not None:
         look = look[:max(0, int(max_domains))]
-    update(state="enriching", step="Looking up emails", lookup=look, batches=[], contacts={},
+    update(state="enriching", stop=False, step="Looking up emails", lookup=look, batches=[], contacts={},
            with_no_email=bool(with_no_email), approved_by=user.display_name, approved_cost=round(len(look) * summary["rate"] / 1000, 2))
     log(f"{user.display_name} approved looking up {len(look)} domains (about ${len(look) * summary['rate'] / 1000:.2f}).")
     _thread(run_enrich, key)
@@ -513,7 +516,7 @@ def run_enrich(key):
     for n, b in enumerate(batches):
         if b.get("done"):
             continue
-        got = poll(key, b["id"], on_wait=lambda s, n=n: update(step=f"Outscraper is finding emails (batch {n + 1} of {len(batches)}, {s // 60} min)"))
+        got = poll(key, b["id"], on_wait=lambda s, st, n=n: update(step=f"Outscraper is finding emails (batch {n + 1} of {len(batches)}, {s // 60} min, status: {st})"))
         for item in got:
             dom = result_domain(item)
             if dom:
@@ -615,8 +618,28 @@ def refetch(key):
         raise OutscraperError("There is no search to read again.")
     if busy():
         raise OutscraperError("Outscraper is already working on a search.")
-    update(state="searching", step="Reading the search results from Outscraper again", error="")
+    try:
+        age = (timezone.now() - timezone.datetime.fromisoformat(d.get("searched_at") or d.get("started"))).total_seconds()
+    except Exception:
+        age = 0
+    if age > KEPT:
+        raise OutscraperError("Outscraper only keeps results for about 2 hours, and this search is older. Discard it and search again.")
+    update(state="searching", step="Reading the search results from Outscraper again", error="", stop=False)
     _thread(run_search, key)
+
+
+def stop():
+    """Ask the running step to stop at its next check (within POLL seconds). A step that isn't running any more (the
+    server restarted) is marked stopped right away."""
+    d = job()
+    if d.get("state") not in ("searching", "enriching", "importing"):
+        raise OutscraperError("Nothing is running.")
+    if d.get("state") == "importing":
+        raise OutscraperError("It's adding the leads now; wait a moment for it to finish.")
+    if busy():
+        update(stop=True, step="Stopping…")
+    else:
+        update(state="error", error="Stopped.", stop=False)
 
 
 def resume(key):
@@ -625,6 +648,7 @@ def resume(key):
     st = d.get("state")
     if busy():
         raise OutscraperError("Outscraper is already working on a search.")
+    update(stop=False)
     if st == "searching":
         _thread(run_search, key)
     elif st == "enriching":
