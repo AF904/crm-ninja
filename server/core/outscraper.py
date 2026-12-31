@@ -488,8 +488,127 @@ def run_search(key):
         # which fields Outscraper sends, so a renamed one shows up in the log instead of silently missing
         log("Fields on each place: " + ", ".join(sorted(k for k in got[0].keys()))[:900])
     log(f"Outscraper found {len(places)} places (request {rid}, status {info.get('status')}, results per search: {info.get('shape')}).")
+    filled = backfill(places, d.get("name") or "")
+    if filled:
+        log(f"Saved the website on {filled} leads this search added before.")
     rows, look, summary = analyze(places)
     update(state="review", searched_at=timezone.now().isoformat(), step="Check the list and approve the email lookup", places=places, summary=summary)
+
+
+def backfill(places, name):
+    """Leads already added from these places (same Google place id, or same phone and name) that have no website
+    saved get it now, and an empty Group field gets the search name. Returns how many leads changed."""
+    from .models import Record
+    by_pid, by_key = {}, {}
+    for p in places:
+        if not p.get("site"):
+            continue
+        if p.get("place_id"):
+            by_pid[str(p["place_id"])] = p
+        ph = digits(p.get("phone"))
+        if ph:
+            by_key[(ph, (p.get("name") or "").strip().lower())] = p
+    if not by_pid and not by_key:
+        return 0
+    gkey = group_field() if name else ""
+    n = 0
+    for rec in Record.objects.filter(collection="leads", data__tags__contains=["Outscraper"]).iterator(chunk_size=500):
+        d = dict(rec.data or {})
+        if d.get("url"):
+            continue
+        p = by_pid.get(str(d.get("placeId") or ""))
+        if not p:
+            ph = next((digits(c.get("phone")) for c in d.get("contacts") or [] if isinstance(c, dict) and digits(c.get("phone"))), "")
+            p = by_key.get((ph, (d.get("name") or "").strip().lower()))
+        if not p:
+            continue
+        d["url"] = p["site"]
+        if p.get("place_id") and not d.get("placeId"):
+            d["placeId"] = p["place_id"]
+        if gkey and name in (d.get("tags") or []):
+            custom = dict(d.get("custom") or {})
+            if not custom.get(gkey):
+                custom[gkey] = name
+                d["custom"] = custom
+        d["updatedAt"] = int(time.time() * 1000)
+        rec.data = d
+        rec.save(update_fields=["data", "updated_at"])
+        n += 1
+    return n
+
+
+# ---------- find emails for leads already in the CRM (a Lead Group) ----------
+def lead_has_email(d):
+    return any(isinstance(c, dict) and (good_email(c.get("email")) or any(good_email(e) for e in c.get("otherEmails") or []))
+               for c in d.get("contacts") or [])
+
+
+def analyze_group(recs, overrides=()):
+    """Sort a Lead Group's leads like a search's places: already has an email, no website, chain or shared website,
+    another lead already has an email at that website, or a new website to look up (once per domain)."""
+    cfg = settings_data()
+    chains, shared_at = cfg["chains"], int(cfg.get("shared_at") or SHARED_AT)
+    overrides = set(overrides or [])
+    have = {e.split("@")[1] for e in crm_index()["emails"] if e.split("@")[1] not in FREEMAIL}
+    need = [(r.rid, dict(r.data or {})) for r in recs]
+    use = {}
+    for rid, d in need:
+        dom = domain_of(d.get("url"))
+        if dom and not lead_has_email(d):
+            use[dom] = use.get(dom, 0) + 1
+    rows, look, shared = [], [], {}
+    counts = {"has": 0, "nosite": 0, "chain": 0, "crm": 0, "new": 0}
+    for rid, d in need:
+        dom = domain_of(d.get("url"))
+        if lead_has_email(d):
+            kind = "has"
+        elif not dom:
+            kind = "nosite"
+        elif (is_chain(dom, chains) or use[dom] >= shared_at) and dom not in overrides:
+            kind = "chain"
+            shared[dom] = use[dom]
+        elif dom in have:
+            kind = "crm"
+        else:
+            kind = "new"
+            if dom not in look:
+                look.append(dom)
+        if dom and dom in overrides and (is_chain(dom, chains) or use[dom] >= shared_at):
+            shared[dom] = use[dom]
+        counts[kind] += 1
+        rows.append({"rid": rid, "kind": kind, "domain": dom})
+    rate = float(cfg.get("rate") or DEFAULT_RATE)
+    summary = {"leads": len(need), **counts, "domains": len(look), "cost": round(len(look) * rate / 1000, 2), "rate": rate,
+               "shared": sorted(({"domain": k, "places": v, "brand": is_chain(k, chains)} for k, v in shared.items()),
+                                key=lambda x: -x["places"])[:300], "overrides": sorted(overrides)}
+    return rows, look, summary
+
+
+def group_recs(d):
+    from .models import Record
+    rids = [r["rid"] for r in d.get("rows") or []]
+    by = {r.rid: r for r in Record.objects.filter(collection="leads", rid__in=rids)}
+    return [by[r] for r in rids if r in by]
+
+
+def start_group(user, view_id):
+    """Check a Lead Group: which of its leads are worth an email lookup."""
+    from . import leadquery
+    from .models import Record
+    if busy():
+        raise OutscraperError("Outscraper is already working on a search.")
+    v = Record.objects.filter(collection="views", rid=str(view_id)).first()
+    if not v:
+        raise OutscraperError("That Lead Group wasn't found.")
+    ids = leadquery.all_ids(leadquery.make_ctx(user), (v.data or {}).get("filter") or {})
+    by = {r.rid: r for r in Record.objects.filter(collection="leads", rid__in=ids)}
+    recs = [by[i] for i in ids if i in by]
+    rows, look, summary = analyze_group(recs)
+    name = (v.data or {}).get("name") or "Lead Group"
+    save_job({"state": "review", "mode": "group", "view_id": str(view_id), "name": name, "by": user.display_name,
+              "by_id": user.pk, "started": timezone.now().isoformat(), "rows": rows, "summary": summary,
+              "log": [f"{timezone.localtime():%b %d %H:%M} Checked Lead Group {name}: {len(recs)} leads."],
+              "step": "Check the list and approve the email lookup"})
 
 
 def reanalyze(overrides=None):
@@ -497,6 +616,9 @@ def reanalyze(overrides=None):
     if d.get("state") != "review":
         raise OutscraperError("There is no search waiting for review.")
     ov = d.get("summary", {}).get("overrides", []) if overrides is None else overrides
+    if d.get("mode") == "group":
+        rows, look, summary = analyze_group(group_recs(d), ov)
+        return update(summary=summary, rows=rows)
     rows, look, summary = analyze(d.get("places") or [], ov)
     return update(summary=summary)
 
@@ -505,7 +627,13 @@ def start_enrich(key, user, max_domains, with_no_email):
     d = job()
     if d.get("state") != "review":
         raise OutscraperError("There is no search waiting for review.")
-    rows, look, summary = analyze(d.get("places") or [], d.get("summary", {}).get("overrides", []))
+    if d.get("mode") == "group":
+        rows, look, summary = analyze_group(group_recs(d), d.get("summary", {}).get("overrides", []))
+        update(rows=rows, summary=summary)
+    else:
+        rows, look, summary = analyze(d.get("places") or [], d.get("summary", {}).get("overrides", []))
+    if not look and d.get("mode") == "group":
+        raise OutscraperError("There are no websites to look up in this Lead Group.")
     if max_domains is not None:
         look = look[:max(0, int(max_domains))]
     update(state="enriching", stop=False, step="Looking up emails", lookup=look, batches=[], contacts={},
@@ -539,8 +667,77 @@ def run_enrich(key):
         update(batches=batches, contacts=contacts)
     found = sum(1 for v in contacts.values() if v)
     log(f"Email lookup done: emails found for {found} of {len(look)} domains.")
-    update(state="importing", step="Adding the leads to the CRM")
-    run_import()
+    if job().get("mode") == "group":
+        update(state="importing", step="Saving the emails on the leads")
+        run_group_apply()
+    else:
+        update(state="importing", step="Adding the leads to the CRM")
+        run_import()
+
+
+def add_contacts(d, cons):
+    """Put found emails on a lead: the first contact without an email gets the first one (named people become
+    contacts of their own); emails the lead already has are skipped. True when something was added."""
+    contacts = [dict(c) for c in d.get("contacts") or [] if isinstance(c, dict)]
+    have = {good_email(e) for c in contacts for e in [c.get("email")] + list(c.get("otherEmails") or [])} - {""}
+    new = [c for c in cons if c["email"] not in have]
+    if not new:
+        return False
+    first = next((c for c in contacts if not good_email(c.get("email"))), None)
+    if first is None:
+        first = {"name": "", "title": "", "email": "", "phone": ""}
+        contacts.insert(0, first)
+    head, rest = new[0], new[1:]
+    first["email"] = head["email"]
+    if head.get("name") and not first.get("name"):
+        first["name"], first["title"] = head["name"], head.get("title") or first.get("title") or ""
+    general = [c["email"] for c in rest if not c.get("name")]
+    if general:
+        first["otherEmails"] = list(first.get("otherEmails") or []) + general
+    contacts += [{"name": c["name"], "title": c.get("title") or "", "email": c["email"], "phone": ""} for c in rest if c.get("name")]
+    d["contacts"] = contacts
+    return True
+
+
+def run_group_apply():
+    from django.contrib.auth import get_user_model
+    from .models import Record
+    d = job()
+    contacts = d.get("contacts") or {}
+    user = get_user_model().objects.filter(pk=d.get("by_id")).first()
+    used = set(crm_index()["emails"])
+    want = {r["rid"]: r["domain"] for r in d.get("rows") or [] if r["kind"] == "new" and contacts.get(r["domain"])}
+    changed, unique = [], []
+    for rec in Record.objects.filter(collection="leads", rid__in=list(want)):
+        data = dict(rec.data or {})
+        cons = contacts[want[rec.rid]]
+        first = cons[0]["email"]
+        fresh = first not in used
+        if add_contacts(data, cons):
+            data["updatedAt"] = int(time.time() * 1000)
+            rec.data = data
+            rec.save(update_fields=["data", "updated_at"])
+            changed.append(rec.rid)
+            if fresh:
+                used.add(first)
+                unique.append(rec.rid)
+    groups = []
+    name = d.get("name") or "Lead Group"
+    if unique:
+        gid = uuid.uuid4().hex
+        gname = f"{name} (emails found {timezone.localtime():%m-%d-%y})"
+        Record.objects.create(collection="views", rid=gid, created_by=user, data={
+            "name": gname, "visibility": "team", "filter": {"q": "", "ids": ",".join(unique), "mode": "and", "rules": []},
+            "createdBy": str(d.get("by_id") or ""), "createdAt": int(time.time() * 1000), "order": 2000})
+        groups.append({"id": gid, "name": gname, "n": len(unique)})
+    result = {"updated": len(changed), "unique": len(unique), "groups": groups}
+    log(f"Saved emails on {len(changed)} leads ({len(unique)} with an email no other lead has).")
+    hist = settings_data()["history"]
+    hist.insert(0, {"name": f"Emails for {name}", "at": timezone.now().isoformat(), "by": d.get("by"),
+                    "places": (d.get("summary") or {}).get("leads", 0), "domains": len(d.get("lookup") or []),
+                    "cost": d.get("approved_cost", 0), "leads": len(changed), "unique": len(unique)})
+    save_settings(history=hist[:100])
+    update(state="done", step="Done", result=result, finished=timezone.now().isoformat())
 
 
 def group_field():
@@ -644,7 +841,7 @@ def refetch(key):
     """Read a finished search's results from Outscraper again (they're kept for a while; nothing is paid again) and
     review them again."""
     d = job()
-    if d.get("state") not in ("review", "error") or not d.get("search_id"):
+    if d.get("state") not in ("review", "error", "done") or not d.get("search_id") or d.get("mode") == "group":
         raise OutscraperError("There is no search to read again.")
     if busy():
         raise OutscraperError("Outscraper is already working on a search.")
@@ -691,7 +888,7 @@ def resume(key):
     elif st == "enriching":
         _thread(run_enrich, key)
     elif st == "importing":
-        _thread(run_import)
+        _thread(run_group_apply if d.get("mode") == "group" else run_import)
     else:
         raise OutscraperError("Nothing to carry on with.")
 
@@ -704,5 +901,6 @@ def public_job():
     if c is not None:
         d["found"] = sum(1 for v in c.values() if v)
     d.pop("lookup", None)
+    d.pop("rows", None)
     d["running"] = busy()
     return d
