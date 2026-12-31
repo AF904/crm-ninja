@@ -197,12 +197,21 @@ def digits(phone):
     return d[-10:] if len(d) >= 10 else ""
 
 
+def site_of(p):
+    """A place's own website. Outscraper has called it site, website and domain; a Google Maps link is not one."""
+    for k in ("site", "website", "website_url", "domain"):
+        v = p.get(k)
+        if isinstance(v, str) and v.strip() and "google." not in v and "goo.gl" not in v:
+            return v.strip()
+    return ""
+
+
 def slim_place(p):
     """The parts of a Google Maps place the CRM keeps."""
     state = p.get("us_state") or p.get("state") or ""
     return {"name": str(p.get("name") or "").strip(), "address": p.get("full_address") or p.get("address") or "",
             "street": p.get("street") or "", "city": p.get("city") or "", "state": state,
-            "zip": str(p.get("postal_code") or ""), "phone": p.get("phone") or "", "site": p.get("site") or "",
+            "zip": str(p.get("postal_code") or ""), "phone": p.get("phone") or p.get("phone_number") or "", "site": site_of(p),
             "place_id": p.get("place_id") or p.get("google_id") or "", "category": p.get("category") or p.get("type") or "",
             "rating": p.get("rating"), "reviews": p.get("reviews"), "status": p.get("business_status") or "",
             "query": p.get("query") or ""}
@@ -475,6 +484,9 @@ def run_search(key):
     info = {}
     got = poll(key, rid, on_wait=lambda s, st: update(step=f"Outscraper is searching Google Maps ({s // 60} min so far, status: {st})"), info=info)
     places = [slim_place(p) for p in got if (p.get("name") or "").strip()]
+    if got:
+        # which fields Outscraper sends, so a renamed one shows up in the log instead of silently missing
+        log("Fields on each place: " + ", ".join(sorted(k for k in got[0].keys()))[:900])
     log(f"Outscraper found {len(places)} places (request {rid}, status {info.get('status')}, results per search: {info.get('shape')}).")
     rows, look, summary = analyze(places)
     update(state="review", searched_at=timezone.now().isoformat(), step="Check the list and approve the email lookup", places=places, summary=summary)

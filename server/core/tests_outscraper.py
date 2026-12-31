@@ -71,6 +71,11 @@ class HelpersTests(TestCase):
         self.assertTrue(OS.is_chain("stations.exxon.com", ["exxon.com"]))
         self.assertFalse(OS.is_chain("myexxon.com", ["exxon.com"]))
 
+    def test_website_field_names(self):
+        self.assertEqual(OS.slim_place({"name": "A", "website": "https://a.com"})["site"], "https://a.com")
+        self.assertEqual(OS.slim_place({"name": "A", "site": "https://a.com", "website": ""})["site"], "https://a.com")
+        self.assertEqual(OS.slim_place({"name": "A", "website": "https://maps.google.com/?cid=1"})["site"], "")
+
     def test_contacts_from_shapes(self):
         cs = OS.contacts_from(CONTACTS[0])
         self.assertEqual(cs[0], {"name": "Joe Smith", "title": "Owner", "email": "joe@joesfuel.com"})
