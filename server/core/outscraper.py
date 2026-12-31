@@ -636,8 +636,15 @@ def stop():
         raise OutscraperError("Nothing is running.")
     if d.get("state") == "importing":
         raise OutscraperError("It's adding the leads now; wait a moment for it to finish.")
-    if busy():
-        update(stop=True, step="Stopping…")
+    try:
+        age = (timezone.now() - timezone.datetime.fromisoformat(d.get("updated"))).total_seconds()
+    except Exception:
+        age = STALE
+    # A live step writes its progress every POLL seconds; one silent for longer died with a server restart.
+    if _running["on"] or age < 3 * POLL:
+        from .models import Config
+        # the flag only: leave "updated" alone, so a step that dies meanwhile still shows as stopped soon
+        Config.objects.filter(key="outscraperjob").update(data={**d, "stop": True, "step": "Stopping…"})
     else:
         update(state="error", error="Stopped.", stop=False)
 
