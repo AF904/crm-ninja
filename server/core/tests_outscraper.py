@@ -226,7 +226,7 @@ class StopTests(TestCase):
         from django.utils import timezone
         OS.save_job({"state": "searching", "search_id": "s9"})
         d = OS.job()
-        d["updated"] = (timezone.now() - timedelta(minutes=10)).isoformat()
+        d["updated"] = (timezone.now() - timedelta(seconds=45)).isoformat()  # silent longer than a live step
         Config.objects.filter(key="outscraperjob").update(data=d)
         r = self.c.post("/api/admin/outscraper/job", {"action": "stop"}, format="json")
         self.assertEqual(r.status_code, 200, r.data)
@@ -239,3 +239,9 @@ class StopTests(TestCase):
         r = self.c.post("/api/admin/outscraper/job", {"action": "stop"}, format="json")
         self.assertEqual(r.status_code, 200, r.data)
         self.assertTrue(OS.job()["stop"])
+
+    def test_stop_flag_does_not_look_like_progress(self):
+        OS.save_job({"state": "searching", "search_id": "s9"})
+        before = OS.job()["updated"]
+        self.c.post("/api/admin/outscraper/job", {"action": "stop"}, format="json")
+        self.assertEqual(OS.job()["updated"], before)
