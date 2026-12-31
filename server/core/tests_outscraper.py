@@ -197,3 +197,45 @@ class RefetchTests(FlowBase):
         self.assertEqual(r.data["summary"]["places"], 12)
         # read again from the same request: no second search
         self.assertEqual(len([c for c in self.fake.calls if c[1] == "/google-maps-search"]), 1)
+
+    def test_refetch_refuses_old_search(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        self.save_key()
+        self.c.post("/api/admin/outscraper/job", {"action": "search", "queries": ["gas stations, Town, CA"]}, format="json")
+        OS.update(searched_at=(timezone.now() - timedelta(hours=3)).isoformat())
+        r = self.c.post("/api/admin/outscraper/job", {"action": "refetch"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("2 hours", r.data["detail"])
+
+
+class StopTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user("boss", password="x", role="admin")
+        self.c = APIClient()
+        self.c.force_authenticate(self.admin)
+
+    def test_stop_flag_ends_the_wait(self):
+        OS.save_job({"state": "searching", "search_id": "s9", "stop": True})
+        with mock.patch.object(OS, "_req", return_value={"status": "Pending"}), mock.patch.object(OS.time, "sleep"):
+            with self.assertRaises(OS.OutscraperError):
+                OS.poll("k", "s9")
+
+    def test_stop_a_search_that_is_not_running_any_more(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        OS.save_job({"state": "searching", "search_id": "s9"})
+        d = OS.job()
+        d["updated"] = (timezone.now() - timedelta(minutes=10)).isoformat()
+        Config.objects.filter(key="outscraperjob").update(data=d)
+        r = self.c.post("/api/admin/outscraper/job", {"action": "stop"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["state"], "error")
+        # then it can be discarded
+        self.assertEqual(self.c.post("/api/admin/outscraper/job", {"action": "discard"}, format="json").status_code, 200)
+
+    def test_stop_a_running_search_sets_the_flag(self):
+        OS.save_job({"state": "searching", "search_id": "s9"})
+        r = self.c.post("/api/admin/outscraper/job", {"action": "stop"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertTrue(OS.job()["stop"])
