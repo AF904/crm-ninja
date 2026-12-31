@@ -142,6 +142,9 @@ class FlowTests(FlowBase):
         self.assertEqual(leads["Joe's Fuel 2"]["contacts"][0]["email"], "joe@joesfuel.com")  # shared site, shared email
         self.assertEqual(leads["Exxon 1"]["contacts"][0]["email"], "")
         self.assertIn("Outscraper", joe["tags"])
+        self.assertEqual(joe["custom"], {"close_group": "Gas CA"})  # the Group field is the search name
+        from core import access
+        self.assertIn("close_group", [f["k"] for f in access.settings_row().data["fields"]])
         self.assertEqual(joe["state"], "California")
 
         res = r.data["result"]
