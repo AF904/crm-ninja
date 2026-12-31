@@ -80,7 +80,7 @@ class HelpersTests(TestCase):
                          ["a@x.com", "b@x.com"])
 
 
-class FlowTests(TestCase):
+class FlowBase(TestCase):
     def setUp(self):
         self.admin = User.objects.create_user("boss", password="x", role="admin")
         self.c = APIClient()
@@ -100,6 +100,9 @@ class FlowTests(TestCase):
         self.assertEqual(r.data["hint"], "9876")
         self.assertNotIn("os_secret9876", str(Config.objects.get(key="outscraperkey").data))
 
+
+
+class FlowTests(FlowBase):
     def test_search_review_enrich_import(self):
         self.save_key()
         r = self.c.post("/api/admin/outscraper/job", {"action": "search", "queries": ["gas station, Town, CA"],
@@ -177,3 +180,20 @@ class FlowTests(TestCase):
         c.force_authenticate(rep)
         for path in ("key", "settings", "job"):
             self.assertEqual(c.get("/api/admin/outscraper/" + path).status_code, 403)
+
+
+class RefetchTests(FlowBase):
+    def test_refetch_reads_the_same_search_again(self):
+        self.save_key()
+        self.c.post("/api/admin/outscraper/job", {"action": "search", "queries": ["gas stations, Town, CA"]}, format="json")
+        sent = [c for c in self.fake.calls if c[1] == "/google-maps-search"]
+        self.assertEqual(len(sent), 1)
+        body = sent[0][3]
+        self.assertEqual((body["skipPlaces"], body["async"], body["dropDuplicates"], body["enrichment"]), (0, True, False, ""))
+        self.assertIn("results per search: [12]", OS.job()["log"][-1])
+        r = self.c.post("/api/admin/outscraper/job", {"action": "refetch"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["state"], "review")
+        self.assertEqual(r.data["summary"]["places"], 12)
+        # read again from the same request: no second search
+        self.assertEqual(len([c for c in self.fake.calls if c[1] == "/google-maps-search"]), 1)

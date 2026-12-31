@@ -121,13 +121,23 @@ def _flatten(data):
     return out
 
 
-def poll(key, rid, on_wait=None):
-    """Wait for an async Outscraper request to finish; its results, flattened."""
+def shape(data):
+    """How many results came back per search, for the log: [n, n, …]."""
+    if not isinstance(data, list):
+        return f"not a list ({type(data).__name__})"
+    return [len(x) if isinstance(x, list) else 1 for x in data]
+
+
+def poll(key, rid, on_wait=None, info=None):
+    """Wait for an async Outscraper request to finish (any status but Pending, as Outscraper's own SDK does); its
+    results, flattened. info, if given, gets the final status and the shape of the data."""
     t0 = time.time()
     while True:
         j = _req(key, "GET", f"/requests/{urllib.parse.quote(str(rid))}")
         st = str(j.get("status") or "")
         if st.lower() not in ("pending", "running", "in progress", ""):
+            if info is not None:
+                info.update(status=st, shape=shape(j.get("data")))
             if st.lower() in ("failed", "error", "canceled", "cancelled"):
                 raise OutscraperError(f"Outscraper request {rid} ended with status {st}.")
             return _flatten(j.get("data"))
@@ -139,9 +149,11 @@ def poll(key, rid, on_wait=None):
 
 
 def submit_search(key, queries, limit):
+    # the same body Outscraper's own Python SDK sends (google_maps_search), so no field falls back to a surprise default
     j = _req(key, "POST", "/google-maps-search", body={
-        "query": queries, "organizationsPerQueryLimit": int(limit), "language": "en", "region": "US",
-        "dropDuplicates": True, "async": True})
+        "query": queries, "language": "en", "region": None, "organizationsPerQueryLimit": int(limit), "skipPlaces": 0,
+        "coordinates": "", "dropDuplicates": False, "async": True, "enrichment": "", "fields": "", "ui": False,
+        "webhook": ""})
     if not j.get("id"):
         raise OutscraperError(f"Outscraper didn't start the search: {json.dumps(j)[:200]}")
     return j["id"]
@@ -457,9 +469,10 @@ def run_search(key):
         update(search_id=rid)
         log(f"Search sent to Outscraper ({len(d['queries'])} searches, up to {d['limit']} places each).")
     rid = job()["search_id"]
-    got = poll(key, rid, on_wait=lambda s: update(step=f"Outscraper is searching Google Maps ({s // 60} min so far)"))
+    info = {}
+    got = poll(key, rid, on_wait=lambda s: update(step=f"Outscraper is searching Google Maps ({s // 60} min so far)"), info=info)
     places = [slim_place(p) for p in got if (p.get("name") or "").strip()]
-    log(f"Outscraper found {len(places)} places.")
+    log(f"Outscraper found {len(places)} places (request {rid}, status {info.get('status')}, results per search: {info.get('shape')}).")
     rows, look, summary = analyze(places)
     update(state="review", step="Check the list and approve the email lookup", places=places, summary=summary)
 
@@ -592,6 +605,18 @@ def run_import():
                     "cost": d.get("approved_cost", 0), **result})
     save_settings(history=hist[:100])
     update(state="done", step="Done", result=result, finished=timezone.now().isoformat())
+
+
+def refetch(key):
+    """Read a finished search's results from Outscraper again (they're kept for a while; nothing is paid again) and
+    review them again."""
+    d = job()
+    if d.get("state") not in ("review", "error") or not d.get("search_id"):
+        raise OutscraperError("There is no search to read again.")
+    if busy():
+        raise OutscraperError("Outscraper is already working on a search.")
+    update(state="searching", step="Reading the search results from Outscraper again", error="")
+    _thread(run_search, key)
 
 
 def resume(key):
