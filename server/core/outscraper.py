@@ -543,7 +543,24 @@ def run_enrich(key):
     run_import()
 
 
-def lead_from(p, cons, tags, user_id):
+def group_field():
+    """The key of the lead's Group field (Settings › custom fields, named "Group"; close_group when it came from
+    Close). Added to Settings if there isn't one, so the value shows on the lead."""
+    from . import access
+    row = access.settings_row()
+    data = dict(row.data or {})
+    fields = list(data.get("fields") or [])
+    for f in fields:
+        if isinstance(f, dict) and str(f.get("n") or "").strip().lower() == "group" and f.get("k"):
+            return f["k"]
+    fields.append({"k": "close_group", "n": "Group", "type": "text"})
+    data["fields"] = fields
+    row.data = data
+    row.save()
+    return "close_group"
+
+
+def lead_from(p, cons, tags, user_id, group=None):
     now = int(time.time() * 1000)
     contacts = []
     if cons:
@@ -559,7 +576,7 @@ def lead_from(p, cons, tags, user_id):
             "owner": str(user_id or ""), "source": "Outscraper: " + (p.get("query") or ""), "desc": "",
             "url": p.get("site") or "", "address": p.get("address") or "", "street": p.get("street") or "",
             "city": p.get("city") or "", "state": p.get("state") or "", "zip": p.get("zip") or "",
-            "tags": [t for t in tags if t], "custom": {}, "placeId": p.get("place_id") or "",
+            "tags": [t for t in tags if t], "custom": dict([group]) if group else {}, "placeId": p.get("place_id") or "",
             "createdAt": now, "createdBy": str(user_id or ""), "updatedAt": now, "wonAt": 0, "lastContact": 0}
 
 
@@ -575,6 +592,7 @@ def run_import():
     user = get_user_model().objects.filter(pk=d.get("by_id")).first()
     name = d.get("name") or "Outscraper search"
     tags = ["Outscraper", name]
+    gkey = group_field()  # every lead's Group field is the search name
     made, unique, used = [], [], set(idx["emails"])
     batch = []
     for p, r in zip(places, rows):
@@ -584,7 +602,7 @@ def run_import():
         if not cons and not d.get("with_no_email", True):
             continue
         rid = uuid.uuid4().hex
-        data = lead_from(p, cons, tags + [p.get("category") or ""], d.get("by_id"))
+        data = lead_from(p, cons, tags + [p.get("category") or ""], d.get("by_id"), (gkey, name))
         batch.append(Record(collection="leads", rid=rid, data=data, owner=user, created_by=user))
         made.append(rid)
         first = cons[0]["email"] if cons else ""
