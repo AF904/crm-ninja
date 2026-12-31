@@ -253,3 +253,53 @@ class StopTests(TestCase):
         before = OS.job()["updated"]
         self.c.post("/api/admin/outscraper/job", {"action": "stop"}, format="json")
         self.assertEqual(OS.job()["updated"], before)
+
+
+class GroupEmailTests(FlowBase):
+    def lead(self, rid, name, url="", email="", phone=""):
+        Record.objects.create(collection="leads", rid=rid, data={"name": name, "url": url, "tags": ["Outscraper", "Macon"],
+                              "contacts": [{"name": "", "email": email, "phone": phone}]})
+
+    def test_find_emails_for_a_lead_group(self):
+        self.save_key()
+        self.lead("g1", "Joe's Fuel", "https://joesfuel.com")
+        self.lead("g2", "Joe's Fuel 2", "http://www.joesfuel.com/x")      # same website: one lookup
+        self.lead("g3", "Valley Gas", "https://valleygas.net")
+        self.lead("g4", "Has One", "https://hasone.com", email="me@hasone.com")
+        self.lead("g5", "No Site")
+        self.lead("g6", "Exxon 1", "https://exxon.com")
+        self.lead("g7", "Known", "https://oldco.com")                        # sam@oldco.com is already in the CRM
+        Record.objects.create(collection="views", rid="v1", data={"name": "Macon", "filter": {
+            "q": "", "ids": "g1,g2,g3,g4,g5,g6,g7", "mode": "and", "rules": []}})
+        r = self.c.post("/api/admin/outscraper/job", {"action": "group", "view_id": "v1"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        s = r.data["summary"]
+        self.assertEqual((s["leads"], s["new"], s["has"], s["nosite"], s["chain"], s["crm"], s["domains"]), (7, 3, 1, 1, 1, 1, 2))
+        self.assertFalse(any(c[1] == "/leads-and-contacts" for c in self.fake.calls))  # nothing paid yet
+        r = self.c.post("/api/admin/outscraper/job", {"action": "enrich"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["state"], "done", r.data)
+        self.assertEqual(r.data["result"]["updated"], 3)
+        self.assertEqual(r.data["result"]["unique"], 2)  # the two Joe's Fuel leads share one email
+        g1 = Record.objects.get(rid="g1").data
+        self.assertEqual(g1["contacts"][0]["email"], "joe@joesfuel.com")
+        self.assertEqual(g1["contacts"][0]["otherEmails"], ["info@joesfuel.com"])
+        self.assertEqual(Record.objects.get(rid="g3").data["contacts"][0]["email"], "owner@valleygas.net")
+        self.assertEqual(Record.objects.get(rid="g4").data["contacts"][0]["email"], "me@hasone.com")  # untouched
+        self.assertEqual(Record.objects.filter(collection="leads").count(), 8)  # no leads added
+        self.assertTrue(Record.objects.filter(collection="views", data__name__startswith="Macon (emails found").exists())
+
+    def test_reread_fills_websites_on_added_leads(self):
+        self.save_key()
+        r = self.c.post("/api/admin/outscraper/job", {"action": "search", "queries": ["gas station, Town, CA"],
+                                                       "limit": 100, "name": "Gas CA"}, format="json")
+        joe = next(p for p in OS.job()["places"] if p["name"] == "Joe's Fuel")
+        # a lead this search added earlier, before the website was read
+        Record.objects.create(collection="leads", rid="early", data={"name": "Joe's Fuel", "url": "", "placeId": joe["place_id"],
+                              "tags": ["Outscraper", "Gas CA"], "contacts": [{"email": "", "phone": joe["phone"]}]})
+        OS.update(state="done")
+        r = self.c.post("/api/admin/outscraper/job", {"action": "refetch"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        d = Record.objects.get(rid="early").data
+        self.assertIn("joesfuel.com", d["url"])
+        self.assertEqual(d["custom"], {"close_group": "Gas CA"})

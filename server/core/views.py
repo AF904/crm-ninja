@@ -642,7 +642,7 @@ def outscraper_settings(request):
 @api_view(["GET", "POST"])
 def outscraper_job(request):
     """GET: the current search. POST {action}: search {queries, limit, name} | review {overrides} |
-    enrich {max_domains, with_no_email} | resume | refetch | stop | discard."""
+    enrich {max_domains, with_no_email} | group {view_id} | resume | refetch | stop | discard."""
     from . import outscraper as OS
     if not _os_admin(request):
         return Response({"detail": OS_DENIED}, status=403)
@@ -665,6 +665,11 @@ def outscraper_job(request):
             name = str(d.get("name") or "").strip()[:80] or queries[0][:80]
             OS.start_search(key, request.user, queries, limit, name)
             audit(request, "create", "outscraper", "search", None, {"queries": queries, "limit": limit, "name": name})
+        elif act == "group":
+            if not d.get("view_id"):
+                return Response({"detail": "Choose a Lead Group."}, status=400)
+            OS.start_group(request.user, d["view_id"])
+            audit(request, "create", "outscraper", "group", None, {"view_id": str(d["view_id"])})
         elif act == "review":
             ov = sorted({OS.domain_of(x) or str(x).strip().lower() for x in d.get("overrides") or [] if str(x).strip()})
             OS.reanalyze(ov)
