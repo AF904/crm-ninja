@@ -35,6 +35,10 @@ MAX_WAIT = 3 * 3600  # give up on a request after this long
 BATCH = 250          # domains per Leads & Contacts request (Outscraper's limit per request)
 SHARED_AT = 3        # a domain used by this many places in one search is treated as a chain or shared site
 DEFAULT_RATE = 3.0   # estimated $ per 1,000 domains looked up (Outscraper's price varies with volume)
+# Outscraper's published prices (outscraper.com/pricing, Jan 2027), the same for Google Maps places and for
+# domains looked up: the first 500 each 30 days free, then $3 per 1,000 up to 100,000, then $1 per 1,000.
+FREE_EACH = 500
+TIERS = ((FREE_EACH, 0.0), (100_000, 3.0), (None, 1.0))
 KEPT = 2 * 3600      # Outscraper keeps a finished request's results about this long
 STALE = 180          # a job not heard from in this many seconds is no longer running (server restarted)
 
@@ -623,7 +627,7 @@ def reanalyze(overrides=None):
     return update(summary=summary)
 
 
-def start_enrich(key, user, max_domains, with_no_email):
+def start_enrich(key, user, max_domains, with_no_email, into=""):
     d = job()
     if d.get("state") != "review":
         raise OutscraperError("There is no search waiting for review.")
@@ -637,7 +641,7 @@ def start_enrich(key, user, max_domains, with_no_email):
     if max_domains is not None:
         look = look[:max(0, int(max_domains))]
     update(state="enriching", stop=False, step="Looking up emails", lookup=look, batches=[], contacts={},
-           with_no_email=bool(with_no_email), approved_by=user.display_name, approved_cost=round(len(look) * summary["rate"] / 1000, 2))
+           with_no_email=bool(with_no_email), into=str(into or ""), approved_by=user.display_name, approved_cost=round(len(look) * summary["rate"] / 1000, 2))
     log(f"{user.display_name} approved looking up {len(look)} domains (about ${len(look) * summary['rate'] / 1000:.2f}).")
     _thread(run_enrich, key)
 
@@ -733,7 +737,7 @@ def run_group_apply():
     result = {"updated": len(changed), "unique": len(unique), "groups": groups}
     log(f"Saved emails on {len(changed)} leads ({len(unique)} with an email no other lead has).")
     hist = settings_data()["history"]
-    hist.insert(0, {"name": f"Emails for {name}", "at": timezone.now().isoformat(), "by": d.get("by"),
+    hist.insert(0, {"name": f"Emails for {name}", "kind": "group", "at": timezone.now().isoformat(), "by": d.get("by"),
                     "places": (d.get("summary") or {}).get("leads", 0), "domains": len(d.get("lookup") or []),
                     "cost": d.get("approved_cost", 0), "leads": len(changed), "unique": len(unique)})
     save_settings(history=hist[:100])
@@ -814,8 +818,18 @@ def run_import():
     if batch:
         Record.objects.bulk_create(batch)
         fieldscan.note([b.data for b in batch])
+    added, n_unique = len(made), len(unique)
     groups = []
     stamp = timezone.localtime().strftime("%m-%d-%y")
+    into = Record.objects.filter(collection="views", rid=d.get("into")).first() if d.get("into") else None
+    if into and made:
+        groups.append(add_to_group(into, made))
+        base = (into.data or {}).get("name") or ""
+        twin = Record.objects.filter(collection="views", data__name=f"{base} (unique emails)").first()
+        if twin and unique:
+            groups.append(add_to_group(twin, unique))
+            unique = []
+        made = []
     for gname, ids in ((f"{name} Outscraper {stamp}", made), (f"{name} Outscraper {stamp} (unique emails)", unique)):
         if not ids:
             continue
@@ -825,9 +839,9 @@ def run_import():
             "createdBy": str(d.get("by_id") or ""), "createdAt": int(time.time() * 1000), "order": 2000})
         groups.append({"id": gid, "name": gname, "n": len(ids)})
     s = d.get("summary") or {}
-    result = {"leads": len(made), "unique": len(unique), "groups": groups,
+    result = {"leads": added, "unique": n_unique, "groups": groups,
               "with_email": sum(1 for p, r in zip(places, rows) if r["kind"] == "new" and contacts.get(r["domain"]))}
-    log(f"Added {len(made)} leads ({len(unique)} with an email no other lead has). Lead Groups: "
+    log(f"Added {added} leads ({n_unique} with an email no other lead has). Lead Groups: "
         + ", ".join(g["name"] for g in groups) + ".")
     hist = settings_data()["history"]
     hist.insert(0, {"name": name, "at": timezone.now().isoformat(), "by": d.get("by"), "queries": d.get("queries"),
@@ -835,6 +849,77 @@ def run_import():
                     "cost": d.get("approved_cost", 0), **result})
     save_settings(history=hist[:100])
     update(state="done", step="Done", result=result, finished=timezone.now().isoformat())
+
+
+def add_to_group(view, ids):
+    """Add leads to a Lead Group that is a fixed list of leads; returns its entry for the result."""
+    data = dict(view.data or {})
+    f = dict(data.get("filter") or {})
+    have = [x for x in str(f.get("ids") or "").split(",") if x]
+    seen = set(have)
+    have += [i for i in ids if i not in seen]
+    f["ids"] = ",".join(have)
+    data["filter"] = f
+    view.data = data
+    view.save()
+    return {"id": view.rid, "name": data.get("name") or "", "n": len(have), "added": len(ids)}
+
+
+def fixed_groups():
+    """Lead Groups that are a fixed list of leads (so leads can be added to them), newest first."""
+    from .models import Record
+    out = []
+    for v in Record.objects.filter(collection="views").order_by("-created_at"):
+        f = (v.data or {}).get("filter") or {}
+        if str(f.get("ids") or "").strip() and not f.get("rules") and not str(f.get("q") or "").strip():
+            out.append({"id": v.rid, "name": (v.data or {}).get("name") or "", "n": len([x for x in f["ids"].split(",") if x])})
+    return out[:300]
+
+
+def tier_cost(used_before, n):
+    """What n more units cost when used_before were already used this 30 days."""
+    cost, lo = 0.0, 0
+    for top, price in TIERS:
+        hi = top if top is not None else float("inf")
+        a, b = max(used_before, lo), min(used_before + n, hi)
+        if b > a:
+            cost += (b - a) * price / 1000
+        lo = hi
+    return cost
+
+
+def costs():
+    """Estimated Outscraper charges for the searches and lookups run from the CRM, using the published tiers and a
+    30-day window. Outscraper's API doesn't report charges; its billing page has the exact figures (and counts work
+    done outside the CRM too)."""
+    hist = settings_data()["history"]
+    now = timezone.now()
+    rows, tot = [], {"places": 0, "domains": 0, "cost": 0.0}
+    items = []
+    for h in hist:
+        try:
+            at = timezone.datetime.fromisoformat(h.get("at"))
+        except Exception:
+            continue
+        items.append((at, h))
+    items.sort(key=lambda x: x[0])
+    done = []
+    for at, h in items:
+        recent = [x for x in done if (at - x[0]).total_seconds() < 30 * 86400]
+        pl = 0 if h.get("kind") == "group" else int(h.get("places") or 0)
+        dm = int(h.get("domains") or 0)
+        up, ud = sum(x[1] for x in recent), sum(x[2] for x in recent)
+        sc, lc = tier_cost(up, pl), tier_cost(ud, dm)
+        done.append((at, pl, dm))
+        rows.append({"at": h.get("at"), "search_cost": round(sc, 2), "lookup_cost": round(lc, 2), "cost": round(sc + lc, 2)})
+        if (now - at).total_seconds() < 30 * 86400:
+            tot["places"] += pl
+            tot["domains"] += dm
+            tot["cost"] += sc + lc
+    tot["cost"] = round(tot["cost"], 2)
+    tot["free_places_left"] = max(0, FREE_EACH - tot["places"])
+    tot["free_domains_left"] = max(0, FREE_EACH - tot["domains"])
+    return {"by_at": {r["at"]: r for r in rows}, "last30": tot, "free_each": FREE_EACH}
 
 
 def refetch(key):
