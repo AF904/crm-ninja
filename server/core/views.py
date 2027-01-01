@@ -636,7 +636,7 @@ def outscraper_settings(request):
         audit(request, "update", "outscraper", "settings", None, {k: (len(v) if k == "chains" else v) for k, v in kw.items()})
         if OS.job().get("state") == "review":
             OS.reanalyze()
-    return Response(OS.settings_data())
+    return Response({**OS.settings_data(), "costs": OS.costs(), "groups": OS.fixed_groups()})
 
 
 @api_view(["GET", "POST"])
@@ -677,7 +677,7 @@ def outscraper_job(request):
             if not key:
                 return Response({"detail": "Save your Outscraper API key first."}, status=400)
             mx = d.get("max_domains")
-            OS.start_enrich(key, request.user, int(mx) if mx not in (None, "") else None, d.get("with_no_email", True))
+            OS.start_enrich(key, request.user, int(mx) if mx not in (None, "") else None, d.get("with_no_email", True), d.get("into") or "")
             audit(request, "create", "outscraper", "enrich", None, {"max_domains": mx})
         elif act == "resume":
             OS.resume(key)

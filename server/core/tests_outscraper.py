@@ -303,3 +303,45 @@ class GroupEmailTests(FlowBase):
         d = Record.objects.get(rid="early").data
         self.assertIn("joesfuel.com", d["url"])
         self.assertEqual(d["custom"], {"close_group": "Gas CA"})
+
+
+class CostAndIntoTests(FlowBase):
+    def test_tier_cost(self):
+        self.assertEqual(OS.tier_cost(0, 500), 0)
+        self.assertAlmostEqual(OS.tier_cost(0, 1000), 1.5)       # 500 free, 500 at $3 per 1,000
+        self.assertAlmostEqual(OS.tier_cost(400, 200), 0.3)      # 100 free, 100 paid
+        self.assertAlmostEqual(OS.tier_cost(99_500, 1000), 2.0)  # 500 at $3, 500 at $1
+
+    def test_costs_over_30_days(self):
+        from django.utils import timezone
+        from datetime import timedelta
+        now = timezone.now()
+        OS.save_settings(history=[
+            {"name": "B", "at": now.isoformat(), "places": 400, "domains": 0},
+            {"name": "G", "kind": "group", "at": (now - timedelta(days=1)).isoformat(), "places": 117, "domains": 10},
+            {"name": "A", "at": (now - timedelta(days=2)).isoformat(), "places": 300, "domains": 0},
+            {"name": "Old", "at": (now - timedelta(days=40)).isoformat(), "places": 5000, "domains": 0},
+        ])
+        c = OS.costs()
+        self.assertEqual(c["last30"]["places"], 700)   # the group lookup's leads aren't Google Maps places
+        self.assertEqual(c["by_at"][now.isoformat()]["search_cost"], 0.6)  # 200 of the 400 past the free 500
+        self.assertEqual(c["last30"]["cost"], 0.6)
+        self.assertEqual(c["last30"]["free_places_left"], 0)
+
+    def test_add_the_leads_to_an_existing_group(self):
+        self.save_key()
+        Record.objects.create(collection="views", rid="mine", data={"name": "Gas CA first", "filter": {
+            "q": "", "ids": "old1", "mode": "and", "rules": []}})
+        Record.objects.create(collection="views", rid="mineu", data={"name": "Gas CA first (unique emails)", "filter": {
+            "q": "", "ids": "", "mode": "and", "rules": []}})
+        r = self.c.get("/api/admin/outscraper/settings")
+        self.assertIn("mine", [g["id"] for g in r.data["groups"]])
+        self.c.post("/api/admin/outscraper/job", {"action": "search", "queries": ["gas station, Town, CA"],
+                                                   "limit": 100, "name": "Gas CA"}, format="json")
+        r = self.c.post("/api/admin/outscraper/job", {"action": "enrich", "with_no_email": True, "into": "mine"}, format="json")
+        self.assertEqual(r.data["state"], "done", r.data)
+        ids = Record.objects.get(rid="mine").data["filter"]["ids"].split(",")
+        self.assertEqual(ids[0], "old1")
+        self.assertEqual(len(ids), 1 + r.data["result"]["leads"])
+        self.assertTrue(Record.objects.get(rid="mineu").data["filter"]["ids"])
+        self.assertFalse(Record.objects.filter(collection="views", data__name__startswith="Gas CA Outscraper").exists())
